@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -316,4 +317,91 @@ func TestListCountsGroupsOnlyForAReportedInstance(t *testing.T) {
 
 	reportInstance(t, db, 1, instanceOne)
 	assert.Contains(t, listed(), WarningRoutePrefixesExceeded)
+}
+
+// externalRoutes are n distinct external addresses for a bridge's routes.
+func externalRoutes(n int) []string {
+	routes := make([]string, n)
+	for i := range routes {
+		routes[i] = fmt.Sprintf("100.100.1.%d", i+1)
+	}
+	return routes
+}
+
+// The routes of an external bridge count with the host groups of the node: a
+// save over the limit is refused as a whole and rolled back, and the build
+// and the list count them as the save does.
+func TestExternalBridgeRoutesCountTheRoutePrefixes(t *testing.T) {
+	db, _, _ := routeEnv(t)
+	ctx := context.Background()
+	reportInstance(t, db, 1, instanceOne)
+	reportInstance(t, db, 2, instanceTwo)
+
+	// 192 groups and 64 routes are exactly 256.
+	seedGroups(t, db, maxRoutePrefixes-maxBridgeRoutes, "proxy-1", nil)
+	bridge, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: externalRoutes(maxBridgeRoutes)}, now)
+	require.NoError(t, err, "256 prefixes")
+	member, err := NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	require.Len(t, member["networks"], 1)
+
+	// One more group is refused and nothing of it stays.
+	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "over", Gateway: "proxy-1"}, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded, "the bridge routes count for the host group save")
+	assert.Contains(t, err.Error(), "257")
+	assert.Contains(t, err.Error(), "64 external bridge routes")
+	require.EqualValues(t, maxRoutePrefixes-maxBridgeRoutes, groupCount(t, db))
+
+	// Shrinking the routes leaves room; growing them back over the limit
+	// (193 groups and 64 routes) is refused and rolled back.
+	_, err = UpdateBridge(ctx, db, bridge.ID, BridgeInput{Interface: "eth1", Routes: externalRoutes(10)}, now)
+	require.NoError(t, err)
+	seedGroups(t, db, 1, "proxy-1", nil)
+	_, err = UpdateBridge(ctx, db, bridge.ID, BridgeInput{Interface: "eth1", Routes: externalRoutes(maxBridgeRoutes)}, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded)
+	var stored model.MeshExternalBridge
+	require.NoError(t, db.First(&stored, bridge.ID).Error)
+	require.Len(t, splitSubnets(stored.Routes), 10, "the refused change is rolled back")
+
+	// With the bridge at 64 routes and 193 groups the build holds the
+	// configuration and the list says so: write the routes directly, as a
+	// race the save check did not see.
+	require.NoError(t, db.Model(&model.MeshExternalBridge{}).Where("id = ?", bridge.ID).Update("routes", joinRoutes(externalRoutes(maxBridgeRoutes))).Error)
+	member, err = NodeMember(db, proxy(1))
+	require.ErrorIs(t, err, ErrConfigHeld)
+	assert.Nil(t, member)
+	assert.Contains(t, err.Error(), "257")
+	regions, err := List(ctx, db)
+	require.NoError(t, err)
+	warnings := map[string][]string{}
+	for _, region := range regions {
+		for _, view := range region.Members {
+			warnings[view.NodeRef] = view.Warnings
+		}
+	}
+	assert.Contains(t, warnings["proxy-1"], WarningRoutePrefixesExceeded)
+	assert.NotContains(t, warnings["proxy-2"], WarningRoutePrefixesExceeded)
+}
+
+// A bridge saved over the limit by its own routes (and the host groups the
+// node already has) is refused on create, and the row is not stored.
+func TestExternalBridgeCreateOverTheLimit(t *testing.T) {
+	db, _, _ := routeEnv(t)
+	ctx := context.Background()
+	seedGroups(t, db, maxRoutePrefixes-maxBridgeRoutes+1, "proxy-1", nil)
+
+	_, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: externalRoutes(maxBridgeRoutes)}, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded)
+	require.ErrorIs(t, err, ErrConflict)
+	assert.Contains(t, err.Error(), "proxy-1")
+	var count int64
+	require.NoError(t, db.Model(&model.MeshExternalBridge{}).Count(&count).Error)
+	require.Zero(t, count, "the refused bridge is not stored")
+
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-2", Interface: "eth1", Routes: externalRoutes(maxBridgeRoutes)}, now)
+	require.NoError(t, err, "proxy-2 has no host groups")
+}
+
+func joinRoutes(routes []string) string {
+	return strings.Join(routes, ",")
 }

@@ -1199,7 +1199,18 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		}
 		// The kernel refuses a network with more than maxRoutePrefixes
 		// prefixes, and so the whole configuration: it is held, never cut.
-		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), groupsOfInstance(groups, instances[node.String()]))); err != nil {
+		// The external bridge routes of the home network count too.
+		var bridge map[string]any
+		bridged := 0
+		if member.Home {
+			if bridge, err = bridgeSection(db, node.String(), region.ID); err != nil {
+				return nil, err
+			}
+			if routes, ok := bridge["routes"].([]string); ok {
+				bridged = len(routes)
+			}
+		}
+		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), bridged, groupsOfInstance(groups, instances[node.String()]))); err != nil {
 			return nil, err
 		}
 		network := map[string]any{
@@ -1233,10 +1244,6 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		// An external network bridge bridges in its home region only
 		// (spec section 15.12).
 		if member.Home {
-			bridge, err := bridgeSection(db, node.String(), region.ID)
-			if err != nil {
-				return nil, err
-			}
 			if bridge != nil {
 				network["external_bridge"] = bridge
 			}
