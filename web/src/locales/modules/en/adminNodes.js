@@ -169,6 +169,11 @@ export default {
     revokeReason: 'Revoked because',
     overdueNotice: 'The Agent did not renew its certificate after {date}. The certificate is still valid.',
     revokedNotice: 'The Agent certificate is revoked. The Agent must enroll again.',
+    expiry: {
+      expiring: 'The certificate expires on {date}. It renews automatically once the node is online.',
+      grace: 'The certificate has expired. It renews automatically if the node comes online before {date}.',
+      reenroll: 'The certificate is no longer valid and the node must be enrolled again. Generate an install command under Deployment > Move to a new machine, or rotate its credentials.'
+    },
     footer: 'From the Agent transport inventory.',
     connection: {
       mtls_stream: 'mTLS stream',
