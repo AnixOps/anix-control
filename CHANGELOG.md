@@ -2,6 +2,327 @@
 
 ## Unreleased
 
+## 5.0.15 - 2026-11-29
+
+### Added
+
+- 节点: the Agent section of an offline node names when its certificate runs out: ends within two days (renews once the node is online), expired but still renewable until a date (90 days), or no longer valid and the node must be enrolled again. The `agent_certificate_expiring` alert says the same for an expired certificate, so the administrator is notified once the grace has passed.
+- 访问统计: filter by transport (`transport=tcp|udp` on the admin and user destination routes). The answer splits the traffic into TCP and UDP and lists each destination's transports, and the console shows both.
+- Nodes can be moved into a node group by hand, one row at a time or the
+  selected rows together (移动到节点组), or taken out of every group
+  (`POST /api/v4/kernel/node-groups/move`, audited per node as
+  `node_group_move`). The group's join defaults are not applied; its relays
+  reach the nodes at their next configuration refresh. A group's node cap
+  limits joins only.
+- The node list shows the node group column by default and filters by group
+  (`?group=<id>`, `0` for nodes without a group; `GET /api/v4/admin/nodes`
+  takes `node_group_id=0`).
+- The groups tab (now 分组) lists the mesh regions as network groups next to
+  the node groups: a node is in one node group and, independently, in one
+  mesh region.
+- 组网: node status names two more reasons the Agent holds a network back: the node kernel does not take the admission list, and the network's kind is neither managed nor legacy.
+- Mesh custom paths: a waypoint without a static key in the admission
+  list is marked `path_waypoint_not_admitted`. The node alert
+  `paths_unsupported` is labelled. Subnet targets are IPv4 only, and the
+  form now says so.
+- Mesh: custom paths. An administrator can define, for one node or full
+  node device of a region, the path to a peer or a private subnet through
+  1 to 6 waypoints (`/api/v4/kernel/mesh/paths`, section 自定义路径 of the
+  组网 page). Paths are stored by member and delivered in each network's
+  `routing.paths` with the members' current addresses; a path whose member
+  no longer resolves is left out and flagged, and a device without an Agent
+  gets paths only when its kernel lists `mesh_paths`. The list shows the
+  state the source reports for each path.
+- Mesh: external network bridges (R36). A node of the mesh can advertise
+  chosen addresses and subnets of another overlay network in its home
+  region (`/api/v4/kernel/mesh/bridges`): its external interface, the
+  routes (single addresses also inside 100.64.0.0/10 and
+  fd7a:115c:a1e0::/48, private subnets outside them and outside the
+  mesh's own ranges) and the members, devices and host groups allowed
+  through it. The node gets the section `external_bridge` with the allow
+  list expanded to current addresses. An address or segment that leaves
+  an allow list is not given out again until the bridge node reports a
+  list without it applied (migration 0051).
+- Mesh: the intranet name list marks a name that a bridge node's gateway
+  publishes for an address inside the bridge's external routes as an
+  external network device (source `external`, spec section 15.12 item 5).
+  The names delivered to the nodes are unchanged.
+- Mesh: a local device name whose address lies inside the external
+  routes of another bridge node lists those nodes (`bridged_by`), shown
+  as 「经 … 桥接」 in the name list, since the traffic goes through their
+  bridge. The device name form says to pick the bridge node as the
+  gateway of an external network device. The design document lists every
+  name source.
+- Mesh: `bridged_by` lists only the bridge nodes of the gateway's own
+  region, since a bridge advertises its routes only in its home region.
+- Mesh: the node list marks nodes that run a network without forward secrecy (the Agent-reported `networks[].forward_secrecy` of running networks). Nothing is shown when the field is missing.
+- 组网: an enrollment credential of the role 完整节点 enrolls a router or server without an Agent as a full mesh node. It gets a fixed address of its region's server segment (given on the credential and kept until it is used, or the lowest free one), which is never reclaimed, listens on TCP and UDP 11010, and advertises only the local subnets an administrator confirms in the device list (`PUT /api/v4/kernel/mesh/devices/:device_id/subnets`, audited as `mesh_device_subnets`; migration 0048).
+- Mesh: a host group is warned (`gateway_instance_shared`) when another
+  node of its gateway's region reports the instance id of the gateway or
+  the standby gateway, since the group names its gateways by instance id.
+  Nodes without a membership in that region are not counted.
+- 组网: every region network is sent as a managed network with its admission list, `native_keys`: the static public keys of its member nodes, as their Agents report them, and of its enrolled devices without an Agent, which give their key at enrollment or in their first report after it and cannot change it afterwards. A new or changed key reaches the region's nodes at once. Revoking or deleting a device takes its key off the list, so the nodes refuse it at once instead of needing a new network key. The device list marks devices that have not given a key yet or report another one, and node status shows a refused peer that is not on the list (migration 0050).
+- 组网: a network the node kernel holds until the admission list names its key shows as on hold, with the reason. Only a report sent with the device's current token binds its static key, a revoked device releases its key, a key a member or another device has is not bound, and a retried enrollment cannot change a bound key.
+- Mesh: region directory, preferred region and automatic region choice for
+  kernel 0.4 (appendix D of the mesh protocol). A credential can name a
+  `preferred_region`, and the mesh settings hold a default one and the
+  responder port (migrations 0055, 0056): when the device's latencies
+  choose the region, the preferred region's latency counts 0.8 times, ties
+  go by sort then id. Devices read the directory with a credential (not
+  consumed) or a device token (`GET /api/v5/mesh/device/directory`). The
+  configurations carry the `region` object (current region, basis, directory,
+  the probe responder of a border node) and the per-network `region_request`
+  state, for the kernel capabilities `mesh_region_probe` and
+  `mesh_region_request_state` (the basis is stored, migration 0057). A
+  pending region request can be withdrawn (`DELETE
+  /api/v5/mesh/device/region-change`, the Agent payload
+  `{"withdraw": true}`). An administrator can add an Agent node with an
+  automatic region (`/api/v4/kernel/mesh/auto-members`, migration 0058):
+  its reported latencies place it. A node's region suggestion is kept and
+  answered as `region_suggestion` in the member and device lists.
+- Mesh: node and device configurations carry the region's resolver address
+  as `dns.resolver_address` (spec section 15.9.2, item 8): nodes no longer
+  derive it. While a device still holds the address from before it was
+  reserved, it is not delivered and the region is marked
+  `resolver_address_held`; it is delivered once the device takes another
+  address. Agents leave the field out for kernels that do not take it.
+- Mesh: subnet requests from full nodes (R35). A full node without an
+  Agent, such as a router, asks with its device token to advertise its
+  local subnets (`POST /api/v5/mesh/device/subnet-request`, at most 16
+  private IPv4 networks; an empty list withdraws the request). The device
+  list shows the pending request, and an administrator approves it, which
+  replaces the confirmed subnets under the usual overlap checks, or
+  rejects it (`/api/v4/kernel/mesh/devices/:device_id/subnet-request`;
+  migration 0052).
+- Node groups hold their region relays (`relays`, host:port) and the
+  relays' release caches (`release_caches`, https), migration 0049. The
+  group's install command and a group node's enrollment command carry
+  `--relay` and `--release-cache`; `install.sh` checks Control through the
+  relays (one working is enough, none fails the preflight), joins through
+  them and writes `GRPCRelays` and `ReleaseCaches` into the Agent's
+  configuration. Nodes that already joined get the route in their desired
+  configuration as `control_route` (an Agent without support ignores it).
+
+### Changed
+
+- `TERMS.md` follows the baseline 2.2.0: section 1 adds 「提供地区」, the
+  AnixOps Net client is not offered in mainland China. A new clause, so no
+  new consent is asked.
+- The ANX client section of the subscription page states that the client is
+  not offered in mainland China. When the reverse proxy answers the client
+  route with `451`, the section says downloads are not available in this
+  region instead of hiding (docs/reference/client-downloads.md, Region).
+- 访问统计: the categories are finer. Updates, cloud storage, development, productivity, shopping and payments, ads and analytics and network services are their own categories, so `web` no longer hides most of the traffic; the download category keeps game content servers and torrent sites. The QoS defaults put download, update, cloud storage and developer traffic at low priority.
+- The node group sheet labels its defaults as applying only to nodes that
+  join later.
+- Mesh: a device without an Agent gets its region network only when its
+  kernel lists `mesh_native_keys` (region networks admit only the keys
+  they list, which an older kernel ignores), and `dns.resolver_address`
+  only with `mesh_resolver_address`. The capabilities come from the
+  `features` of the enroll request or of `GET /api/v5/mesh/device/config`
+  (comma separated), or else from the top-level `features` of the
+  device's latest report. The device list marks an enrolled device that
+  has not named `mesh_native_keys` (`native_keys_unsupported`).
+- 组网: an intranet name that more than one entry has goes to the nodes with each of its addresses (R28); the kernel answers them all and marks the name. Name normalization replaces combining marks too and encodes a node's name whole before cutting it to 63 bytes. A reserved range (an old network during a migration) has the regions' prefix length. A region change request to a disabled region is refused, and approving one whose region was disabled since is refused.
+- Mesh: the host group list returns `gateway_shared_with` and
+  `standby_shared_with`, the nodes that report the same instance id, and the
+  standby has its own warning, `standby_instance_shared`. The page names the
+  nodes and explains the usual cause.
+- Upgrade: a domain suffix saved earlier under `home.arpa` (or any other
+  suffix outside `internal`) stops intranet names on every node as soon
+  as the panel is upgraded. Open 组网 → 设置 before or right after the
+  upgrade and save a suffix under `internal`, such as `mesh.internal`.
+  Until then the settings, the name list and the device list say the
+  names are not delivered, and the devices show no full names.
+- Mesh: while the saved suffix breaks the rule, the disabled `dns`
+  section carries no `resolver_address` either, so no node intercepts
+  queries it would not answer. The suffix is lowercased for ASCII letters
+  only, as in the client and the settings form.
+- Mesh: the intranet domain suffix now follows the kernel's rule. It must
+  have at least two labels and lie under `internal` (default
+  `mesh.internal`). It is compared without one final dot and in
+  lowercase, and has at most 172 characters. The root, any single label,
+  `arpa` and everything under it (including `home.arpa`), `local` and
+  everything under it, and every other domain are refused. The settings
+  page explains the reason before saving. A suffix saved before this rule
+  is no longer delivered: nodes get `dns.enabled: false` with no names,
+  and the settings show `name_suffix_invalid` until a valid suffix is
+  saved.
+- 组网: intranet names use the character data of Unicode 15.1.0 from a generated table shared with the node kernel: each character takes its simple lowercase mapping (İ becomes i), and characters unassigned in that version become hyphens. A long non-ASCII name drops whole characters until its encoded label fits in 63 bytes, instead of being cut inside the encoding.
+- 组网: the enrollment page states that credentials are for this platform's clients, installer and router package only; nodes of other implementations do not join a managed network directly and stay in the old network, bridged by this platform's nodes.
+- Mesh: the last usable address of each region's range (for example
+  `.255.254` of a /16) is the region's fixed resolver address (spec
+  section 15.9.2, item 8) and is given to no node, so the device pool is
+  one address smaller. The region list returns it as `resolver_address`.
+  A device that held it before is marked `reserved_address`, is never
+  reclaimed, and can take a pool address with "Assign new address".
+- Mesh: a region range, the host group supernet, a host group segment or a
+  full node's advertised subnet overlapping 100.64.0.0/10 is marked
+  `shared_address_space` (spec section 15.4, coexistence with other
+  overlay software). The region, settings and advertised subnet forms
+  show the warning as the range is typed. Such ranges are still accepted.
+- Mesh: the device pool usage counts only pool addresses, not a full
+  node's fixed address nor a reserved resolver address.
+- Control's `/install*` routes rate limit region relays (`grpc.relay_sources`)
+  with a budget of their own (50/s, burst 200) instead of the public
+  per-address one (5/s, burst 10): every install of a region reaches
+  Control from its relay's address.
+- `install.sh` takes any HTTP answer through a relay (TLS completed with
+  Control's certificate) as the relay carrying Control; a busy Control
+  (HTTP 429) is retried by the downloads instead of ruling the relay out.
+  A metadata failure through a relay names the relay and Control's load
+  instead of suggesting a direct request.
+- With several relays, the rendered command tries each in turn for the
+  script and reads it whole before bash runs it.
+- An Agent zip from a release cache is installed only with its release
+  signature; the signature comes from the mirror or from Control through
+  the relay.
+- Re-running a group's command on a node whose configuration lacks the
+  route sets `GRPCRelays` and `ReleaseCaches` in place and keeps every
+  other line (the Forward section, manual edits); a configuration that
+  cannot be edited line by line is rewritten as before, the old one kept.
+- A zip from a release cache needs OpenSSL 3 to check its signature: the
+  installer requires `openssl` with `--release-cache`, and refuses the zip
+  when its OpenSSL cannot verify Ed25519.
+- A configuration rewritten for the route (one that cannot be edited line
+  by line) keeps the node's one-line Forward section.
+- Running a group's command with relays removes the route the Agent stored
+  from Control (`control-route-*.json` in the stream state directory), so
+  the command's route applies; Control sends its current route again over
+  the stream.
+- With `--relay`, `install.sh` never contacts Control directly (R34): every
+  request to Control's https address goes through the first relay that
+  forwards Control's https port (same port number, AnixOps-ansible
+  `region_relay_control_https`); the rendered command fetches the script
+  through the first relay too (`curl --connect-to`). `/install/ip` is not
+  asked through a relay. With `--release-cache`, the Agent zip comes from
+  the caches first, by its SHA-256.
+- Re-running a group's command with relays on a node installed directly
+  rewrites its configuration with the route (backup kept), so it moves
+  behind the relays.
+- Relay and cache ports must be plain numbers (no sign, no leading zero),
+  as the installer requires.
+- The `control_route` contract: an empty or missing relay list never means
+  "reach Control directly"; only an explicit `direct: true`, which Control
+  does not send yet, would.
+
+### Removed
+
+- The node tag `legacy-node` (the only tag of the nodes from before the 5.0
+  Agent) is cleared (migration 0053, data only).
+
+### Fixed
+
+- A node that was offline longer than its Agent certificate's 7 days comes
+  back by itself: `AgentEnrollment.Renew` accepts a certificate that expired
+  at most 90 days ago when it is not revoked and the node is enabled, and
+  issues a new one. Before, such a node needed a new enrollment token and a
+  rerun of the install command. Needs the matching Agent release. An expired
+  certificate still authenticates nothing else; a revoked or disabled node
+  never renews. Behind an nginx gRPC edge the expired certificate is refused
+  by nginx, as before.
+- 组网: choosing a node's, a full node's or a device's address locks its region on PostgreSQL, so two changes at once can no longer give one address to two members; saving two full nodes' subnets at once takes turns, so overlapping subnets are refused. A full node credential keeps its address only until it expires; a region's new range clears the addresses its unused credentials keep, and deleting a region removes its unused credentials. The advertised subnets request is limited to 16 KiB.
+- 组网: changing or deleting a region locks it first, so a node or device joining at the same time can no longer keep an address outside the new range or in a deleted region. Changes that choose addresses in several regions lock every region in one order, and a deadlock or serialization failure runs the change again. Giving a device its address reads the device again under the region's lock. A new region code alone keeps the addresses unused full node credentials reserve. Regions, the host group supernet and reserved ranges can no longer overlap a full node's confirmed subnets, and these changes take turns. The address locks are tested with concurrent changes on PostgreSQL in CI.
+- 组网: a static key a node reports is not taken when a device or another node has it, so revoking that device always takes its key off the admission list.
+- 组网: a region change request no longer locks its target region after the member or device, the order opposite to approvals and moves, so a request at the same time as a move no longer ends in a database error. Deleting a device or removing a node locks its row before its pending changes, in the order an approval takes them. A device's configuration that gives it an address uses the region as read under the lock.
+- Mesh custom paths: a host group can no longer be created over a path's
+  subnet target, which made the kernel refuse the source node's whole
+  configuration. An explicit segment holding a target is refused, and an
+  automatic segment skips it. Saving a path and creating a group take the
+  same lock. A conflict that already exists is checked again at delivery:
+  the path is left out and marked `path_target_in_host_group`.
+- Deleting a device or removing a node from the mesh deletes every path
+  that names it, so a node rejoining under the same identity does not
+  inherit old paths. The audit records of both actions carry
+  `paths_deleted`.
+- 组网: renaming a device while it moves to another region or gets a new address no longer writes back its old region and address; each change writes only its own fields. A full node's new address locks the device before its full node record, in the order a delete takes them. A host group or name whose gateway is removed at the same time is refused instead of keeping a gateway that left the mesh.
+- Mesh: a device without an Agent gets the `dns` section only when its
+  kernel lists `mesh_dns`. The `features` of a configuration read are
+  limited to 4 KiB and 64 names, those of an enroll request to 64 names
+  (400 otherwise).
+- Mesh: a bridge node's report without `externalBridge` no longer releases
+  the addresses held for it. Only an explicit `null` observed after the
+  bridge was removed shows the node no longer bridges; a missing value is
+  unknown, as the kernel may still bridge with the old allow list. A
+  report with the alert `external_bridge_unsupported` and no
+  `externalBridge` counts as a node running no bridge.
+  Two consecutive reports received after the removal must both show the
+  release, so a late or out-of-order report cannot release alone.
+  A node's report observed before the stored one is dropped, and reading
+  the previous report, storing the new one and releasing holds happen
+  under one lock.
+  Only a report received within two minutes of the stored one counts as
+  out of order (logged and counted); later, an earlier observed time is
+  taken as the node's clock set back and the report is accepted.
+  While a network reports `external_bridge_downgrade_residue` (old bridge
+  rules may remain after a kernel downgrade), nothing held there is
+  released, even with `null` or `external_bridge_unsupported`; the alert
+  is shown as 外部网络桥接规则可能残留，请清理后删除记录文件.
+  The alert `external_bridge_lock_held` (another process on the host holds
+  the bridge lock) is labelled and, like
+  `external_bridge_downgrade_residue`, releases nothing while reported:
+  the holder may be an old instance that hangs with its rules in force.
+- 组网: two region change requests for one member at once no longer both stay pending on PostgreSQL, and a direct move settles only changes still pending.
+- Mesh: a host group whose standby reports the gateway's instance id no longer
+  delivers `backup_gateway`; the kernel rejected the region's configuration
+  when it equalled the gateway.
+- Mesh: the shared instance id warning of a host group also counts the boundary
+  nodes of other regions that are members of the gateway's region.
+- 组网: the region list marks a node whose static key a device or another node has, including a repeat from before the check, instead of only writing a server log line; the node's key is written only if no other owner took it in the same statement.
+- 组网: a device or node deleted while it was being moved, renamed or given an address no longer comes back. Writes to devices, regions, host groups and names now refuse a row deleted meanwhile, and a node is moved only while it is still in the mesh. A region change request locks its target region first, so the region cannot be deleted while a request for it is written. A device's configuration read just as its region is disabled answers no network.
+- Mesh: the `paths_deleted` count in the `mesh_device_delete` and
+  `mesh_member_remove` audit records is now the number of paths the
+  deletion itself removed. Before, it was read before the deletion
+  transaction.
+- 组网: every change that gives an address reads its region under the region's lock, so a range changed at the same time can no longer leave a node, device or credential with an address of the old range; an enrollment by latency checks again that the chosen region is still enabled. A boundary node added while a region is created joins the new region too. A change that collided waits a short random time before it runs again. The name table's SHA-256 is checked by the tests, so the copy the node kernel uses cannot drift apart unnoticed.
+- 组网迁区：网络的 `region_request` 只反映成员自己提出的申请；最近一条为管理员发起的变更、
+  或目标地区已删除时为 `null`，不再下发空的地区代码。
+- 组网迁区：成员撤回（设备 `DELETE /api/v5/mesh/device/region-change`、Agent 的
+  `{"withdraw": true}`）只处理成员自己的申请，不再取消管理员发起的待执行移动。
+- Network routes: a route that allows private targets
+  (`TARGET_POLICY_ALLOW_PRIVATE`, administrators' routes only) now tells
+  the exit so. Control lists the route's targets in the exit's
+  `Forwarding.private_targets` for the route's last transport (new
+  `anixops.network.v1` field, additive), and the accepting end may dial
+  exactly those addresses and ports; every other private, loopback or
+  link-local destination stays refused. Before, the setting was dropped
+  for network routes and a route to a LAN address behind the exit never
+  connected. The exit needs an Agent that passes the list on.
+- Route detail: on an ANX route (entry and exit on the network model) the
+  entry checks each target through the whole path, entry to exit to target.
+  These checks were shown as the entry's own upstreams ("hop 1 has an
+  upstream with an open circuit"), which read as if the entry dialed the
+  target directly. They now appear under the targets ("checked end to end by
+  <entry>"), the banner names them end-to-end checks and says when no target
+  is reachable, the health table labels them "End to end", and they no
+  longer mark the entry's dot or feed the entry latency card, which keeps
+  the entry-to-next-hop link round trip.
+
+### Security
+
+- `anix-relay` cache: a source is compared and remembered in one canonical
+  form (lower-case host, re-encoded path; a query or fragment is refused),
+  so another spelling of an allowed file cannot start a new download. A
+  source's learned SHA-256 is forgotten after an hour, so a replaced release
+  can be fetched again.
+- `anix-relay`: the per-source limits count an IPv6 /64 as one source, both
+  `max_connections_per_source` and the cache's `max_requests_per_source`.
+- `anix-relay` cache: new `max_connections` (1024) bounds the open
+  connections from everyone together, and a response may take at most one
+  minute plus twice `fetch_timeout`, so a reader that stops reading cannot
+  hold a connection for ever.
+- `grpc.relay_sources` refuses IPv4-mapped IPv6 ranges such as
+  `::ffff:0.0.0.0/96`, which Go reads as all of IPv4: write IPv4 ranges as
+  IPv4.
+- `anix-relay` cache: downloads are shared per source, whatever hash each
+  request asks for, and keep the file under its real SHA-256; a request
+  that waited for a download slot finds a download that finished meanwhile.
+  New `max_misses_per_source` (30 an hour) bounds the downloads one address
+  starts, and one address never waits on as many sources as there are
+  download slots.
+- `grpc.relay_sources` refuses prefix lengths with a leading zero
+  (`10.0.0.0/08`), which took effect as `/8` without the width check.
+
 ## 5.0.14 - 2026-11-25
 
 ### Added
