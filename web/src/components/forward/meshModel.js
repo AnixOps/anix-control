@@ -209,3 +209,33 @@ export function enrollmentState(enrollment, now = Date.now()) {
   if (enrollment.used_at) return 'used'
   return Date.parse(enrollment.expires_at) <= now ? 'expired' : 'valid'
 }
+
+// hostGroupAdvertiser answers what the last statuses say about a host group
+// (cidr is its segment): null when no fresh status lists the group (an older
+// kernel does not report hostGroups, so nothing is claimed); otherwise
+// { advertiser, role, withheld }. advertiser is the node_ref of the node
+// advertising the range now (role gateway or backup) or '' for none;
+// withheld is true when the gateway yields the range because its host
+// cannot carry it.
+export function hostGroupAdvertiser(members, cidr, now = Date.now()) {
+  let reported = false
+  let advertiser = ''
+  let role = ''
+  let withheld = false
+  for (const member of members || []) {
+    const received = Date.parse(member?.status_received_at || '')
+    if (Number.isFinite(received) && now - received > STATUS_STALE_MS) continue
+    for (const network of panelNetworks(member)) {
+      for (const group of Array.isArray(network?.hostGroups) ? network.hostGroups : []) {
+        if (group?.cidr !== cidr) continue
+        reported = true
+        if (group.role === 'gateway' && group.withheld === true) withheld = true
+        if (group.advertising === true && !advertiser) {
+          advertiser = member.node_ref
+          role = group.role === 'backup' ? 'backup' : 'gateway'
+        }
+      }
+    }
+  }
+  return reported ? { advertiser, role, withheld } : null
+}

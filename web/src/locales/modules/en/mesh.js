@@ -92,7 +92,12 @@ export default {
         external_bridge_ipv6_forwarding_off: 'IPv6 forwarding off',
         external_bridge_downgrade_residue: 'External network bridge rules may remain. Remove them, then delete the record file.',
         external_bridge_lock_held: 'Another process on this host holds the external network bridge; the bridge capability is not enabled.',
-        paths_unsupported: 'The kernel on this host does not support custom paths; the paths are not applied.'
+        paths_unsupported: 'The kernel on this host does not support custom paths; the paths are not applied.',
+        advertise_withdrawn: 'A host group range is withheld because the host cannot carry it',
+        ipv6_forwarding_off: 'IPv6 forwarding off on this host',
+        subnet_router_lock_held: 'Another process on this host holds the subnet router; the capability is not enabled',
+        reverse_zones_truncated: 'Reverse zones were truncated',
+        subnets_left_out: 'Some advertised ranges do not fit in the route information (at most 256) and are not sent'
       }
     },
     region: {
