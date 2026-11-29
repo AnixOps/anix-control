@@ -260,3 +260,42 @@ func TestWithdrawnRegionRequests(t *testing.T) {
 	require.NoError(t, db.First(&approved, second.ID).Error)
 	require.Equal(t, model.MeshChangeApproved, approved.Status, "an approved change stays")
 }
+
+func TestRegionRequestShowsOnlyTheMembersOwnRequestToAnExistingRegion(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	eu := region(t, db, "eu", "10.152.0.0/16")
+	ap := region(t, db, "ap", "10.154.0.0/16")
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	requestOf := func() any {
+		member, err := NodeMember(db, proxy(1))
+		require.NoError(t, err)
+		return member["networks"].([]map[string]any)[0]["region_request"]
+	}
+
+	// An administrator's pending move is not the member's request: not
+	// shown, and the member's withdrawal leaves it pending.
+	moved, err := RequestChange(ctx, db, ChangeInput{Node: "proxy-1", ToRegionID: eu.ID}, model.MeshChangeAdmin, nil, now)
+	require.NoError(t, err)
+	require.Nil(t, requestOf())
+	_, err = RequestNodeChange(ctx, db, proxy(1), []byte(`{"withdraw":true}`), now)
+	require.NoError(t, err)
+	var row model.MeshRegionChange
+	require.NoError(t, db.First(&row, moved.ID).Error)
+	require.Equal(t, model.MeshChangePending, row.Status, "the administrator's move stays pending")
+	_, err = RejectChange(ctx, db, moved.ID, "", nil, now)
+	require.NoError(t, err)
+	require.Nil(t, requestOf(), "nor is it shown once rejected")
+
+	// The member's request to ap, rejected, then ap deleted: null, so the
+	// kernel is never handed an empty region code.
+	asked, err := RequestNodeChange(ctx, db, proxy(1), []byte(`{"region":"ap"}`), now)
+	require.NoError(t, err)
+	_, err = RejectChange(ctx, db, asked.ID, "no", nil, now)
+	require.NoError(t, err)
+	require.Equal(t, "ap", requestOf().(map[string]any)["region"])
+	require.NoError(t, DeleteRegion(ctx, db, ap.ID))
+	require.Nil(t, requestOf())
+}
