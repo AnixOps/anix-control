@@ -275,7 +275,7 @@ describe('NodeDetail', () => {
       }] })
       kernelApi.setKernelAgentCertificateLifetime.mockResolvedValue({ node: 'proxy-5', days: 90 })
       await renderPage('/admin/nodes/5?section=credentials')
-      const field = await screen.findByRole('spinbutton', { name: /Certificate lifetime \(days\)/ })
+      const field = await screen.findByRole('spinbutton', { name: 'Certificate lifetime (days)' })
       await waitFor(() => expect(field.value).toBe('30'))
       expect(screen.getByText('For nodes that stay offline for long periods. Takes effect from the next renewal.')).toBeTruthy()
       expect(screen.getByTestId('node-cert-lifetime-not-after').textContent).toContain('2999-02-01')

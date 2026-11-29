@@ -6,19 +6,24 @@
       :value="format.dateTime(certificate.notAfter)"
       data-testid="node-cert-lifetime-not-after"
     />
-    <div class="node-cert-lifetime__form">
-      <UiNumberField
-        v-model="days"
-        :label="t('admin.nodes.certLifetime.label')"
-        :help="t('admin.nodes.certLifetime.help')"
-        :unit="t('admin.nodes.certLifetime.unit')"
-        :min="MIN_DAYS"
-        :max="MAX_DAYS"
-        :disabled="saving"
-        data-testid="node-cert-lifetime-days"
-      />
-      <UiButton :loading="saving" :disabled="!valid" data-testid="node-cert-lifetime-save" @click="save">{{ t('admin.nodes.certLifetime.save') }}</UiButton>
-    </div>
+    <UiGroupedListRow
+      :label="t('admin.nodes.certLifetime.label')"
+      :description="t('admin.nodes.certLifetime.help')"
+      label-for="node-cert-lifetime-days"
+    >
+      <span class="node-cert-lifetime__control">
+        <UiNumberField
+          id="node-cert-lifetime-days"
+          v-model="days"
+          :unit="t('admin.nodes.certLifetime.unit')"
+          :min="MIN_DAYS"
+          :max="MAX_DAYS"
+          :disabled="saving"
+          size="md"
+        />
+        <UiButton :loading="saving" :disabled="!valid" data-testid="node-cert-lifetime-save" @click="save">{{ t('admin.nodes.certLifetime.save') }}</UiButton>
+      </span>
+    </UiGroupedListRow>
   </UiGroupedList>
 </template>
 
@@ -73,11 +78,9 @@ async function save() {
 </script>
 
 <style scoped>
-.node-cert-lifetime__form {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+.node-cert-lifetime__control {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
 }
 </style>
