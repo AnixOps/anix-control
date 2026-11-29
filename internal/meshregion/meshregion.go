@@ -135,6 +135,19 @@ const WarningResolverAddressHeld = "resolver_address_held"
 // secret_unavailable.
 const WarningMeshConfigHeld = "mesh_config_held"
 
+// WarningMeshHeld: a warning of a member row. The node's Agent reported the
+// top-level "held": true of its status: it keeps the network state it has
+// because the panel sent the held mesh member ({"hold": true}).
+const WarningMeshHeld = "mesh_held"
+
+// reportedHeld tells whether a node's report has the top-level "held": true.
+func reportedHeld(payload string) bool {
+	var shape struct {
+		Held bool `json:"held"`
+	}
+	return json.Unmarshal([]byte(payload), &shape) == nil && shape.Held
+}
+
 // WarningSecretUnavailable: an enabled region's network key is missing or
 // cannot be unsealed (no usable root key, or a key sealed under another),
 // so the region network is delivered to no node and no device. The legacy
@@ -274,6 +287,9 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 				var warnings []string
 				view.LocalLegacy, warnings = localLegacy(status.Payload, delivered[member.NodeRef])
 				view.Warnings = append(view.Warnings, warnings...)
+			}
+			if reportedHeld(status.Payload) && !contains(view.Warnings, WarningMeshHeld) {
+				view.Warnings = append(view.Warnings, WarningMeshHeld)
 			}
 			view.Status = json.RawMessage(status.Payload)
 			view.RegionSuggestion = suggestionOf(status.Payload)
@@ -882,9 +898,75 @@ func heldNodes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMemb
 // networks of its enabled regions (agent-contract.md section 2), nil when
 // it is in none, when the feature is off, or before the tables exist. When
 // a network key the node should get (a region's, or the legacy network's of
-// a bridge it is) cannot be unsealed it answers ErrConfigHeld and no member:
-// the whole configuration is held, no item is dropped.
+// a bridge it is) cannot be unsealed, a node whose report lists mesh_hold
+// (FeatureAgentHold) gets the held member {"hold": true, "region": ...}, with
+// no "networks" at all (the Agent keeps the network state it has, and the
+// other members of its configuration are built and pushed as usual); any
+// other node gets ErrConfigHeld and no member: the whole configuration is
+// held, no item is dropped, and never an empty "networks" (which the Agent
+// reads as "retire every network").
 func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error) {
+	member, err := nodeMember(db, node)
+	if !errors.Is(err, ErrConfigHeld) {
+		return member, err
+	}
+	capable, featuresErr := nodeHonoursHold(db, node.String())
+	if featuresErr != nil {
+		return nil, featuresErr
+	}
+	if !capable {
+		return nil, err
+	}
+	slog.Warn("mesh: only the node's mesh configuration is held, the rest of its configuration is built as usual", "node", node.String())
+	return heldMember(db, node.String())
+}
+
+// nodeHonoursHold tells whether the node's latest report lists the Agent
+// feature mesh_hold: an older Agent ignores the flag and would apply the rest
+// of the snapshot as if the mesh member were empty, so it is never sent one.
+func nodeHonoursHold(db *gorm.DB, nodeRef string) (bool, error) {
+	var rows []model.MeshStatus
+	if err := db.Where("node_ref = ?", nodeRef).Limit(1).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	return len(rows) > 0 && reportedFeatures(rows[0].Payload)[FeatureAgentHold], nil
+}
+
+// heldMember is the member "mesh" of a node whose mesh configuration is held
+// (NodeMember): the flag, and the region object as it is for a delivered
+// network (the home region's code and basis, the directory, the border
+// node's responder). It has no "networks".
+func heldMember(db *gorm.DB, nodeRef string) (map[string]any, error) {
+	var homes []model.MeshMember
+	if err := db.Where("node_ref = ? AND home = ?", nodeRef, true).Order("id ASC").Limit(1).Find(&homes).Error; err != nil {
+		return nil, err
+	}
+	var home *model.MeshRegion
+	var homeMember model.MeshMember
+	if len(homes) > 0 {
+		var regions []model.MeshRegion
+		if err := db.Where("id = ? AND enabled = ?", homes[0].RegionID, true).Limit(1).Find(&regions).Error; err != nil {
+			return nil, err
+		}
+		if len(regions) > 0 {
+			home, homeMember = &regions[0], homes[0]
+		}
+	}
+	directory, err := defaultDirectory(db)
+	if err != nil {
+		return nil, err
+	}
+	var responder map[string]any
+	if home != nil && homeMember.Boundary {
+		if responder, err = responderSection(db); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"hold": true, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
+}
+
+// nodeMember is NodeMember without the held form.
+func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error) {
 	if !features.Enabled(Feature) || !db.Migrator().HasTable(&model.MeshMember{}) {
 		return nil, nil
 	}

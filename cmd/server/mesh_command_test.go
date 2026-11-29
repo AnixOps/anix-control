@@ -98,6 +98,16 @@ func TestMeshResealSecretsCommand(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, legacyKey, opened)
 
+	// One operation log entry: the counts and the two key ids, no key.
+	var entries []model.OperationLog
+	require.NoError(t, db.Where("action = ?", "mesh_secret_reseal").Find(&entries).Error)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "mesh", entries[0].Module)
+	assert.Equal(t, "regions=1 legacy=1 desired=0 old_kek_id="+oldKey.KEKID()+" new_kek_id="+f.key.KEKID(), entries[0].Content)
+	for _, secret := range []string{regionKey, legacyKey, oldKey.Base64(), f.key.Base64()} {
+		assert.NotContains(t, entries[0].Content, secret)
+	}
+
 	// Other `mesh` words are not served.
 	var out, errOut bytes.Buffer
 	handled := false

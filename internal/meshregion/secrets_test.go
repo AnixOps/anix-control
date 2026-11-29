@@ -3,6 +3,7 @@ package meshregion
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
@@ -185,4 +186,59 @@ func TestRegionWithoutKeyWarnsOnlyWhenEnabled(t *testing.T) {
 	regions, err = List(ctx, db)
 	require.NoError(t, err)
 	assert.Contains(t, regions[0].Warnings, WarningSecretUnavailable)
+}
+
+// A node whose report lists mesh_hold gets the held member when a network
+// key cannot be unsealed: {"hold": true} and the region object, never
+// "networks" (not even an empty list). A node without the feature gets
+// ErrConfigHeld, and one whose report says held is marked in the list.
+func TestNodeMemberHoldIsSentOnlyToANodeThatHonoursIt(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	row, _ := storedRegion(t, db, cn.ID)
+	plain, err := openRegionSecret(row)
+	require.NoError(t, err)
+	useTestKEK(t, meshsecrettest.Other)
+
+	_, err = NodeMember(db, proxy(1))
+	require.ErrorIs(t, err, ErrConfigHeld, "no report yet: no feature")
+	report := func(payload string) {
+		require.NoError(t, RecordStatus(ctx, db, proxy(1), []byte(payload), now, now))
+	}
+	report(`{"features":["mesh","mesh_legacy_keep"],"networks":[{"id":"cn","running":true}]}`)
+	_, err = NodeMember(db, proxy(1))
+	require.ErrorIs(t, err, ErrConfigHeld, "an Agent without mesh_hold ignores the flag")
+
+	report(`{"features":["mesh","mesh_hold"],"networks":[{"id":"cn","running":true}]}`)
+	member, err := NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	assert.Equal(t, true, member["hold"])
+	assert.Contains(t, member, "region")
+	assert.NotContains(t, member, "networks")
+	encoded, err := json.Marshal(member)
+	require.NoError(t, err)
+	assert.NotContains(t, string(encoded), plain)
+	assert.NotContains(t, string(encoded), row.SecretSealed)
+	assert.Equal(t, "cn", member["region"].(map[string]any)["current"], "the home region object is kept")
+
+	// The key opens again: the networks are back and there is no hold.
+	useTestKEK(t, meshsecrettest.KEK)
+	member, err = NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	assert.NotContains(t, member, "hold")
+	assert.Len(t, member["networks"], 1)
+
+	// An Agent that reports held is marked in the list.
+	report(`{"held":true,"features":["mesh","mesh_hold"],"networks":[{"id":"cn","running":true}]}`)
+	regions, err := List(ctx, db)
+	require.NoError(t, err)
+	require.Len(t, regions[0].Members, 1)
+	assert.Contains(t, regions[0].Members[0].Warnings, WarningMeshHeld)
+	report(`{"features":["mesh","mesh_hold"],"networks":[{"id":"cn","running":true}]}`)
+	regions, err = List(ctx, db)
+	require.NoError(t, err)
+	assert.NotContains(t, regions[0].Members[0].Warnings, WarningMeshHeld)
 }

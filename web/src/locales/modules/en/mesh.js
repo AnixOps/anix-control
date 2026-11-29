@@ -82,6 +82,7 @@ export default {
         invalid_kind: 'Invalid network kind',
         static_key_taken: 'Static key used by another member',
         mesh_config_held: 'Mesh configuration held: a network key cannot be unsealed',
+        mesh_held: 'Mesh configuration on hold',
         external_bridge_unsupported: 'Kernel without external network bridges',
         external_bridge_apply_failed: 'External network bridge not applied',
         external_bridge_ipv6_forwarding_off: 'IPv6 forwarding off',

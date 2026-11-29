@@ -8,11 +8,14 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/backup"
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
+	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
+	"gorm.io/gorm"
 )
 
 const meshCommandUsage = `usage:
@@ -109,7 +112,30 @@ func resealMeshSecrets(arguments, environ []string, stdout, stderr io.Writer) in
 	if err != nil {
 		return fail(meshExitFailed, err)
 	}
+	// The operation log gets one entry: the row counts and the two key ids,
+	// never a key. The keys are already sealed again, so a failure to write
+	// the entry is reported, not rolled back.
+	if err := recordMeshReseal(db, counts, old.Key, current, time.Now()); err != nil {
+		_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s); %d desired configuration(s) updated.\n",
+			counts.Regions, counts.Legacy, counts.Desired)
+		return fail(meshExitFailed, fmt.Errorf("the keys were sealed again but the operation log entry could not be written: %w", err))
+	}
 	_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s); %d desired configuration(s) updated.\n",
 		counts.Regions, counts.Legacy, counts.Desired)
 	return meshExitOK
+}
+
+// meshResealAction is the type of the operation log entry `mesh
+// reseal-secrets` writes.
+const meshResealAction = "mesh_secret_reseal"
+
+// recordMeshReseal writes the operation log entry of a finished reseal: the
+// numbers of rows sealed again and the key ids (rootkey.Key.KEKID) of the old
+// and the new root key. Nothing in it can reveal a key.
+func recordMeshReseal(db *gorm.DB, counts meshsecret.Counts, old, current rootkey.Key, now time.Time) error {
+	return db.Create(&model.OperationLog{
+		Username: "cli", Action: meshResealAction, Module: "mesh", TargetType: "mesh_secret", Status: 1, CreatedAt: now,
+		Content: fmt.Sprintf("regions=%d legacy=%d desired=%d old_kek_id=%s new_kek_id=%s",
+			counts.Regions, counts.Legacy, counts.Desired, old.KEKID(), current.KEKID()),
+	}).Error
 }
