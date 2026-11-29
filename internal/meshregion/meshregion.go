@@ -58,9 +58,9 @@ const (
 // Network settings Control fixes for every region network.
 const (
 	// Port is the TCP and UDP port the nodes listen on.
-	Port   = 11010
-	cipher = "aes-gcm"
-	policy = "latency"
+	Port          = 11010
+	networkCipher = "aes-gcm"
+	policy        = "latency"
 )
 
 var (
@@ -882,7 +882,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-			"secret": region.Secret, "secure_mode": true, "cipher": cipher,
+			"secret": region.Secret, "secure_mode": true, "cipher": networkCipher,
 			"address": fmt.Sprintf("%s/%d", member.Address, prefix.Bits()), "role": "full",
 			"listen":      []map[string]any{{"transport": "tcp", "port": Port}, {"transport": "udp", "port": Port}},
 			"peers":       regionPeers,
