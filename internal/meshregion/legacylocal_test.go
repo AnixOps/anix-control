@@ -90,6 +90,12 @@ func TestLocalLegacyReading(t *testing.T) {
 					{Code: AlertLegacyNetworkUnmanaged, Detail: AgentDetailKernelRefused, Reason: ReasonKernelRefused},
 					{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel", Reason: ReasonKept},
 				}}}, nil},
+		{"name from the detail of the kept reason", localStatus(statusItem("legacy-local", true, "10.126.0.7/16", `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"Old Net","reason":"kept"}`)),
+			[]LocalLegacy{{ID: "legacy-local", Name: "Old Net", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "Old Net", Reason: ReasonKept}}}}, nil},
+		{"name from the old long detail without a reason", localStatus(statusItem("legacy-local", true, "10.126.0.7/16", `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"kept from the local installer configuration: legacy network Old Net is not delivered by the panel"}`)),
+			[]LocalLegacy{{ID: "legacy-local", Name: "Old Net", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel"}}}}, nil},
+		{"name field of the entry wins over the detail", localStatus(`{"id":"legacy-local","name":"Entry","running":true,"address":"10.126.0.7/16","alerts":[{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"Old Net","reason":"kept"}]}`),
+			[]LocalLegacy{{ID: "legacy-local", Name: "Entry", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "Old Net", Reason: ReasonKept}}}}, nil},
 		{"reported name wins", localStatus(`{"id":"legacy-local","name":"Reported","running":true,"address":"10.126.0.7/16","alerts":[` + keptAlert + `]}`),
 			[]LocalLegacy{{ID: "legacy-local", Name: "Reported", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel", Reason: ReasonKept}}}}, nil},
 	}

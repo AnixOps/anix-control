@@ -670,7 +670,7 @@ func TestLegacySubnetOverlapBothOrders(t *testing.T) {
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24"}, now)
 	require.NoError(t, err)
 	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11012, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
-	require.NoError(t, create("a2", "10.130.0.0/16", 11013, "172.20.0.0/16"))
+	require.NoError(t, create("a2", "10.130.0.0/16", 11023, "172.20.0.0/16"))
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24", "172.20.5.0/24"}, now)
 	require.ErrorIs(t, err, ErrConflict, "subnets first, F inside them")
 
@@ -700,7 +700,7 @@ func TestLegacySubnetOverlapBothOrders(t *testing.T) {
 		}
 	}
 	input := legacyInput()
-	input.Code, input.Name, input.CIDR, input.ListenPort, input.Subnets, input.Secret = "a2", "N a2", "10.130.0.0/16", 11013, []string{"172.30.0.0/24"}, ""
+	input.Code, input.Name, input.CIDR, input.ListenPort, input.Subnets, input.Secret = "a2", "N a2", "10.130.0.0/16", 11023, []string{"172.30.0.0/24"}, ""
 	_, err = UpdateLegacyNetwork(ctx, db, a2.ID, input, now)
 	require.ErrorIs(t, err, ErrConflict)
 }
@@ -774,6 +774,10 @@ func TestLegacyBridgePlatform(t *testing.T) {
 		{"darwin", ptr(`{"platform":"darwin","networks":[]}`), true},
 		{"no platform", ptr(`{"networks":[]}`), false},
 		{"no status", nil, false},
+	}
+	// openDB seeds four nodes; each case needs its own.
+	for id := uint(5); id <= uint(len(cases)); id++ {
+		require.NoError(t, db.Create(&model.Node{ID: id, Name: "n", Host: fmt.Sprintf("n%d.example.com", id)}).Error)
 	}
 	for i, tc := range cases {
 		node := proxy(uint32(i + 1))

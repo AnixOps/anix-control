@@ -154,7 +154,7 @@
 | 面板下发的网络项 | `config_io` | `the local legacy configuration could not be read; retrying` | 同上 |
 | 被扣下的面板网络项（与本机保留的网络同名，不交给内核） | `name_taken` | `a local legacy network has this name; the panel's network is not applied` | 成员警告 `local_legacy_name_taken`（危险徽标） |
 | 本地保留项 | `kernel_refused` | `the kernel refused the kept local legacy network; it is not applied` | 该项 `refused` 为真，界面显示「内核拒收，未应用」 |
-| 本地保留项 | `kept` | `kept from the local installer configuration: legacy network <name> is not delivered by the panel` | 仅提示；上报项没有 `name` 时，由该原文的固定前后缀取出 `<name>` |
+| 本地保留项 | `kept` | `<name>`（Agent #222 起 `detail` 只是现网网络名；#221 构建无 `reason`，`detail` 为旧长句 `kept from the local installer configuration: legacy network <name> is not delivered by the panel`） | 仅提示；上报项没有 `name` 时依次取：`reason` 为 `kept` 则以 `detail` 为名（若 `detail` 恰为旧长句，取其中的 `<name>`）；否则 `detail` 恰为旧长句时由固定前后缀取出 `<name>` |
 
 本地保留项可带可选的 `name`（现网网络名，运维录入旧网络时必须一致），面板只取这个字段，不解析其他 `detail`。无法识别的 `reason` 或 `detail` 按「无法读取本机配置」处理。面板对面板下发的网络项上的该告警不作为告警徽标，而是成员警告，成员视图的 `delivered_ids` 与 `local_legacy[].{name, refused}` 见上；`detail` 在界面上作为悬停提示。
 

@@ -117,8 +117,22 @@ func unmanagedKind(alert LocalLegacyAlert) string {
 	return WarningLocalLegacyConfigUnreadable
 }
 
-// keptName reads the name of a kept network from the "kept" detail.
-func keptName(detail string) string {
+// keptName reads the name of a kept network from a kept alert. Agent #222
+// reports only the name as the detail of the reason "kept"; builds of #221
+// (no reason) report the old long form, which is matched exactly, and an
+// old long form under the reason "kept" is unwrapped too.
+func keptName(alert LocalLegacyAlert) string {
+	if name := keptLongFormName(alert.Detail); name != "" {
+		return name
+	}
+	if alert.Reason == ReasonKept {
+		return strings.TrimSpace(alert.Detail)
+	}
+	return ""
+}
+
+// keptLongFormName extracts the name from the old long detail.
+func keptLongFormName(detail string) string {
 	if rest, ok := strings.CutPrefix(detail, agentDetailKeptPrefix); ok {
 		if name, ok := strings.CutSuffix(rest, agentDetailKeptSuffix); ok {
 			return name
@@ -168,7 +182,7 @@ func localLegacy(payload string, delivered map[string]bool) (items []LocalLegacy
 		}
 		for _, alert := range item.Alerts {
 			if item.Name == "" && (alert.Reason == ReasonKept || alert.Reason == "") {
-				item.Name = keptName(alert.Detail)
+				item.Name = keptName(alert)
 			}
 			if alert.Reason == ReasonKernelRefused || (alert.Reason == "" && alert.Detail == AgentDetailKernelRefused) {
 				item.Refused = true
