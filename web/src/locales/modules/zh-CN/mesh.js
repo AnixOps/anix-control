@@ -58,7 +58,7 @@ export default {
         no_encryption: '未加密',
         reference_peers: '含原版节点，保密性受限'
       },
-      migration: '旧网络迁移：{migrated} / {total} 台节点已加入地区网络，{inOld} 台仍在旧网络中（含桥接节点）。',
+      migration: '旧网络迁移：已迁移 {migrated} / {total} 台，仍在旧网络中 {inOld} 台；桥接节点 {bridges} 台不计入。',
       alerts: {
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',

@@ -59,7 +59,7 @@ export default {
         no_encryption: 'Not encrypted',
         reference_peers: 'Original-implementation peers, limited confidentiality'
       },
-      migration: 'Old network migration: {migrated} of {total} nodes have joined a region network, {inOld} are still in the old network (bridge nodes included).',
+      migration: 'Old network migration: {migrated} of {total} migrated, {inOld} still in the old network; {bridges} bridge nodes are not counted.',
       alerts: {
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',

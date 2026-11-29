@@ -96,17 +96,24 @@ describe('mesh model', () => {
     expect(securityBadges({ status: { networks: [{ security: 'forward_secrecy', limitations: [] }] } })).toEqual([])
   })
 
-  it('counts the migration progress over the nodes with a status', () => {
+  it('counts the migration progress with bridges counted on neither side (spec 15.11.3)', () => {
     const managed = running => ({ kind: 'managed', running })
+    const legacy = (address, members) => ({ kind: 'legacy', running: true, self: { address }, members: members?.map(item => ({ address: item })) })
     expect(migrationProgress([])).toBeNull()
     expect(migrationProgress([{}, { status: { networks: [managed(true)] } }])).toBeNull()
     expect(migrationProgress([
-      { status: { networks: [{ kind: 'legacy', running: true }] } },
-      { status: { networks: [{ kind: 'legacy', running: true }, managed(true)] } },
+      // A: legacy only
+      { status: { networks: [legacy('10.1.0.1')] } },
+      // B: bridge; its members are A, two foreign nodes (one listed twice) and itself
+      { status: { networks: [legacy('10.1.0.2', ['10.1.0.1', '10.1.0.9', '10.1.0.8', '10.1.0.9', '10.1.0.2']), managed(true)] } },
+      // C: second bridge; shares a foreign member with B
+      { status: { networks: [legacy('10.1.0.3', ['10.1.0.9']), managed(true)] } },
+      // D: managed only
       { status: { networks: [managed(true)] } },
+      // E: managed, not running, no legacy
       { status: { networks: [managed(false)] } },
       {}
-    ])).toEqual({ migrated: 2, total: 4, inOld: 2 })
+    ])).toEqual({ migrated: 2, inOld: 3, total: 5, bridges: 2 })
   })
 
   it('recognizes the disabled feature', () => {

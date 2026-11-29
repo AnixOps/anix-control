@@ -61,21 +61,52 @@ export function securityBadges(member) {
 }
 
 // migrationProgress answers the progress of the move from the old network
-// to the region networks over members, the rows of memberRows (one per
-// node): { migrated, total, inOld }, or null when no node reports an old
-// (legacy) network. total counts the nodes whose status has a legacy or a
-// managed network, migrated those with a managed network running, inOld
-// those with a legacy network; a bridge node runs both and counts in
-// migrated and in inOld. The panel only sees nodes with an Agent: devices
-// and nodes without one are not counted.
+// to the region networks over members, the rows of memberRows (one per node
+// with an Agent), following core spec section 15.11.3:
+// { migrated, inOld, total, bridges }, or null when no row reports a legacy
+// network. A node that reports both a legacy and a managed network is a
+// bridge (the panel cannot designate bridges yet) and is counted on neither
+// side; bridges is their number. migrated are the non-bridge nodes that
+// report a managed network and no legacy network, whether or not it runs.
+// inOld is the union of (a) the non-bridge nodes that report a legacy
+// network and (b) the members, listed in members[] of a bridge's legacy
+// network (mesh-status.md: networks[].members[].address), that are not ours:
+// whose address is not the own address (networks[].self.address) of the
+// legacy network of any of our nodes, bridge or not, nor the reporting
+// bridge's own; (b) is deduplicated by address across all bridges.
+// total is migrated + inOld.
 export function migrationProgress(members) {
-  const kinds = member => (Array.isArray(member?.status?.networks) ? member.status.networks : [])
-  const rows = (members || []).map(member => kinds(member))
-  if (!rows.some(networks => networks.some(network => network?.kind === 'legacy'))) return null
-  const total = rows.filter(networks => networks.some(network => network?.kind === 'legacy' || network?.kind === 'managed')).length
-  const migrated = rows.filter(networks => networks.some(network => network?.kind === 'managed' && network.running === true)).length
-  const inOld = rows.filter(networks => networks.some(network => network?.kind === 'legacy')).length
-  return { migrated, total, inOld }
+  const networksOf = member => (Array.isArray(member?.status?.networks) ? member.status.networks : [])
+  const address = value => (typeof value === 'string' ? value.trim().replace(/\/\d+$/, '') : '')
+  const rows = (members || []).map(member => {
+    const networks = networksOf(member)
+    const legacy = networks.filter(network => network?.kind === 'legacy')
+    const managed = networks.some(network => network?.kind === 'managed')
+    return { legacy, managed, bridge: legacy.length > 0 && managed }
+  })
+  if (!rows.some(row => row.legacy.length > 0)) return null
+  const ours = new Set()
+  for (const row of rows) {
+    for (const network of row.legacy) {
+      const own = address(network.self?.address)
+      if (own) ours.add(own)
+    }
+  }
+  const foreign = new Set()
+  for (const row of rows) {
+    if (!row.bridge) continue
+    for (const network of row.legacy) {
+      const own = address(network.self?.address)
+      for (const member of Array.isArray(network.members) ? network.members : []) {
+        const found = address(member?.address)
+        if (found && found !== own && !ours.has(found)) foreign.add(found)
+      }
+    }
+  }
+  const bridges = rows.filter(row => row.bridge).length
+  const migrated = rows.filter(row => !row.bridge && row.managed).length
+  const inOld = rows.filter(row => !row.bridge && row.legacy.length > 0).length + foreign.size
+  return { migrated, inOld, total: migrated + inOld, bridges }
 }
 
 // deviceStatus answers { state, alerts } of an enrolled device without an

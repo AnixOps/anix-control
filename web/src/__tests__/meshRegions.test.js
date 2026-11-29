@@ -72,7 +72,7 @@ describe('MeshRegions', () => {
     expect(members).toContain('未加密')
     expect(members).toContain('含原版节点，保密性受限')
     expect(wrapper.get('[data-testid="mesh-migration-progress"]').text())
-      .toBe('旧网络迁移：1 / 2 台节点已加入地区网络，2 台仍在旧网络中（含桥接节点）。')
+      .toBe('旧网络迁移：已迁移 0 / 1 台，仍在旧网络中 1 台；桥接节点 1 台不计入。')
     wrapper.unmount()
   })
 
