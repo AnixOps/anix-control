@@ -383,7 +383,12 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		env := meshKeys(t, db)
 		ctx := context.Background()
-		_, first := env.build(t)
+		env.build(t)
+		// The row as the database answers it (a driver may give its times
+		// another location), to compare with the row read again below.
+		first, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
 		regionKey := env.regionKey(t)
 		var regionSealed string
 		require.NoError(t, db.Raw("SELECT secret_sealed FROM v5_mesh_region WHERE id = ?", env.region.ID).Scan(&regionSealed).Error)
@@ -397,7 +402,7 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 			require.NoError(t, meshregion.RecordStatus(ctx, db, env.node, []byte(payload), env.now, env.now))
 		}
 		report(`["mesh","mesh_native_keys"]`)
-		_, _, err := RefreshDesiredConfig(ctx, db, env.node, env.now)
+		_, _, err = RefreshDesiredConfig(ctx, db, env.node, env.now)
 		require.ErrorIs(t, err, meshregion.ErrConfigHeld)
 		unchanged, found, err := LoadDesiredConfig(ctx, db, env.node)
 		require.NoError(t, err)
