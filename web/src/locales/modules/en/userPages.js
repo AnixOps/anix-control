@@ -172,7 +172,8 @@ export default {
         testflightAsk: 'Installed through TestFlight. Contact support for an invitation.',
         verify: 'Download links carry your subscription token. Do not share them. Checksums:',
         region: 'The client is not offered in mainland China.',
-        unavailable: 'Client downloads are not available in this region.'
+        unavailable: 'Client downloads are not available in this region.',
+        mainland: 'The AnixOps Net client is not offered in mainland China. If you are in mainland China, do not download, install or use it.'
       },
       clients: {
         title: 'Import to a client',
