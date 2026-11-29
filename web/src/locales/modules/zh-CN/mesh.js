@@ -53,6 +53,12 @@ export default {
         stopped: '未运行',
         lost: '控制面失联'
       },
+      security: {
+        no_forward_secrecy: '未启用前向保密',
+        no_encryption: '未加密',
+        reference_peers: '含原版节点，保密性受限'
+      },
+      migration: '旧网络迁移：{migrated} / {total} 台节点已加入地区网络，{inOld} 台仍在旧网络中（含桥接节点）。',
       alerts: {
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',

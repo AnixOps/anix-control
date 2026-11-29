@@ -95,10 +95,12 @@
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
             <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" tone="warning" :label="alertLabel(code)" />
+            <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" :tone="code === 'no_encryption' ? 'danger' : 'warning'" :label="t(`mesh.page.security.${code}`)" />
           </span>
         </template>
       </UiDataTable>
 
+      <p v-if="progress" class="list-page__note" data-testid="mesh-migration-progress">{{ t('mesh.page.migration', progress) }}</p>
       <p class="list-page__note">{{ t('mesh.page.note') }}</p>
     </template>
     <template v-if="!unavailable && loaded">
@@ -138,7 +140,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, migrationProgress, securityBadges, statusSummary } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
@@ -174,6 +176,7 @@ const { loading, secondsAgo, refresh } = usePolling(async () => {
 }, { interval: 15000 })
 
 const members = computed(() => memberRows(regions.value))
+const progress = computed(() => migrationProgress(members.value))
 
 // The sections of the page: the regions and nodes, then the devices, host
 // groups, external network bridges, custom paths, intranet names, region changes and

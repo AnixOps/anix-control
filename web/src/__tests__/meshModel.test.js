@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, migrationProgress, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -79,6 +79,34 @@ describe('mesh model', () => {
     expect(deviceStatus({ enrolled: true, last_seen_at: '2026-11-25T07:50:00Z' }, now).state).toBe('lost')
     expect(deviceStatus({ enrolled: true }, now).state).toBe('lost')
     expect(deviceStatus({ status: { networks: [{ running: true }] }, status_received_at: '2026-11-25T07:59:30Z' }, now).state).toBe('running')
+  })
+
+  it('marks the networks without forward secrecy, without encryption or with original peers', () => {
+    expect(securityBadges({})).toEqual([])
+    expect(securityBadges({ status: { networks: [{ security: 'standard' }] } })).toEqual(['no_forward_secrecy'])
+    expect(securityBadges({
+      status: { networks: [
+        { security: 'forward_secrecy', limitations: ['reference_peers'] },
+        { security: 'none' },
+        { security: 'standard' },
+        { security: 'standard', limitations: ['reference_peers'] }
+      ] }
+    })).toEqual(['no_forward_secrecy', 'no_encryption', 'reference_peers'])
+    expect(securityBadges({ status: { networks: [{ running: true }, { kind: 'managed' }] } })).toEqual([])
+    expect(securityBadges({ status: { networks: [{ security: 'forward_secrecy', limitations: [] }] } })).toEqual([])
+  })
+
+  it('counts the migration progress over the nodes with a status', () => {
+    const managed = running => ({ kind: 'managed', running })
+    expect(migrationProgress([])).toBeNull()
+    expect(migrationProgress([{}, { status: { networks: [managed(true)] } }])).toBeNull()
+    expect(migrationProgress([
+      { status: { networks: [{ kind: 'legacy', running: true }] } },
+      { status: { networks: [{ kind: 'legacy', running: true }, managed(true)] } },
+      { status: { networks: [managed(true)] } },
+      { status: { networks: [managed(false)] } },
+      {}
+    ])).toEqual({ migrated: 2, total: 4, inOld: 2 })
   })
 
   it('recognizes the disabled feature', () => {

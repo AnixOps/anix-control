@@ -45,6 +45,39 @@ export function statusSummary(member, now = Date.now()) {
   return { state: pending ? 'pending' : 'stopped', alerts }
 }
 
+// securityBadges answers the codes, in this order and once each, that mark
+// the networks of a member's last status: no_forward_secrecy (a network with
+// security standard), no_encryption (security none) and reference_peers (a
+// network whose limitations include reference_peers). The fields come with
+// kernel 0.3; a status without them gives no code.
+export function securityBadges(member) {
+  const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
+  const limits = network => (Array.isArray(network?.limitations) ? network.limitations : [])
+  const codes = []
+  if (networks.some(network => network?.security === 'standard')) codes.push('no_forward_secrecy')
+  if (networks.some(network => network?.security === 'none')) codes.push('no_encryption')
+  if (networks.some(network => limits(network).includes('reference_peers'))) codes.push('reference_peers')
+  return codes
+}
+
+// migrationProgress answers the progress of the move from the old network
+// to the region networks over members, the rows of memberRows (one per
+// node): { migrated, total, inOld }, or null when no node reports an old
+// (legacy) network. total counts the nodes whose status has a legacy or a
+// managed network, migrated those with a managed network running, inOld
+// those with a legacy network; a bridge node runs both and counts in
+// migrated and in inOld. The panel only sees nodes with an Agent: devices
+// and nodes without one are not counted.
+export function migrationProgress(members) {
+  const kinds = member => (Array.isArray(member?.status?.networks) ? member.status.networks : [])
+  const rows = (members || []).map(member => kinds(member))
+  if (!rows.some(networks => networks.some(network => network?.kind === 'legacy'))) return null
+  const total = rows.filter(networks => networks.some(network => network?.kind === 'legacy' || network?.kind === 'managed')).length
+  const migrated = rows.filter(networks => networks.some(network => network?.kind === 'managed' && network.running === true)).length
+  const inOld = rows.filter(networks => networks.some(network => network?.kind === 'legacy')).length
+  return { migrated, total, inOld }
+}
+
 // deviceStatus answers { state, alerts } of an enrolled device without an
 // Agent: its last report's summary, or lost when it has not reported and
 // has not been seen for longer than STATUS_STALE_MS.
