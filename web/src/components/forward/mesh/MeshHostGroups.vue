@@ -83,7 +83,7 @@
     <form v-if="nameForm" class="mesh-form" novalidate data-testid="mesh-device-name-form" @submit.prevent="saveName">
       <UiTextField v-model="nameForm.name" size="md" :label="t('meshAddr.common.name')" required :error="nameForm.errors.name" />
       <UiSelect v-model="nameForm.location" size="md" :label="t('meshAddr.deviceNames.kind')" :options="locationOptions" required />
-      <UiSelect v-if="nameForm.location === 'local'" v-model="nameForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="nodeOptions" required :error="nameForm.errors.gateway" />
+      <UiSelect v-if="nameForm.location === 'local'" v-model="nameForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="nodeOptions" :help="t('meshAddr.deviceNames.gatewayHelp')" required :error="nameForm.errors.gateway" />
       <UiTextField v-model="nameForm.address" size="md" :label="t('meshAddr.common.address')" required :error="nameForm.errors.address" />
       <p v-if="saveError" class="mesh-error" role="alert">{{ saveError }}</p>
     </form>

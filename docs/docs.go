@@ -11583,6 +11583,13 @@ const docTemplate = `{
                 "address": {
                     "type": "string"
                 },
+                "bridged_by": {
+                    "description": "BridgedBy: for a local name, the other bridge nodes whose external\nroutes hold its address; the traffic goes through their bridge, not\nthrough the gateway that publishes the name.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "duplicate": {
                     "description": "Duplicate: another entry has the same name; every one is answered\n(R28).",
                     "type": "boolean"

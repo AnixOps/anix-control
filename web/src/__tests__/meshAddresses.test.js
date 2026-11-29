@@ -117,16 +117,20 @@ describe('mesh addresses', () => {
       entries: [
         { fqdn: 'db.cn.mesh.internal', address: '10.150.0.3', source: 'node', ref: 'proxy-1', duplicate: true },
         { fqdn: 'db.cn.mesh.internal', address: '10.127.0.9', source: 'host_group', ref: '4', duplicate: true },
-        { fqdn: 'vm.cn.mesh.internal', address: '192.168.1.2', source: 'local', ref: '5', duplicate: false }
+        { fqdn: 'vm.cn.mesh.internal', address: '192.168.1.2', source: 'local', ref: '5', duplicate: false, bridged_by: [] },
+        { fqdn: 'nas.cn.mesh.internal', address: '192.168.50.7', source: 'external', ref: '6', duplicate: false, bridged_by: [] },
+        { fqdn: 'camera.cn.mesh.internal', address: '192.168.50.8', source: 'local', ref: '7', duplicate: false, bridged_by: ['proxy-2', 'proxy-8'] }
       ],
       unnamed: [{ node_ref: 'proxy-9', node_name: '香港 01' }]
     })
-    const wrapper = mount(MeshNames, { attachTo: document.body })
+    const wrapper = mount(MeshNames, { props: { members: [{ node_ref: 'proxy-2', node_name: 'bridge-a' }] }, attachTo: document.body })
     await flushPromises()
     expect(wrapper.find('[data-testid="mesh-names-suffix-invalid"]').exists()).toBe(false)
     const text = wrapper.get('[data-testid="mesh-names"]').text()
     expect(text).toContain('重名')
     expect(text).toContain('局域网设备')
+    expect(text).toContain('外部网络设备')
+    expect(text).toContain('经 bridge-a、proxy-8 桥接')
     expect(text).toContain('名称.地区代码.mesh.internal')
     expect(wrapper.get('[data-testid="mesh-names-unnamed"]').text()).toContain('香港 01')
     wrapper.unmount()
