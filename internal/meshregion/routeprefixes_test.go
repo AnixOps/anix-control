@@ -220,3 +220,80 @@ func TestOverTheLimitHoldsTheBuild(t *testing.T) {
 	_, err = NodeMember(db, proxy(2))
 	require.ErrorIs(t, err, ErrConfigHeld)
 }
+
+// Creating or enabling a region adds a prefix to every boundary node, so the
+// save is refused when one of them would carry more than 256, and nothing of
+// the refused change stays.
+func TestRegionSaveCountsTheBoundaryNodes(t *testing.T) {
+	db, cn, _ := routeEnv(t)
+	ctx := context.Background()
+	var home model.MeshMember
+	require.NoError(t, db.Where("node_ref = ? AND region_id = ?", "proxy-1", cn.ID).First(&home).Error)
+
+	// 255 groups and the range of eu are 256.
+	seedGroups(t, db, maxRoutePrefixes-1, "proxy-1", nil)
+	_, err := UpdateMember(ctx, db, home.ID, 0, true, nil, now)
+	require.NoError(t, err)
+
+	disabled, err := CreateRegion(ctx, db, RegionInput{Code: "us", Name: "us", CIDR: "10.154.0.0/16"}, now)
+	require.NoError(t, err, "a disabled region is not advertised")
+
+	input := RegionInput{Code: "us", Name: "us", CIDR: "10.154.0.0/16", Enabled: true}
+	_, err = UpdateRegion(ctx, db, disabled.ID, input, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded, "enabling it is the 257th prefix of proxy-1")
+	assert.Contains(t, err.Error(), "proxy-1")
+	var stored model.MeshRegion
+	require.NoError(t, db.First(&stored, disabled.ID).Error)
+	require.False(t, stored.Enabled, "the refused change is rolled back")
+
+	_, err = CreateRegion(ctx, db, RegionInput{Code: "ap", Name: "ap", CIDR: "10.156.0.0/16", Enabled: true}, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded)
+	var count int64
+	require.NoError(t, db.Model(&model.MeshRegion{}).Where("code = ?", "ap").Count(&count).Error)
+	require.Zero(t, count, "the refused region is not stored")
+}
+
+// A boundary node added to a region is checked like one made a boundary node
+// later; an ordinary member is not limited by the ranges.
+func TestAddBoundaryNodeCountsTheRoutePrefixes(t *testing.T) {
+	db, cn, _ := routeEnv(t)
+	ctx := context.Background()
+	seedGroups(t, db, maxRoutePrefixes, "proxy-3", nil)
+
+	_, err := AddNode(ctx, db, cn.ID, proxy(3), true, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded, "256 groups and the range of eu")
+	var members int64
+	require.NoError(t, db.Model(&model.MeshMember{}).Where("node_ref = ?", "proxy-3").Count(&members).Error)
+	require.Zero(t, members, "the refused node is not added")
+
+	_, err = AddNode(ctx, db, cn.ID, proxy(3), false, now)
+	require.NoError(t, err, "256 groups alone are allowed")
+}
+
+// The list counts host groups as the build does: a node that has not
+// reported an instance id is named by no group, so it is not listed as held,
+// while a save counts it by node ref.
+func TestListCountsGroupsOnlyForAReportedInstance(t *testing.T) {
+	db, _, _ := routeEnv(t)
+	ctx := context.Background()
+	seedGroups(t, db, maxRoutePrefixes+1, "proxy-1", nil)
+
+	listed := func() []string {
+		regions, err := List(ctx, db)
+		require.NoError(t, err)
+		var warnings []string
+		for _, region := range regions {
+			for _, view := range region.Members {
+				if view.NodeRef == "proxy-1" {
+					warnings = append(warnings, view.Warnings...)
+				}
+			}
+		}
+		return warnings
+	}
+	assert.NotContains(t, listed(), WarningRoutePrefixesExceeded, "no instance id reported")
+	require.ErrorIs(t, checkRoutePrefixes(db, "proxy-1"), ErrRoutePrefixesExceeded, "a save counts by node ref")
+
+	reportInstance(t, db, 1, instanceOne)
+	assert.Contains(t, listed(), WarningRoutePrefixesExceeded)
+}

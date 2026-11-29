@@ -6113,7 +6113,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve).",
+                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7913,7 +7913,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create).",
+                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7952,7 +7952,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update).",
+                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8073,7 +8073,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add).",
+                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
