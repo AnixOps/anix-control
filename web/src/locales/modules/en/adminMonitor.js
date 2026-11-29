@@ -37,7 +37,7 @@ export default {
     categories: {
       qos: {
         title: 'QoS: priorities and caps',
-        description: 'Priorities per traffic category: on a busy link, low classes (downloads by default) yield; on an idle link they run at full speed. Selected domains can be capped per user. Settings reach the nodes within about a minute and require anixcore with qos.',
+        description: 'Priorities per traffic category: on a busy link, low classes (downloads, updates, cloud storage and development by default) yield; on an idle link they run at full speed. Selected domains can be capped per user. Settings reach the nodes within about a minute and require anixcore with qos.',
         enabled: 'Enable QoS',
         enabledHint: 'Off, the nodes neither prioritize nor cap by category.',
         priorities: 'Priority of each category',

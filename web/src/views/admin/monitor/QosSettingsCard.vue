@@ -85,7 +85,7 @@ import UiTextarea from '@/ui/UiTextarea.vue'
 import { useToast } from '@/ui/composables/useToast'
 import { errorText } from './trafficData'
 
-const PRIORITY_CATEGORIES = ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download']
+const PRIORITY_CATEGORIES = ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download', 'update', 'cloud_storage', 'developer', 'office', 'shopping', 'ads', 'network']
 
 const { t, te } = useAppI18n()
 const toast = useToast()

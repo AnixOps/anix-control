@@ -378,7 +378,16 @@ export default {
         split: '上传 {upload} · 下载 {download}',
         topCategory: '最多的类型',
         domains: '访问的网站',
-        connections: '{count} 次连接'
+        connections: '{count} 次连接',
+        transport: 'TCP / UDP',
+        transportSplit: 'TCP {tcp} · UDP {udp}'
+      },
+      transport: {
+        label: '传输协议',
+        all: '全部',
+        tcp: 'TCP',
+        udp: 'UDP',
+        both: 'TCP+UDP'
       },
       categories: {
         title: '流量类型',
@@ -390,6 +399,7 @@ export default {
         label: '访问的网站',
         domain: '网站',
         category: '类型',
+        transport: '传输协议',
         total: '流量',
         upload: '上传',
         download: '下载',
@@ -404,6 +414,13 @@ export default {
         gaming: '游戏',
         ai: 'AI',
         download: '下载',
+        update: '系统与软件更新',
+        cloud_storage: '云存储',
+        developer: '开发',
+        office: '办公',
+        shopping: '购物与支付',
+        ads: '广告与统计',
+        network: '网络服务',
         web: '网站',
         unknown: '未知'
       }
