@@ -253,6 +253,26 @@ func TestRegionSaveCountsTheBoundaryNodes(t *testing.T) {
 	require.Zero(t, count, "the refused region is not stored")
 }
 
+// Enabling a region also counts the nodes in it: the host groups that piled up
+// on a non-boundary node of the disabled region are refused, not held later.
+func TestRegionEnableCountsItsMembers(t *testing.T) {
+	db, _, _ := routeEnv(t)
+	ctx := context.Background()
+	disabled, err := CreateRegion(ctx, db, RegionInput{Code: "us", Name: "us", CIDR: "10.154.0.0/16"}, now)
+	require.NoError(t, err)
+	_, err = AddNode(ctx, db, disabled.ID, proxy(3), false, now)
+	require.NoError(t, err)
+	seedGroups(t, db, maxRoutePrefixes+1, "proxy-3", nil)
+
+	input := RegionInput{Code: "us", Name: "us", CIDR: "10.154.0.0/16", Enabled: true}
+	_, err = UpdateRegion(ctx, db, disabled.ID, input, now)
+	require.ErrorIs(t, err, ErrRoutePrefixesExceeded)
+	assert.Contains(t, err.Error(), "proxy-3")
+	var stored model.MeshRegion
+	require.NoError(t, db.First(&stored, disabled.ID).Error)
+	require.False(t, stored.Enabled, "the refused change is rolled back")
+}
+
 // A boundary node added to a region is checked like one made a boundary node
 // later; an ordinary member is not limited by the ranges.
 func TestAddBoundaryNodeCountsTheRoutePrefixes(t *testing.T) {
