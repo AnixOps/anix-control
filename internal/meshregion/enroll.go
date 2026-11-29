@@ -785,6 +785,15 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	case capabilities[FeatureResolverAddress]:
 		network["dns"] = regionDNS(dns, resolvers[region.ID])
 	}
+	// The region's display information, for a kernel that lists
+	// mesh_region_info only: the key is left out otherwise, never null.
+	if capabilities[FeatureRegionInfo] {
+		info, err := regionInfo(db, region, prefix)
+		if err != nil {
+			return nil, nil, err
+		}
+		network["region_info"] = info
+	}
 	return map[string]any{"networks": []map[string]any{network}}, &region, nil
 }
 
@@ -794,14 +803,25 @@ const (
 	FeatureNativeKeys      = "mesh_native_keys"
 	FeatureDNS             = "mesh_dns"
 	FeatureResolverAddress = "mesh_resolver_address"
+	// FeatureRegionInfo: the kernel takes the network's "region_info"
+	// (regioninfo.go); the panel sends it to a managed network of a member
+	// that names the capability, and leaves the key out otherwise.
+	FeatureRegionInfo = "mesh_region_info"
 )
 
 // deviceFeatures answers the capabilities the device's latest report
 // names in "features": none before its first report, or from a report
 // without them.
 func deviceFeatures(db *gorm.DB, deviceID uint) (map[string]bool, error) {
+	return reportedFeaturesOf(db, DeviceRef(deviceID))
+}
+
+// reportedFeaturesOf answers the capabilities the latest report of nodeRef
+// (a node or a device) names in its top-level "features": none before its
+// first report, or from a report without them.
+func reportedFeaturesOf(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 	var rows []model.MeshStatus
-	if err := db.Where("node_ref = ?", DeviceRef(deviceID)).Limit(1).Find(&rows).Error; err != nil {
+	if err := db.Where("node_ref = ?", nodeRef).Limit(1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
