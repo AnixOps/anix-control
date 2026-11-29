@@ -955,7 +955,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			return nil, err
 		}
 	}
-	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder), "takeover": takeoverSection()}, nil
+	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
 }
 
 // RecordStatus keeps payload, a "mesh.status" report of node, as the

@@ -149,39 +149,3 @@ func TestLocalLegacyInMemberViewAndBridgeCounts(t *testing.T) {
 	save("proxy-1", localStatus(statusItem("old", true, "10.126.0.5/16", unreadableAlert)))
 	require.Equal(t, []string{WarningLocalLegacyConfigUnreadable}, view("proxy-1").Warnings)
 }
-
-func TestTakeoverData(t *testing.T) {
-	want := map[string][]string{
-		"service_names": {"anixops-mesh.service"},
-		"process_names": {"anixops-mesh"},
-		"config_paths":  {"/etc/anixops-mesh/mesh.json"},
-	}
-	require.Equal(t, want, takeoverData(nil))
-
-	// Existing entries and their order stay; nothing repeats.
-	got := takeoverData(map[string][]string{
-		"service_names": {"other.service", "anixops-mesh.service"},
-		"process_names": {"other"},
-		"config_paths":  {"/etc/other.json"},
-	})
-	require.Equal(t, map[string][]string{
-		"service_names": {"other.service", "anixops-mesh.service"},
-		"process_names": {"other", "anixops-mesh"},
-		"config_paths":  {"/etc/other.json", "/etc/anixops-mesh/mesh.json"},
-	}, got)
-	require.Equal(t, got, takeoverData(got))
-}
-
-func TestNodeMemberTakeover(t *testing.T) {
-	db := openDB(t)
-	cn := region(t, db, "cn", "10.150.0.0/16")
-	_, err := AddNode(context.Background(), db, cn.ID, proxy(1), false, now)
-	require.NoError(t, err)
-	member, err := NodeMember(db, proxy(1))
-	require.NoError(t, err)
-	require.Equal(t, map[string][]string{
-		"service_names": {"anixops-mesh.service"},
-		"process_names": {"anixops-mesh"},
-		"config_paths":  {"/etc/anixops-mesh/mesh.json"},
-	}, member["takeover"])
-}
