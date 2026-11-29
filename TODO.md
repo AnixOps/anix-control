@@ -24,13 +24,17 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   with a fixed address and confirmed subnets, the admission list
   `native_keys`): the `takeover` setting,
   forward nodes in the node picker, and turning the
-  feature on once the node kernel runs the mesh. Also: the bridge to the
-  old network during a migration (nodes of other implementations never
-  join a managed network directly: they stay in the old network, bridged
-  by this platform's nodes; the admission list `native_keys` keeps a
-  node holding the region key out; R30: the 「未启用前向保密」 mark is shown
-  already; the migration progress waits for the legacy network records); the result of a node's own
-  region request back to the node (a refused `mesh.region_request` is only in the panel); a
+  feature on once the node kernel runs the mesh. Also: the rest of the
+  bridge to the old network during a migration (R30; the panel records
+  legacy networks and their bridge nodes, `docs/design/mesh-regions/README.md`,
+  and shows the 「未启用前向保密」 mark): the records of which nodes belong
+  to each legacy network, delivering the legacy network to taken-over nodes
+  that are not in a region yet, removing it from a node automatically when it
+  joins a region, the migration progress, and the prompt to decommission the
+  legacy network after 24 hours without members other than the bridges
+  (core spec 15.11.3, under revision); the result of a node's own region
+  request back to the node (a refused `mesh.region_request` is only in the
+  panel); a
   warning for every pair of nodes of a region that report the same
   instance id (spec section 1; the host groups warn only for their
   gateways and standbys); IPv6 (fc00::/7) subnets for full nodes and

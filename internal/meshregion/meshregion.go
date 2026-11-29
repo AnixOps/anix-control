@@ -58,9 +58,9 @@ const (
 // Network settings Control fixes for every region network.
 const (
 	// Port is the TCP and UDP port the nodes listen on.
-	Port   = 11010
-	cipher = "aes-gcm"
-	policy = "latency"
+	Port          = 11010
+	networkCipher = "aes-gcm"
+	policy        = "latency"
 )
 
 var (
@@ -297,6 +297,12 @@ func checkRegion(tx *gorm.DB, id uint, input RegionInput, prefix netip.Prefix) e
 		return err
 	}
 	if err := checkBridgeRoutes(tx, "cidr", prefix); err != nil {
+		return err
+	}
+	if err := checkRegionAgainstLegacy(tx, input.Code); err != nil {
+		return err
+	}
+	if err := checkLegacyOverlap(tx, "cidr", prefix); err != nil {
 		return err
 	}
 	return checkFullNodeSubnets(tx, "cidr", prefix)
@@ -850,6 +856,22 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				}
 			}
 		}
+		// A legacy network bridged in the node's home region (legacy.go):
+		// the region network also advertises its range and business subnets,
+		// and the node gets the legacy network item after it.
+		var legacyItemList []map[string]any
+		if member.Home {
+			deliveries, err := legacyDeliveries(db, node.String())
+			if err != nil {
+				return nil, err
+			}
+			if len(deliveries) > 0 {
+				advertise = mergeAdvertise(advertise, legacyHomeAdvertise(deliveries))
+				if legacyItemList, err = legacyItems(db, deliveries, regions); err != nil {
+					return nil, err
+				}
+			}
+		}
 		regionPeers := peers[region.ID]
 		if regionPeers == nil {
 			regionPeers = []map[string]any{}
@@ -860,7 +882,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-			"secret": region.Secret, "secure_mode": true, "cipher": cipher,
+			"secret": region.Secret, "secure_mode": true, "cipher": networkCipher,
 			"address": fmt.Sprintf("%s/%d", member.Address, prefix.Bits()), "role": "full",
 			"listen":      []map[string]any{{"transport": "tcp", "port": Port}, {"transport": "udp", "port": Port}},
 			"peers":       regionPeers,
@@ -899,6 +921,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			home, homeMember = &region, member
 		}
 		networks = append(networks, network)
+		networks = append(networks, legacyItemList...)
 	}
 	if len(networks) == 0 {
 		return nil, nil

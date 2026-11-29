@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { setLocale } from '@/i18n'
+import { UiDataTable } from '@/ui'
 
 // 组网 sections: the devices with their pool addresses, the intranet names
 // with their duplicates, the region changes and the settings.
@@ -19,6 +20,9 @@ const api = vi.hoisted(() => ({
   listKernelMeshHostGroups: vi.fn(),
   listKernelMeshDeviceNames: vi.fn(),
   saveKernelMeshBridge: vi.fn(),
+  listKernelMeshLegacyNetworks: vi.fn(),
+  saveKernelMeshLegacyNetwork: vi.fn(),
+  addKernelMeshLegacyBridge: vi.fn(),
   listKernelMeshPaths: vi.fn(),
   saveKernelMeshPath: vi.fn(),
   deleteKernelMeshPath: vi.fn()
@@ -32,6 +36,7 @@ const MeshNames = (await import('@/components/forward/mesh/MeshNames.vue')).defa
 const MeshChanges = (await import('@/components/forward/mesh/MeshChanges.vue')).default
 const MeshSettings = (await import('@/components/forward/mesh/MeshSettings.vue')).default
 const MeshBridges = (await import('@/components/forward/mesh/MeshBridges.vue')).default
+const MeshLegacy = (await import('@/components/forward/mesh/MeshLegacy.vue')).default
 const MeshPaths = (await import('@/components/forward/mesh/MeshPaths.vue')).default
 const MeshHostGroups = (await import('@/components/forward/mesh/MeshHostGroups.vue')).default
 const { nameSuffixProblem } = await import('@/components/forward/meshModel')
@@ -252,6 +257,44 @@ describe('mesh addresses', () => {
     document.querySelector('[data-testid="mesh-bridge-save"]').click()
     await flushPromises()
     expect(api.saveKernelMeshBridge).toHaveBeenCalledWith(null, { node: 'proxy-2', iface: 'eth1', routes: ['192.168.50.0/24'], allow: ['device:4'] })
+    expect(wrapper.emitted().changed).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('lists the legacy networks with their bridges and warning, and sends an empty key on an edit', async () => {
+    const members = [
+      { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },
+      { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0] }
+    ]
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([
+      { id: 1, code: 'old', name: 'Old Net', secure_mode: false, cipher: 'aes-gcm', cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010'],
+        bridges: [{ id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true }],
+        bridges_by_region: [{ region_id: 1, region_code: 'cn', total: 1, online: 1 }, { region_id: 2, region_code: 'eu', total: 0, online: 0 }],
+        warnings: ['legacy_bridge_insufficient'] },
+      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], warnings: [] }
+    ])
+    api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 1 })
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members }, attachTo: document.body })
+    await flushPromises()
+    const text = wrapper.get('[data-testid="mesh-legacy-table"]').text()
+    expect(text).toContain('Old Net')
+    expect(text).toContain('默认模式（未启用前向保密）')
+    expect(text).toContain('安全模式')
+    expect(text).toContain('10.126.0.0/16')
+    expect(text).toContain('edge')
+    expect(text).toContain('中国大陆：在线 1 / 1')
+    expect(text).toContain('在线桥接节点不足 2 台')
+
+    const table = wrapper.findComponent(UiDataTable)
+    await table.props('rowActions')(table.props('rows')[0]).find(item => item.key === 'edit').onSelect()
+    await flushPromises()
+    const form = document.querySelector('[data-testid="mesh-legacy-form"]')
+    expect(form.querySelector('input[type="password"]').value).toBe('')
+    document.querySelector('[data-testid="mesh-legacy-save"]').click()
+    await flushPromises()
+    expect(api.saveKernelMeshLegacyNetwork).toHaveBeenCalledWith(1, {
+      code: 'old', name: 'Old Net', secret: '', secure_mode: false, cipher: 'aes-gcm', cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010']
+    })
     expect(wrapper.emitted().changed).toBeTruthy()
     wrapper.unmount()
   })

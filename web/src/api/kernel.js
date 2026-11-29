@@ -936,6 +936,40 @@ export async function deleteKernelMeshBridge(id) {
   return unwrap(await v4({ url: meshPath('bridges', id), method: 'delete' }))
 }
 
+// Legacy networks: networks of the previous implementation registered for a
+// migration (code, name, network key, mode, range, business subnets, peers)
+// and the mesh nodes that bridge them. The network key is only sent: an empty
+// secret on an edit keeps it, and no answer carries it.
+export async function listKernelMeshLegacyNetworks() {
+  return unwrap(await v4({ url: meshPath('legacy-networks'), method: 'get' }))
+}
+
+export async function saveKernelMeshLegacyNetwork(id, { code, name, secret, secure_mode, cipher, cidr, subnets, peers }) {
+  const data = {
+    code: String(code || '').trim(),
+    name: String(name ?? ''),
+    secret: String(secret ?? ''),
+    secure_mode: Boolean(secure_mode),
+    cipher: cipher || '',
+    cidr: String(cidr || '').trim(),
+    subnets: (subnets || []).map(subnet => String(subnet).trim()).filter(Boolean),
+    peers: (peers || []).map(peer => String(peer).trim()).filter(Boolean)
+  }
+  return unwrap(await v4(id ? { url: meshPath('legacy-networks', id), method: 'put', data } : { url: meshPath('legacy-networks'), method: 'post', data }))
+}
+
+export async function deleteKernelMeshLegacyNetwork(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id), method: 'delete' }))
+}
+
+export async function addKernelMeshLegacyBridge(id, { node, address }) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'bridges'), method: 'post', data: { node: node || '', address: String(address || '').trim() } }))
+}
+
+export async function removeKernelMeshLegacyBridge(id, bridgeId) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'bridges', bridgeId), method: 'delete' }))
+}
+
 // Custom paths: for one source member (node:<node>, device:<id> of a full
 // node), the path to a peer (node:<node>, device:<id>) or to a subnet
 // (CIDR) through 1 to 6 waypoints in order. The source never changes.

@@ -6923,6 +6923,230 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/legacy-networks": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). Warnings: legacy_bridge_insufficient (fewer than two bridge nodes online in some region; the configuration is delivered all the same), secret_unavailable (the network key cannot be unsealed, so the network is not delivered). The network key is never answered.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The mesh's legacy networks",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyNetworkView"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "code (like a region code, different from every region and legacy network code; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-\u003cregion code\u003e), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Audited (module mesh, action mesh_legacy_create).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Register a legacy network",
+                "parameters": [
+                    {
+                        "description": "code, name, secret, secure_mode, cipher, cidr, subnets, peers",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.MeshLegacyNetwork"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Audited (module mesh, action mesh_legacy_update).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Change a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "code, name, secret, secure_mode, cipher, cidr, subnets, peers",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/model.MeshLegacyNetwork"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the network with its bridges and its sealed network key; the bridge nodes lose the network item and the advertised ranges. Audited (module mesh, action mesh_legacy_delete).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Delete a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/bridges": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh or the address is outside the range, 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Make a node a bridge of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node, address",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyBridgeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.MeshLegacyBridge"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/bridges/{bridge_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The node no longer gets the network item. Audited (module mesh, action mesh_legacy_bridge_remove).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Remove a bridge of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "bridge id",
+                        "name": "bridge_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/members/{member_id}": {
             "put": {
                 "security": [
@@ -11532,6 +11756,162 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LegacyBridgeInput": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "node": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyBridgeView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_network_id": {
+                    "type": "integer"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "online": {
+                    "description": "Online: the node's last status was received within the freshness\nwindow and reports the network running.",
+                    "type": "boolean"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyInput": {
+            "type": "object",
+            "properties": {
+                "cidr": {
+                    "type": "string"
+                },
+                "cipher": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "secure_mode": {
+                    "type": "boolean"
+                },
+                "subnets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyNetworkView": {
+            "type": "object",
+            "properties": {
+                "bridges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyBridgeView"
+                    }
+                },
+                "bridges_by_region": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyRegionBridges"
+                    }
+                },
+                "cidr": {
+                    "type": "string"
+                },
+                "cipher": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "secure_mode": {
+                    "type": "boolean"
+                },
+                "subnets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings: WarningLegacyBridgeInsufficient, WarningLegacySecretUnavailable.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyRegionBridges": {
+            "type": "object",
+            "properties": {
+                "online": {
+                    "type": "integer"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "meshregion.MemberView": {
             "type": "object",
             "properties": {
@@ -12121,6 +12501,55 @@ const docTemplate = `{
                 },
                 "standby_ref": {
                     "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MeshLegacyBridge": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_network_id": {
+                    "type": "integer"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MeshLegacyNetwork": {
+            "type": "object",
+            "properties": {
+                "cidr": {
+                    "type": "string"
+                },
+                "cipher": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "secure_mode": {
+                    "type": "boolean"
                 },
                 "updated_at": {
                     "type": "string"

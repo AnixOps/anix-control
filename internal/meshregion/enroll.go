@@ -695,7 +695,7 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	}
 	network := map[string]any{
 		"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-		"secret": region.Secret, "secure_mode": true, "cipher": cipher,
+		"secret": region.Secret, "secure_mode": true, "cipher": networkCipher,
 		"address": fmt.Sprintf("%s/%d", *device.Address, prefix.Bits()), "role": role, "listen": listen,
 		"peers":   peers,
 		"subnets": map[string]any{"accept": []string{}, "advertise": advertise},
