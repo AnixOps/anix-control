@@ -182,7 +182,7 @@ func TestKernelAdminCapabilitiesAreEmptyWithoutPackages(t *testing.T) {
 	handler := (&KernelHandler{db: db}).AdminCapabilities
 	recorder := performKernelHandlerRequest(t, http.MethodGet, "/capabilities", "", "/capabilities", handler)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	require.JSONEq(t, `{"data":[]}`, recorder.Body.String())
+	require.JSONEq(t, `{"data":["mesh"]}`, recorder.Body.String(), "no packages: only the stable mesh")
 }
 
 func TestKernelCreateResourceGrantValidatesPluginNamespace(t *testing.T) {
