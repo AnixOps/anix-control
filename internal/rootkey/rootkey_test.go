@@ -32,12 +32,16 @@ func vectorKey(t *testing.T) Key {
 func TestDerivationVectorsArePinned(t *testing.T) {
 	key := vectorKey(t)
 	vectors := map[string]string{
-		LabelJWT:         "65f666d6083ad1f96c7c9ab2bea109298c251204b6e56c542b70b856627388df",
-		LabelIdentityKEK: "21d8803b23adf3f896a385e041f97feb206b9c6fae85290476295c1e5002308c",
-		LabelJoinToken:   "6a5cfab8e87ece9007324999e3063c613a48d36e82c64ae97f4f67bf010b2a49",
-		LabelACMECache:   "8ff73fe535bfc80c51848fe8a7f0df8fbb97dd4e93a699d555a521c315418290",
-		LabelFingerprint: "f3f1860386c7b5900a5ef09a39e258d9a7f35a1a16d30ac41dda8b5bb8e74fdc",
-		LabelLicenseCA:   "fdb9db8c9bb1c6f12cc5aad29d5b3b8308bbe1c8dded85db5d8a6151244396ae",
+		LabelJWT:              "65f666d6083ad1f96c7c9ab2bea109298c251204b6e56c542b70b856627388df",
+		LabelIdentityKEK:      "21d8803b23adf3f896a385e041f97feb206b9c6fae85290476295c1e5002308c",
+		LabelJoinToken:        "6a5cfab8e87ece9007324999e3063c613a48d36e82c64ae97f4f67bf010b2a49",
+		LabelACMECache:        "8ff73fe535bfc80c51848fe8a7f0df8fbb97dd4e93a699d555a521c315418290",
+		LabelFingerprint:      "f3f1860386c7b5900a5ef09a39e258d9a7f35a1a16d30ac41dda8b5bb8e74fdc",
+		LabelLicenseCA:        "fdb9db8c9bb1c6f12cc5aad29d5b3b8308bbe1c8dded85db5d8a6151244396ae",
+		LabelMeshLegacySecret: "bbecb722fa7cc7ede94d2c136a356c3e3cfc8632226d8cd2889c975c1b43fb46",
+		LabelMeshRegionSecret: "f214b63582e0bc138d7c846e2008b1a912e36812bfe97e7cfbcc365065222c1a",
+		LabelMeshOrphanSecret: "26a00f7324afdcf7d65466d506a6ab18aa4ac5c958d71affb5a74b1fd44e70be",
+		LabelKEKID:            "ffd5553c972c5dbdca8be3fe12883da6e85adee7ca09884c3f0dd42281e828e3",
 	}
 	for label, want := range vectors {
 		assert.Equal(t, want, fmt.Sprintf("%x", key.Derive(label)), label)
@@ -52,6 +56,20 @@ func TestDerivationVectorsArePinned(t *testing.T) {
 	assert.Equal(t, "anixops acme cache v1", LabelACMECache)
 	assert.Equal(t, "anixops root key fingerprint v1", LabelFingerprint)
 	assert.Equal(t, "anixops entitlement license ca v1", LabelLicenseCA)
+	assert.Equal(t, "anixops mesh legacy secret v1", LabelMeshLegacySecret)
+	assert.Equal(t, "anixops mesh region secret v1", LabelMeshRegionSecret)
+	assert.Equal(t, "anixops mesh orphan secret v1", LabelMeshOrphanSecret)
+	assert.Equal(t, "anixops kek id v1", LabelKEKID)
+	// The key-version identifier: 8 bytes of the LabelKEKID derivation.
+	assert.Equal(t, "ffd5553c972c5dbd", key.KEKID())
+	// Every label derives another key, so that one sealed value never
+	// opens under another purpose's key.
+	seen := map[string]string{}
+	for label := range vectors {
+		derived := fmt.Sprintf("%x", key.Derive(label))
+		assert.NotContains(t, seen, derived, "%s and %s derive the same key", label, seen[derived])
+		seen[derived] = label
+	}
 	// A backup manifest's fingerprint: the SHA-256 of the derivation, never
 	// of the key.
 	assert.Equal(t, "sha256:4a3fd9c77dbf7c84d2c8fd731a942c6c23d1bd6dc28648b65a79e729190da23d", key.Fingerprint())

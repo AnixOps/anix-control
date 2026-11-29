@@ -11,6 +11,7 @@ import (
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,8 @@ var now = time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
 
 func openDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	// The network keys are sealed under the root key: tests get a key.
+	meshsecrettest.Use(t)
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mesh.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
@@ -60,7 +63,8 @@ func TestRegionValidation(t *testing.T) {
 		require.ErrorIs(t, err, ErrInvalid, "%+v", input)
 	}
 	first := region(t, db, "cn", "10.150.0.0/16")
-	require.NotEmpty(t, first.Secret)
+	require.NotEmpty(t, first.SecretSealed)
+	require.Empty(t, first.PlainSecret, "the old plaintext column is never written")
 	_, err := CreateRegion(ctx, db, RegionInput{Code: "cn", Name: "x", CIDR: "10.151.0.0/16"}, now)
 	require.ErrorIs(t, err, ErrConflict)
 	_, err = CreateRegion(ctx, db, RegionInput{Code: "eu", Name: "x", CIDR: "10.150.128.0/17"}, now)
@@ -222,5 +226,8 @@ func TestRecordStatusAndList(t *testing.T) {
 	require.True(t, view.StatusReceivedAt.Equal(now.Add(time.Minute)))
 	encoded, err := json.Marshal(regions)
 	require.NoError(t, err)
-	require.NotContains(t, string(encoded), cn.Secret, "the network key is never answered")
+	plain, err := openRegionSecret(cn)
+	require.NoError(t, err)
+	require.NotContains(t, string(encoded), plain, "the network key is never answered")
+	require.NotContains(t, string(encoded), cn.SecretSealed, "nor its sealed form")
 }

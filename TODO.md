@@ -11,7 +11,8 @@ from this file in the same PR that records it in `CHANGELOG.md`.
 
 ## 5.0.x Line
 
-- [ ] The delivery path opens a legacy network key into a Go string, which cannot be zeroed after use (a known limitation; the list only checks that the key opens and zeroes the bytes).
+- [ ] Rotate the mesh network keys periodically (today only on request through `rotate-secret` or by editing a legacy network); a rotation changes the sealed reference and so redelivers the region once.
+- [ ] The delivery path opens a legacy network key into a Go string, which cannot be zeroed after use (a known limitation; the list only checks that the key opens and zeroes the bytes). The same holds for region keys opened when a configuration is pushed, and for the Go strings the in-memory rewrite of the desired configuration builds.
 - [ ] Decide when nodes stop accepting the legacy UUID-derived Shadowsocks
   2022 user key, and how nodes and their relay child nodes move to random
   server keys (`docs/manual-intervention.md`). Random user keys exist since
@@ -33,7 +34,7 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   that are not in a region yet, removing it from a node automatically when it
   joins a region, the migration progress (counting the kept local legacy
   networks by address as still on the old network, a follow-up to the
-  panel support for them), removing the legacy network from the bridges before its key is deleted (PR-B), sealing the keys the desired configuration holds and a format version for the sealed keys (PR-C), and the prompt to decommission the
+  panel support for them), removing the legacy network from the bridges before its key is deleted (PR-B), and the prompt to decommission the
   legacy network after 24 hours without members other than the bridges
   (core spec 15.11.3, under revision); the result of a node's own region
   request back to the node (a refused `mesh.region_request` is only in the

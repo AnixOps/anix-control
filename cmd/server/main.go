@@ -342,6 +342,11 @@ func run() int {
 	if code, handled := runBackupCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
 		return code
 	}
+	// `mesh reseal-secrets` opens the database itself, without migrating it:
+	// it runs after the root key was replaced.
+	if code, handled := runMeshCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		return code
+	}
 	migrateOnly := takeMigrateCommand()
 	adminArguments := takeAdminCommand()
 	nodeSecretsArguments := takeNodeSecretsCommand()

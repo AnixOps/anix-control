@@ -9,6 +9,7 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,7 @@ import (
 
 func TestMeshPathsAPI(t *testing.T) {
 	env := newDiagnosticsEnv(t)
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
 	now := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
 	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}

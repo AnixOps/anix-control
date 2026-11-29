@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -33,6 +34,7 @@ func openPostgres(t *testing.T) *gorm.DB {
 	if base == "" {
 		t.Skip("ANIX_TEST_POSTGRES_DSN is not set")
 	}
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
 	quiet := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}

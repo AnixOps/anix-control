@@ -22,7 +22,7 @@ import (
 // Legacy networks (migration 0059, spec section 15.11.3): the networks of
 // the previous implementation an administrator registers for a migration,
 // and the mesh nodes that bridge them. The panel keeps the network key
-// sealed (legacysecret.go) and gives it only to the bridge nodes, as an
+// sealed (secrets.go) and gives it only to the bridge nodes, as an
 // extra network item of kind "legacy" next to the node's home region
 // network. The home region network advertises the legacy range and the
 // registered business subnets, the legacy item advertises the regions and
@@ -71,7 +71,7 @@ const (
 	// WarningLegacySecretUnavailable: the network key cannot be unsealed (no
 	// usable key-encryption key, or it changed), so the network is not
 	// delivered.
-	WarningLegacySecretUnavailable = "secret_unavailable"
+	WarningLegacySecretUnavailable = WarningSecretUnavailable
 	// WarningLegacyBridgePlatformUnsupported: a bridge node's latest report
 	// says it does not run Linux. Legacy bridge nodes must be Linux.
 	WarningLegacyBridgePlatformUnsupported = "legacy_bridge_platform_unsupported"
@@ -853,15 +853,19 @@ func contains(list []string, item string) bool {
 	return false
 }
 
-// legacyDelivery is a legacy network a node bridges, with its key opened.
+// legacyDelivery is a legacy network a node bridges. The key stays sealed:
+// the item holds a reference to it (secrets.go), which kernelnodeops
+// replaces with the key when it sends the document.
 type legacyDelivery struct {
 	network model.MeshLegacyNetwork
 	bridge  model.MeshLegacyBridge
-	secret  string
 }
 
-// legacyDeliveries answers the legacy networks nodeRef bridges whose key
-// can be opened; a network whose key cannot is skipped.
+// legacyDeliveries answers the legacy networks nodeRef bridges, each with a
+// key that can be opened (checked, and nothing kept). A network whose key
+// cannot be opened holds the node's whole mesh configuration (ErrConfigHeld):
+// it is not skipped, because the Agent retires an item that is dropped and
+// never brings it back.
 func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 	var bridges []model.MeshLegacyBridge
 	if err := db.Where("node_ref = ?", nodeRef).Order("legacy_network_id ASC").Find(&bridges).Error; err != nil {
@@ -873,12 +877,11 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 		if err := findLegacy(db, bridge.LegacyNetworkID, &network, false); err != nil {
 			return nil, err
 		}
-		secret, err := openLegacySecret(network.Code, network.SecretSealed)
-		if err != nil {
-			slog.Warn("mesh: a legacy network is not delivered", "code", network.Code, "node", nodeRef, "error", err)
-			continue
+		if err := checkLegacySecret(network.Code, network.SecretSealed); err != nil {
+			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
+			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
-		answer = append(answer, legacyDelivery{network: network, bridge: bridge, secret: secret})
+		answer = append(answer, legacyDelivery{network: network, bridge: bridge})
 	}
 	return answer, nil
 }
@@ -955,7 +958,7 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 		}
 		items = append(items, map[string]any{
 			"id": network.Code, "name": network.Name, "kind": KindLegacy,
-			"secret": delivery.secret, "secure_mode": network.SecureMode, "cipher": network.Cipher,
+			"secret": legacySecretReference(network), "secure_mode": network.SecureMode, "cipher": network.Cipher,
 			"address": fmt.Sprintf("%s/%d", delivery.bridge.Address, prefix.Bits()), "role": "full",
 			"listen":  []map[string]any{{"transport": "tcp", "port": network.ListenPort}, {"transport": "udp", "port": network.ListenPort}},
 			"peers":   peers,

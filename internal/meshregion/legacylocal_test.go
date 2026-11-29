@@ -112,7 +112,7 @@ func TestLocalLegacyReading(t *testing.T) {
 }
 
 func TestLocalLegacyInMemberViewAndBridgeCounts(t *testing.T) {
-	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	useTestKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")
@@ -181,7 +181,7 @@ func TestLocalLegacyInMemberViewAndBridgeCounts(t *testing.T) {
 }
 
 func TestDeliveredIDsSkipDisabledRegions(t *testing.T) {
-	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	useTestKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")

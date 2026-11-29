@@ -95,8 +95,12 @@ func (h *EgressRoutesHandler) nodeState(ctx context.Context, states map[uint]egr
 	if err != nil || !found {
 		return state
 	}
+	wire, err := kernelnodeops.WireHash(stored)
+	if err != nil {
+		return state
+	}
 	switch {
-	case status.AppliedRevision == stored.Revision && status.AppliedHash == stored.ConfigHash:
+	case status.AppliedRevision == stored.Revision && status.AppliedHash == wire:
 		state.State = egressNodeApplied
 	case status.Verdict == model.ConfigVerdictFailed && status.ReportedRevision == stored.Revision:
 		state = egressNodeState{State: egressNodeFailed, Error: status.ReportedError}

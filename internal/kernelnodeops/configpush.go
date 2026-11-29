@@ -2,7 +2,11 @@ package kernelnodeops
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -12,6 +16,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -25,11 +30,74 @@ import (
 // side of it, shared by the listener and node.sync.
 
 // ConfigSnapshotOf returns the snapshot of a stored desired configuration:
-// its revision, hash, format and document, as stored.
-func ConfigSnapshotOf(row model.KernelNodeDesiredConfig) *agentv1pb.ConfigSnapshot {
-	return &agentv1pb.ConfigSnapshot{
-		ConfigRevision: row.Revision, ConfigHash: row.ConfigHash, Format: row.Format, ConfigJson: []byte(row.ConfigJSON),
+// its revision, hash and format as stored, and its document with the
+// network keys put back (DeliveredDocument). The stored document, and so its
+// hash, holds a reference to each mesh network key and never the key; the
+// snapshot is the only place the key is put in, in memory, and it goes to
+// the node's Agent alone. The revision is the stored one; the hash is the
+// wire hash, that of the delivered document (WireHash), because the Agent
+// checks it against the bytes it receives and echoes it in its ConfigStatus.
+func ConfigSnapshotOf(row model.KernelNodeDesiredConfig) (*agentv1pb.ConfigSnapshot, error) {
+	document, err := DeliveredDocument(row.ConfigJSON)
+	if err != nil {
+		return nil, fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
 	}
+	return &agentv1pb.ConfigSnapshot{
+		ConfigRevision: row.Revision, ConfigHash: documentHash(document), Format: row.Format, ConfigJson: []byte(document),
+	}, nil
+}
+
+// documentHash is the lowercase hex SHA-256 of document, the encoding of the
+// stored hash (BuildDesiredConfig) and of the Agent's check.
+func documentHash(document string) string {
+	sum := sha256.Sum256([]byte(document))
+	return hex.EncodeToString(sum[:])
+}
+
+// WireHash is the hash of the document row is delivered as (DeliveredDocument):
+// what the snapshot carries and what the Agent reports back. The stored hash
+// covers the reference form; the two are equal when the document holds no
+// reference. It is computed from the stored row each time, so that the
+// delivered document, which holds keys, is never stored; it is not a secret
+// (a SHA-256 over a document holding a random 256-bit key does not reveal it).
+func WireHash(row model.KernelNodeDesiredConfig) (string, error) {
+	document, err := DeliveredDocument(row.ConfigJSON)
+	if err != nil {
+		return "", fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
+	}
+	return documentHash(document), nil
+}
+
+// ErrKeyUnavailable reports a stored document that cannot be delivered
+// because the key a mesh network item refers to does not open (no usable root
+// key, one sealed under another, a corrupted reference). It is never partly
+// delivered: see DeliveredDocument.
+var ErrKeyUnavailable = errors.New("a mesh network key cannot be unsealed")
+
+// DeliveredDocument is a stored desired configuration as it is sent to the
+// node: each network item's secret that is a reference to a sealed key
+// (meshsecret.Reference) is replaced with the key it opens to. If any
+// reference does not open (no usable root key, one sealed under another, a
+// corrupted reference) there is no document: it answers ErrKeyUnavailable,
+// naming the network id and never the key, and the caller sends nothing. A
+// network is not left out of the document, because the Agent records an item
+// that is dropped as retired and never brings it back (agent-contract.md,
+// "Held configuration"). A document without a reference comes back byte for
+// byte.
+func DeliveredDocument(stored string) (string, error) {
+	document, _, err := meshsecret.RewriteNetworks(stored, func(item map[string]any, secret string) (string, bool, error) {
+		if !meshsecret.IsReference(secret) {
+			return secret, true, nil
+		}
+		key, err := meshsecret.OpenReference(secret)
+		if err != nil {
+			id, _ := item["id"].(string)
+			slog.Warn("mesh: the configuration is not sent, a network key cannot be unsealed", "network", id, "error", err)
+			return "", false, fmt.Errorf("%w: network %q", ErrKeyUnavailable, id)
+		}
+		return key, true, nil
+	})
+	return document, err
 }
 
 // RefreshDesiredConfig rebuilds node's desired configuration from its rows
@@ -60,14 +128,17 @@ const maxConfigStatusError = 1024
 // configuration (model.ConfigVerdict*): applied or failed when it names
 // the desired revision and hash, stale when it names an older revision,
 // mismatch otherwise (the desired revision with another hash, a revision
-// the kernel never stored, or no desired configuration).
+// the kernel never stored, or no desired configuration). The hash is
+// compared with the wire hash (WireHash), not the stored one.
 func ConfigVerdict(desired model.KernelNodeDesiredConfig, found bool, status *agentv1pb.ConfigStatus) string {
-	switch {
-	case !found:
+	if !found {
 		return model.ConfigVerdictMismatch
+	}
+	wire, err := WireHash(desired)
+	switch {
 	case status.GetConfigRevision() < desired.Revision:
 		return model.ConfigVerdictStale
-	case status.GetConfigRevision() != desired.Revision || status.GetConfigHash() != desired.ConfigHash:
+	case err != nil || status.GetConfigRevision() != desired.Revision || status.GetConfigHash() != wire:
 		return model.ConfigVerdictMismatch
 	case status.GetApplied():
 		return model.ConfigVerdictApplied
@@ -168,7 +239,11 @@ func appliedDesired(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNod
 	if err != nil || !found {
 		return false, err
 	}
-	return status.AppliedRevision == row.Revision && status.AppliedHash == row.ConfigHash, nil
+	wire, err := WireHash(row)
+	if err != nil {
+		return false, nil
+	}
+	return status.AppliedRevision == row.Revision && status.AppliedHash == wire, nil
 }
 
 func truncateUTF8(text string, limit int) string {

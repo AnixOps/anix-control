@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -11,6 +13,8 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/service"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +23,7 @@ import (
 
 func enableMesh(t *testing.T) {
 	t.Helper()
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
 }
@@ -85,6 +90,18 @@ func TestAgentControlMeshMemberAndStatus(t *testing.T) {
 	require.Len(t, document.Mesh.Networks, 1)
 	assert.Equal(t, "cn", document.Mesh.Networks[0]["id"])
 	assert.Equal(t, "10.150.0.1/16", document.Mesh.Networks[0]["address"])
+	// The node is sent the network key itself; the stored document, and the
+	// hash the Agent echoes, hold a reference to the sealed key.
+	secret, _ := document.Mesh.Networks[0]["secret"].(string)
+	assert.NotEmpty(t, secret)
+	assert.False(t, meshsecret.IsReference(secret), "the node gets the key, not the reference")
+	var stored model.KernelNodeDesiredConfig
+	require.NoError(t, db.Where("node_kind = ? AND node_id = ?", node.Kind, node.ID).First(&stored).Error)
+	assert.NotContains(t, stored.ConfigJSON, secret, "the stored document never holds the key")
+	assert.Contains(t, stored.ConfigJSON, meshsecret.ReferencePrefix+meshsecret.KindRegion+":")
+	sum := sha256.Sum256(pushed.GetConfigJson())
+	assert.Equal(t, hex.EncodeToString(sum[:]), pushed.GetConfigHash(), "the hash is that of the delivered bytes")
+	assert.NotEqual(t, stored.ConfigHash, pushed.GetConfigHash(), "the stored hash covers the reference form")
 
 	accepted := readPackageReportCounts().results[packageReportAccepted]
 	session.send(packageReportMessage("", uint32(node.ID), meshStatusReport(`{"networks":[{"id":"cn","running":true}]}`)))

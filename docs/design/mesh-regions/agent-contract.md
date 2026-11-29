@@ -41,7 +41,7 @@
 | 字段 | Control 的取值 |
 |---|---|
 | `id` | 地区代码，Agent 用作网络标识，去掉后其余字段即内核组网配置的扁平形式 |
-| `name` / `secret` | `mesh-<代码>`；密钥由 Control 生成（`crypto/rand.Text`），只出现在期望配置中 |
+| `name` / `secret` | `mesh-<代码>`；密钥由 Control 生成（`crypto/rand.Text`），只出现在下发的配置中；Control 库内封存保存（期望配置里只存引用，推送时才在内存中还原），下发给 Agent 的形态不变 |
 | `kind` | 固定 `managed`：地区网络只接纳本方节点 |
 | `native_keys` | 准入清单：该地区网络全部成员节点（第 3 节 Agent 上报的 `static_key`）与持有设备令牌的无 Agent 设备（第 4 节）的静态公钥，每项为 32 字节 X25519 公钥的标准 base64（带填充，44 个字符），排序去重。尚无公钥时为空列表，内核暂缓该网络但仍生成并上报本机公钥。任一公钥新增、变化或移出时，Control 立即推送该地区节点的配置，节点自身的新公钥先推送给其他成员、最后推送给该节点（规格 §8.3.1 第 6 条）；清单之外的对端握手被拒，失败原因 `peer_not_native` |
 | `secure_mode` / `cipher` | 地区网络固定 `true`（R30）与 `aes-gcm` |
@@ -84,7 +84,7 @@
 | `peers` | 管理员登记的接入地址（指向原版节点，端口保持登记值，不改写）加同一旧网络的其他桥接节点（端口为该旧网络的 `listen_port`） |
 | `subnets.advertise` | 全部已启用地区的网段与宿主组地址范围；`accept` 为空 |
 
-桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。Agent 将旧网络项与地区网络项放在同一次 `PUT /v1/mesh` 请求体中交给内核，`tag` 为 `mesh-<旧网代码>`；内核在 `networks[]` 中以该 `tag` 上报，Agent 上报前与地区网络项相同，把它换回 `id: <旧网代码>`。旧网络代码与地区代码互不相同，故该 `tag` 唯一。密钥无法解封时该旧网络不下发。桥接节点只能是 Linux 节点：面板按 `mesh.status` 顶层的 `platform` 字段（Agent #222）执行，缺省视为 linux（旧版 Agent 都是仅 Linux 的构建）。Agent 不按平台扣下 `kind=legacy` 项，因为被接管的非桥接节点同样会收到该项。
+桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。Agent 将旧网络项与地区网络项放在同一次 `PUT /v1/mesh` 请求体中交给内核，`tag` 为 `mesh-<旧网代码>`；内核在 `networks[]` 中以该 `tag` 上报，Agent 上报前与地区网络项相同，把它换回 `id: <旧网代码>`。旧网络代码与地区代码互不相同，故该 `tag` 唯一。密钥无法解封时面板不下发该旧网络，也不下发本节点的其余组网项：整份组网配置暂缓（见下文「配置暂缓」），不是只丢掉这一项。桥接节点只能是 Linux 节点：面板按 `mesh.status` 顶层的 `platform` 字段（Agent #222）执行，缺省视为 linux（旧版 Agent 都是仅 Linux 的构建）。Agent 不按平台扣下 `kind=legacy` 项，因为被接管的非桥接节点同样会收到该项。
 
 列表对每个旧网络给出 `bridge_alerts: [{code, region_id, region_code, online, total}]`：每个有指定桥接的地区一项，在线 0 台为 `legacy_bridge_missing`（严重），在线 1 台为 `legacy_bridge_insufficient`；没有指定桥接的已启用地区不告警；一台桥接都没指定时只有一项不带地区的 `legacy_bridge_missing`（`region_id` 为 null，`region_code` 为空，`online` 与 `total` 为 0）；指定了但都离线时只由各（旧网络，地区）对告警。`warnings` 只放旧网络级项：`secret_unavailable`、`bridge_address_conflict`（某桥接节点最近一次上报的该旧网络 `peers[].address` 中，有对端使用了本桥接节点自己的地址、同一桥接地址出现两次，或使用了未在线桥接节点的地址；上报无法区分对端身份，只比较地址，不拒绝保存）。
 
@@ -223,3 +223,11 @@
 ## 6. 不在本约定内
 
 Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置。接管设置（`takeover`）的面板入口、转发节点加入组网在后续阶段另行约定。
+
+## 配置暂缓
+
+规范 §15.11.3：节点应得的任一组网项（地区网络或旧网络）的密钥无法解封或无法生成时，面板暂缓该节点的整份组网配置，不丢弃单项。原因：Agent 把配置中消失的旧网络项记为已退役且不再恢复；空的 `networks` 会让 Agent 退役全部已下发的旧网络名，没有 `mesh` 成员的快照会让 Agent 停止所有网络。所以暂缓的唯一安全形式是不发新快照：
+
+- 构建期望配置时返回错误（`meshregion.ErrConfigHeld`），不保存新行，已保存的行（修订号、哈希、文档）原样保留，也不推送；日志只含地区或旧网络代码与节点，不含密钥。
+- 推送时（`kernelnodeops.DeliveredDocument`）任一引用无法解封，不发送快照，不发送缺项的部分文档；该文档按未应用处理。
+- 列表：地区（旧网络）带 `secret_unavailable`，受影响节点的成员警告为 `mesh_config_held`（中文「组网配置暂缓下发：密钥无法解封」，英文 "Mesh configuration held: a network key cannot be unsealed"）。密钥恢复后下一次构建照常保存并推送。

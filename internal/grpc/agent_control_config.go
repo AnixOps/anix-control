@@ -148,11 +148,21 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 		// applies; one it refused as invalid waits for a new revision
 		// (CT-009).
 		status, found, err := kernelnodeops.LoadConfigStatus(ctx, db, node)
-		force = err == nil && found && !status.ReportedApplied &&
-			status.ReportedRevision == row.Revision && status.ReportedHash == row.ConfigHash &&
+		wire, wireErr := kernelnodeops.WireHash(row)
+		force = err == nil && wireErr == nil && found && !status.ReportedApplied &&
+			status.ReportedRevision == row.Revision && status.ReportedHash == wire &&
 			status.ReportedErrorCode == agentcontrol.ConfigErrorCodeApplyFailed
 	}
-	_, err = connection.sendConfig(kernelnodeops.ConfigSnapshotOf(row), force, trigger)
+	snapshot, err := kernelnodeops.ConfigSnapshotOf(row)
+	if err != nil {
+		// The stored document cannot be prepared for the node (it is not a
+		// JSON object, or a mesh network key does not open): nothing is
+		// sent, not even a document without that network, as when it cannot
+		// be built.
+		slog.Warn("agent config: the desired configuration could not be prepared for sending", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
+		return nil
+	}
+	_, err = connection.sendConfig(snapshot, force, trigger)
 	return err
 }
 
