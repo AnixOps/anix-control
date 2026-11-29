@@ -118,7 +118,7 @@ func (h *MeshHandler) UpdateMeshLegacyNetwork(c *gin.Context) {
 
 // DeleteMeshLegacyNetwork godoc
 // @Summary Delete a legacy network
-// @Description Deletes the network with its bridges and its sealed network key; the bridge nodes lose the network item and the advertised ranges. Audited (module mesh, action mesh_legacy_delete).
+// @Description Deletes the network with its bridge and member rows, its membership record and its sealed network key. Allowed only when the network is decommissioned (decommission_state done) or was never delivered (no bridge row and no member row); otherwise 409 legacy_delete_not_decommissioned. Audited (module mesh, action mesh_legacy_delete).
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth
@@ -180,7 +180,7 @@ func (h *MeshHandler) AddMeshLegacyBridge(c *gin.Context) {
 
 // RemoveMeshLegacyBridge godoc
 // @Summary Remove a bridge of a legacy network
-// @Description The node no longer gets the network item. Audited (module mesh, action mesh_legacy_bridge_remove).
+// @Description Removes a bridge that never got the network item. 409 legacy_bridge_delivered when the node's stored desired configuration has the network item (the item leaves it by decommissioning the network), 409 legacy_decommissioning while the network is being withdrawn. Audited (module mesh, action mesh_legacy_bridge_remove).
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth
@@ -391,4 +391,219 @@ func (h *MeshHandler) MigrateOutMeshLegacyMembers(c *gin.Context) {
 		h.audit(c, db, "mesh_legacy_member_migrate_out", result.Member.ID, string(content))
 	}
 	kernelData(c, http.StatusOK, results)
+}
+
+// CancelReplaceMeshLegacyMembers godoc
+// @Summary Cancel a replacing phase that does not end
+// @Description One node (node_ref) or several (node_refs), all or none. Only a member that is migrating_out with phase replacing can be cancelled (409 mesh_conflict otherwise; 404 not_found for a node that is no member): it becomes active again and migrate_requested_at is cleared. The item is delivered the whole time, so nothing is withdrawn. 409 legacy_decommissioning while the network is being decommissioned. Audited per node (module mesh, action mesh_legacy_member_cancel_replace).
+// @Tags Kernel
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Param request body meshregion.LegacyMembersRequest true "node_ref, or node_refs"
+// @Success 200 {array} model.MeshLegacyMember
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/cancel-replace [post]
+func (h *MeshHandler) CancelReplaceMeshLegacyMembers(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	var request meshregion.LegacyMembersRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "node_ref or node_refs is expected")
+		return
+	}
+	rows, err := meshregion.CancelReplaceLegacyMembers(c.Request.Context(), db, id, request.Inputs())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	for _, row := range rows {
+		content, _ := json.Marshal(map[string]any{"legacy_id": id, "node": row.NodeRef})
+		h.audit(c, db, "mesh_legacy_member_cancel_replace", row.ID, string(content))
+	}
+	kernelData(c, http.StatusOK, rows)
+}
+
+// GetMeshLegacyProgress godoc
+// @Summary The migration progress of a legacy network
+// @Description Counted from the membership record (every virtual address seen in the network, kept 30 days) and the Agents' latest reports: bridges (the bridge nodes, in no other figure), migrated (addresses of members that migrated out and whose report no longer lists the network), still ({online, offline, items: [{address, node_ref, node_name, last_seen_at, online, migrating_out, local}]}: addresses seen within 30 days that are not migrated and not a bridge's; an address of a node of the previous implementation has no node_ref), total (migrated plus still), local_unlisted (nodes whose latest report lists a kept local network without a name or with the name of no legacy network; the same number for every network) and incomplete (local_unlisted is more than 0, so the figures miss some nodes). A node counts in one legacy network only. 404 not_found for a network that does not exist.
+// @Tags Kernel
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Success 200 {object} meshregion.LegacyProgress
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/progress [get]
+func (h *MeshHandler) GetMeshLegacyProgress(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	progress, err := meshregion.LegacyProgressOf(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, progress)
+}
+
+// GetMeshLegacyDecommission godoc
+// @Summary The decommissioning state of a legacy network
+// @Description decommission_state (empty, withdrawing or done), the conditions ([{code, met}]: bridges_present, bridges_reporting, no_members_remaining, statistics_complete) with met, ready_since (when they began to hold without a break; a bridge that misses a report clears it), ready_at (24 hours later) and ready (that time has come: the panel only says so, an administrator confirms), recent_members (the addresses seen in the last 30 days with their node, source and times), offline_nodes (nodes of the delivery set, bridges and delivered members, whose latest report is not fresh) and, while withdrawing, pending_nodes (the nodes of the confirmation set that have not confirmed yet: a node confirms when its latest report, received after the confirmation, does not list the network and shows the network of its home region running, its stored desired configuration has no item of the network, and the configuration it applied is that configuration). Asking evaluates the conditions and applies the reports received so far. 404 not_found for a network that does not exist.
+// @Tags Kernel
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Success 200 {object} meshregion.LegacyDecommissionView
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission [get]
+func (h *MeshHandler) GetMeshLegacyDecommission(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	view, err := meshregion.LegacyDecommissionOf(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, view)
+}
+
+// LegacyDecommissionRequest is the body of the decommissioning.
+type LegacyDecommissionRequest struct {
+	Confirm bool `json:"confirm"`
+}
+
+// DecommissionMeshLegacyNetwork godoc
+// @Summary Decommission a legacy network
+// @Description Body {"confirm": true}. The conditions must have held for 24 hours (409 legacy_decommission_not_ready; 409 legacy_decommissioning when it is being withdrawn already, 409 legacy_decommission_done when it is done). The state becomes withdrawing: from the next build the network is delivered to nobody (bridges and members) and no region network advertises its ranges; the bridge and member rows stay. Every node leaves the network and its Agent records it as withdrawn, so it does not merge a local item back. The network key is deleted only after every bridge and every member that was delivered at confirmation has confirmed (a report without the network that shows its home region network running, and an applied configuration that is its current desired configuration without the network), and the deletion is written to the operation log by the system (action mesh_legacy_key_deleted: legacy id, code and the nodes; never the key); nodes that will never confirm are dropped with the drop-nodes route; until then the decommissioning can be cancelled. While it is withdrawing or done, a bridge, a member, a migration out and a new key or port are refused (409 legacy_decommissioning). Audited (module mesh, action mesh_legacy_decommission; never the key).
+// @Tags Kernel
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Param request body LegacyDecommissionRequest true "confirm"
+// @Success 200 {object} meshregion.LegacyDecommissionView
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission [post]
+func (h *MeshHandler) DecommissionMeshLegacyNetwork(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	var request LegacyDecommissionRequest
+	if err := c.ShouldBindJSON(&request); err != nil || !request.Confirm {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "confirm: true is expected")
+		return
+	}
+	row, err := meshregion.DecommissionLegacyNetwork(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	content, _ := json.Marshal(map[string]any{"legacy_id": id, "code": row.Code, "nodes": row.DecommissionNodes})
+	h.audit(c, db, "mesh_legacy_decommission", id, string(content))
+	view, err := meshregion.LegacyDecommissionOf(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, view)
+}
+
+// LegacyDropNodesRequest is the body of dropping nodes from the confirmation set.
+type LegacyDropNodesRequest struct {
+	NodeRefs []string `json:"node_refs"`
+	Confirm  bool     `json:"confirm"`
+}
+
+// DropMeshLegacyDecommissionNodes godoc
+// @Summary Stop waiting for nodes of a decommissioning
+// @Description Body {"node_refs": ["proxy-3", ...], "confirm": true}. Only while the state is withdrawing: the listed nodes leave the confirmation set (decommission_nodes), so the panel no longer waits for them; then the decommissioning is settled at once, and when no node is left pending the network key is deleted and the state becomes done, which cannot be undone. The dropped node may still run the network until it next applies a configuration, and the panel no longer waits for it. 400 invalid_request when confirm is not true or node_refs is empty, 409 legacy_decommission_done when it is done, 409 mesh_conflict when it is not being decommissioned or a listed node is not pending now (the answer names it). Answers the decommissioning as the read does. Audited per node (module mesh, action mesh_legacy_decommission_drop_node; never the key).
+// @Tags Kernel
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Param request body LegacyDropNodesRequest true "node_refs, confirm"
+// @Success 200 {object} meshregion.LegacyDecommissionView
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/drop-nodes [post]
+func (h *MeshHandler) DropMeshLegacyDecommissionNodes(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	var request LegacyDropNodesRequest
+	if err := c.ShouldBindJSON(&request); err != nil || !request.Confirm || len(request.NodeRefs) == 0 {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "node_refs and confirm: true are expected")
+		return
+	}
+	row, dropped, err := meshregion.DropDecommissionNodes(c.Request.Context(), db, id, request.NodeRefs, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	for _, ref := range dropped {
+		content, _ := json.Marshal(map[string]any{"legacy_id": id, "code": row.Code, "node": ref})
+		h.audit(c, db, "mesh_legacy_decommission_drop_node", id, string(content))
+	}
+	view, err := meshregion.LegacyDecommissionOf(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, view)
+}
+
+// CancelMeshLegacyDecommission godoc
+// @Summary Cancel the decommissioning of a legacy network
+// @Description Only while the state is withdrawing: the network is delivered again to its bridges and members and the 24 hours start again. 409 legacy_decommission_done once it is done (the network key is deleted), 409 mesh_conflict when the network is not being decommissioned. Audited (module mesh, action mesh_legacy_decommission_cancel).
+// @Tags Kernel
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Success 200 {object} meshregion.LegacyDecommissionView
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/cancel [post]
+func (h *MeshHandler) CancelMeshLegacyDecommission(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	row, err := meshregion.CancelLegacyDecommission(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	content, _ := json.Marshal(map[string]any{"legacy_id": id, "code": row.Code})
+	h.audit(c, db, "mesh_legacy_decommission_cancel", id, string(content))
+	view, err := meshregion.LegacyDecommissionOf(c.Request.Context(), db, id, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, view)
 }

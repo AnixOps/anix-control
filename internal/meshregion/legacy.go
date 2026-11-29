@@ -192,6 +192,11 @@ type LegacyNetworkView struct {
 	// PortConflicts: the stored listen_port against the other known
 	// listening ports of each bridge node (see nodeListenPorts).
 	PortConflicts []LegacyPortConflict `json:"port_conflicts"`
+	// MemberCount: the member rows of the network, whatever their state.
+	MemberCount int `json:"member_count"`
+	// CanDelete: the network can be deleted: it is decommissioned, or it was
+	// never delivered (no bridge row and no member row).
+	CanDelete bool `json:"can_delete"`
 }
 
 // parsePeer reads a legacy peer, host:port with a domain name or an IP
@@ -500,6 +505,12 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		if input.Name != row.Name {
 			return invalid("name: the name of a legacy network never changes")
 		}
+		// A network that is being decommissioned or is takes no new key or port.
+		if input.Secret != "" || input.ListenPort != row.ListenPort {
+			if err := decommissioning(row); err != nil {
+				return err
+			}
+		}
 		if err := checkLegacyNames(tx, id, row.Code, input.Name); err != nil {
 			return err
 		}
@@ -556,27 +567,42 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 	return row, err
 }
 
-// DeleteLegacyNetwork deletes a legacy network with its bridges, its members
-// and its sealed network key. It is refused while members get the item: they
-// leave the network only by migrating out.
+// DeleteLegacyNetwork deletes a legacy network with its bridges, its members,
+// its membership record and its sealed network key. It is allowed only for a
+// network that is decommissioned (done) or was never delivered (it has no
+// bridge row and no member row); otherwise the item would be taken from the
+// nodes without the confirmation the decommissioning waits for
+// (ErrDeleteNotDecommissioned).
 func DeleteLegacyNetwork(ctx context.Context, db *gorm.DB, id uint) error {
 	return change(ctx, db, func(tx *gorm.DB) error {
 		var row model.MeshLegacyNetwork
 		if err := findLegacy(tx, id, &row, true); err != nil {
 			return err
 		}
-		delivering, err := deliveredMemberRows(tx, "", id)
-		if err != nil {
-			return err
-		}
-		if len(delivering) > 0 {
-			return conflict("%d members still get this legacy network; migrate them out first", len(delivering))
+		if row.DecommissionState != DecommissionDone {
+			var bridges, members int64
+			if err := tx.Model(&model.MeshLegacyBridge{}).Where("legacy_network_id = ?", id).Count(&bridges).Error; err != nil {
+				return err
+			}
+			if tx.Migrator().HasTable(&model.MeshLegacyMember{}) {
+				if err := tx.Model(&model.MeshLegacyMember{}).Where("legacy_id = ?", id).Count(&members).Error; err != nil {
+					return err
+				}
+			}
+			if bridges > 0 || members > 0 {
+				return fmt.Errorf("%w: the legacy network %q has bridges or members; decommission it first", ErrDeleteNotDecommissioned, row.Code)
+			}
 		}
 		if err := tx.Where("legacy_network_id = ?", id).Delete(&model.MeshLegacyBridge{}).Error; err != nil {
 			return err
 		}
 		if tx.Migrator().HasTable(&model.MeshLegacyMember{}) {
 			if err := tx.Where("legacy_id = ?", id).Delete(&model.MeshLegacyMember{}).Error; err != nil {
+				return err
+			}
+		}
+		if tx.Migrator().HasTable(&model.MeshLegacySeen{}) {
+			if err := tx.Where("legacy_id = ?", id).Delete(&model.MeshLegacySeen{}).Error; err != nil {
 				return err
 			}
 		}
@@ -622,6 +648,9 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 	err = change(ctx, db, func(tx *gorm.DB) error {
 		var network model.MeshLegacyNetwork
 		if err := findLegacy(tx, id, &network, true); err != nil {
+			return err
+		}
+		if err := decommissioning(network); err != nil {
 			return err
 		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
@@ -690,9 +719,33 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 	return row, err
 }
 
-// RemoveLegacyBridge removes a bridge of the legacy network id.
+// RemoveLegacyBridge removes a bridge of the legacy network id. A bridge whose
+// node has the network item in its stored desired configuration is refused
+// (ErrBridgeDelivered): the item leaves the node by decommissioning the
+// network. A network that is being withdrawn keeps its bridge rows.
 func RemoveLegacyBridge(ctx context.Context, db *gorm.DB, id, bridgeID uint) error {
 	return change(ctx, db, func(tx *gorm.DB) error {
+		var network model.MeshLegacyNetwork
+		if err := findLegacy(tx, id, &network, true); err != nil {
+			return err
+		}
+		var bridges []model.MeshLegacyBridge
+		if err := tx.Where("id = ? AND legacy_network_id = ?", bridgeID, id).Limit(1).Find(&bridges).Error; err != nil {
+			return err
+		}
+		if len(bridges) == 0 {
+			return fmt.Errorf("%w: bridge %d", ErrNotFound, bridgeID)
+		}
+		if network.DecommissionState == DecommissionWithdrawing {
+			return decommissioning(network)
+		}
+		stored, err := storedLegacyItems(tx, bridges[0].NodeRef)
+		if err != nil {
+			return err
+		}
+		if stored[network.Code] {
+			return fmt.Errorf("%w: %s has the network item; decommission the legacy network instead", ErrBridgeDelivered, bridges[0].NodeRef)
+		}
 		result := tx.Where("id = ? AND legacy_network_id = ?", bridgeID, id).Delete(&model.MeshLegacyBridge{})
 		if result.Error == nil && result.RowsAffected == 0 {
 			return fmt.Errorf("%w: bridge %d", ErrNotFound, bridgeID)
@@ -1040,12 +1093,27 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 			view.BridgeAlerts = append(view.BridgeAlerts, alert)
 		}
 		// No bridge designated at all: one alert without a region.
-		if len(view.Bridges) == 0 {
+		if row.DecommissionState != "" {
+			// Delivered to nobody: no bridge is expected online.
+			view.BridgeAlerts = []LegacyBridgeAlert{}
+		} else if len(view.Bridges) == 0 {
 			view.BridgeAlerts = append(view.BridgeAlerts, LegacyBridgeAlert{Code: AlertLegacyBridgeMissing})
 		}
-		if err := checkLegacySecret(row.Code, row.SecretSealed); err != nil {
-			view.Warnings = append(view.Warnings, WarningLegacySecretUnavailable)
+		// A network that is being decommissioned is delivered to nobody and one
+		// that is done has no key, so neither is checked.
+		if row.DecommissionState == "" {
+			if err := checkLegacySecret(row.Code, row.SecretSealed); err != nil {
+				view.Warnings = append(view.Warnings, WarningLegacySecretUnavailable)
+			}
 		}
+		if db.Migrator().HasTable(&model.MeshLegacyMember{}) {
+			var count int64
+			if err := db.Model(&model.MeshLegacyMember{}).Where("legacy_id = ?", row.ID).Count(&count).Error; err != nil {
+				return nil, err
+			}
+			view.MemberCount = int(count)
+		}
+		view.CanDelete = row.DecommissionState == DecommissionDone || (len(view.Bridges) == 0 && view.MemberCount == 0)
 		unsupported, unknown := false, false
 		for _, bridge := range view.Bridges {
 			switch bridge.Platform {
@@ -1165,6 +1233,12 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 		if err := findLegacy(db, bridge.LegacyNetworkID, &network, false); err != nil {
 			return nil, err
 		}
+		// The decommissioning withdraws the network from every node, an
+		// administrator's explicit action (no hold, the key is not checked).
+		if network.DecommissionState != "" {
+			bridged[network.ID] = true
+			continue
+		}
 		if nonLinux {
 			if delivered == nil {
 				if delivered, err = storedLegacyItems(db, nodeRef); err != nil {
@@ -1189,6 +1263,9 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 		var network model.MeshLegacyNetwork
 		if err := findLegacy(db, member.LegacyID, &network, false); err != nil {
 			return nil, err
+		}
+		if network.DecommissionState != "" {
+			continue
 		}
 		if err := checkLegacySecret(network.Code, network.SecretSealed); err != nil {
 			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
@@ -1221,6 +1298,13 @@ func storedLegacyItems(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 	if len(rows) == 0 {
 		return found, nil
 	}
+	return legacyItemsIn(rows[0].ConfigJSON, nodeRef)
+}
+
+// legacyItemsIn answers the ids of the legacy network items in the mesh member
+// of a stored desired configuration document.
+func legacyItemsIn(configJSON, nodeRef string) (map[string]bool, error) {
+	found := map[string]bool{}
 	var document struct {
 		Mesh struct {
 			Networks []struct {
@@ -1229,7 +1313,7 @@ func storedLegacyItems(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 			} `json:"networks"`
 		} `json:"mesh"`
 	}
-	if err := json.Unmarshal([]byte(rows[0].ConfigJSON), &document); err != nil {
+	if err := json.Unmarshal([]byte(configJSON), &document); err != nil {
 		return nil, fmt.Errorf("the stored desired configuration of %s cannot be read: %w", nodeRef, err)
 	}
 	for _, network := range document.Mesh.Networks {

@@ -30,7 +30,7 @@ func openDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mesh.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(append(model.MeshModels(), &model.Node{}, &model.ForwardNode{}, &model.NodeProtocol{},
-		&model.KernelNodeDesiredConfig{}, &model.KernelForwardAllocation{}, &model.KernelForwardNode{}, &model.NodeNetwork{})...))
+		&model.KernelNodeDesiredConfig{}, &model.KernelNodeConfigStatus{}, &model.OperationLog{}, &model.KernelForwardAllocation{}, &model.KernelForwardNode{}, &model.NodeNetwork{})...))
 	// The seeded nodes recorded a Linux system when they joined (the source of
 	// the platform of a node that reports none, legacy bridges).
 	for i, host := range []string{"a.example.com", "b.example.com", "c.example.com", "d.example.com"} {

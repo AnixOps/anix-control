@@ -253,6 +253,7 @@ func laterModels() []any {
 		&model.MeshLegacyBridge{},          // 0059_mesh_legacy_networks
 		&model.MeshNodeLocalLegacy{},       // 0064_mesh_local_legacy_transition_port
 		&model.MeshLegacyMember{},          // 0065_mesh_legacy_members
+		&model.MeshLegacySeen{},            // 0066_mesh_legacy_progress
 	}
 }
 

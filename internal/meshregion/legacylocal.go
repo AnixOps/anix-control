@@ -192,14 +192,17 @@ func deliveredIDs(db *gorm.DB, members []model.MeshMember, regions []model.MeshR
 	}
 	legacyCodes := map[uint]string{}
 	for _, network := range networks {
-		legacyCodes[network.ID] = network.Code
+		// A network that is being decommissioned is delivered to nobody.
+		if network.DecommissionState == "" {
+			legacyCodes[network.ID] = network.Code
+		}
 	}
 	var bridges []model.MeshLegacyBridge
 	if err := db.Find(&bridges).Error; err != nil {
 		return nil, err
 	}
 	for _, bridge := range bridges {
-		if homeEnabled[bridge.NodeRef] {
+		if homeEnabled[bridge.NodeRef] && legacyCodes[bridge.LegacyNetworkID] != "" {
 			add(bridge.NodeRef, legacyCodes[bridge.LegacyNetworkID])
 		}
 	}
@@ -208,7 +211,7 @@ func deliveredIDs(db *gorm.DB, members []model.MeshMember, regions []model.MeshR
 		return nil, err
 	}
 	for _, row := range delivering {
-		if homeEnabled[row.NodeRef] {
+		if homeEnabled[row.NodeRef] && legacyCodes[row.LegacyID] != "" {
 			add(row.NodeRef, legacyCodes[row.LegacyID])
 		}
 	}

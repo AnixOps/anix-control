@@ -18,6 +18,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
@@ -113,6 +114,12 @@ func StoredHashMatches(row model.KernelNodeDesiredConfig, stored string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(want), []byte(stored)) == 1
+}
+
+func init() {
+	// meshregion decides whether a node withdrew a legacy network from the
+	// hash it applied; it cannot import this package.
+	meshregion.AppliedHashMatches = StoredHashMatches
 }
 
 // wireHashKey names a stored desired configuration for the cache of its wire

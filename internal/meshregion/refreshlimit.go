@@ -17,6 +17,11 @@ import (
 // later ones in the same window are folded into one more refresh at the end of
 // the window (the last state is not lost: peers are rebuilt from the rows as
 // they are then). A change an administrator makes is not limited.
+//
+// The trailing refresh of a window is a timer in memory only: a restart of the
+// panel loses at most one such refresh per node. The next report that flips the
+// state, or any change an administrator makes, rebuilds every member again, so
+// the loss is bounded and repaired without further action.
 
 // reportRefreshWindow is the window of the limit.
 const reportRefreshWindow = 30 * time.Second

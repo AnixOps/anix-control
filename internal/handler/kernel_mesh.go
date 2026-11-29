@@ -92,6 +92,20 @@ func meshError(c *gin.Context, err error) {
 		kernelError(c, http.StatusConflict, "legacy_migrate_needs_keep", err.Error())
 	case errors.Is(err, meshregion.ErrMigrateNameAmbiguous):
 		kernelError(c, http.StatusConflict, "legacy_migrate_name_ambiguous", err.Error())
+	case errors.Is(err, meshregion.ErrMemberAddressMismatch):
+		kernelError(c, http.StatusConflict, "legacy_member_address_mismatch", err.Error())
+	case errors.Is(err, meshregion.ErrRegionHasLegacyNodes):
+		kernelError(c, http.StatusConflict, "legacy_region_has_legacy_nodes", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissionNotReady):
+		kernelError(c, http.StatusConflict, "legacy_decommission_not_ready", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissionDone):
+		kernelError(c, http.StatusConflict, "legacy_decommission_done", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissioning):
+		kernelError(c, http.StatusConflict, "legacy_decommissioning", err.Error())
+	case errors.Is(err, meshregion.ErrDeleteNotDecommissioned):
+		kernelError(c, http.StatusConflict, "legacy_delete_not_decommissioned", err.Error())
+	case errors.Is(err, meshregion.ErrBridgeDelivered):
+		kernelError(c, http.StatusConflict, "legacy_bridge_delivered", err.Error())
 	case errors.Is(err, meshregion.ErrFull):
 		kernelError(c, http.StatusConflict, "segment_full", err.Error())
 	case errors.Is(err, meshregion.ErrPoolFull):

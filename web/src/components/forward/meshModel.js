@@ -192,6 +192,14 @@ export function meshErrorMessage(error) {
   return answer?.error?.message || answer?.message || error?.message || String(error)
 }
 
+// The text of a refusal: the copy of meshAddr.errors.<code> when the panel has
+// one for the answer's error code, else the answer's own message.
+export function meshErrorText(error, t, te) {
+  const code = error?.response?.data?.error?.code
+  const key = `meshAddr.errors.${code}`
+  return code && te(key) ? t(key) : meshErrorMessage(error)
+}
+
 export function isFeatureDisabled(error) {
   return error?.response?.status === 404 && error?.response?.data?.error?.code === 'feature_disabled'
 }

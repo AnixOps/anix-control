@@ -179,11 +179,16 @@ func TestLegacyNetworkUpdateAndDelete(t *testing.T) {
 	_, err = UpdateLegacyNetwork(ctx, db, 99, legacyInput(), now)
 	require.ErrorIs(t, err, ErrNotFound)
 
+	// A network with a bridge row is deleted only once it is decommissioned; a
+	// bridge that never got the item can be removed first (decommissioning has
+	// its own tests: legacydecommission_test.go).
+	require.ErrorIs(t, DeleteLegacyNetwork(ctx, db, row.ID), ErrDeleteNotDecommissioned)
+	require.NoError(t, RemoveLegacyBridge(ctx, db, row.ID, bridge.ID))
 	require.NoError(t, DeleteLegacyNetwork(ctx, db, row.ID))
 	require.ErrorIs(t, DeleteLegacyNetwork(ctx, db, row.ID), ErrNotFound)
 	var count int64
 	require.NoError(t, db.Model(&model.MeshLegacyBridge{}).Where("id = ?", bridge.ID).Count(&count).Error)
-	require.Zero(t, count, "the bridges go with the network")
+	require.Zero(t, count)
 	require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Count(&count).Error)
 	require.Zero(t, count)
 }
