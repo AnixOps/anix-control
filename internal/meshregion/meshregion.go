@@ -559,7 +559,15 @@ func setBasis(tx *gorm.DB, row *model.MeshMember, basis string) error {
 // RemoveNode takes the node of the home membership memberID out of the
 // mesh.
 func RemoveNode(ctx context.Context, db *gorm.DB, memberID uint) error {
-	return change(ctx, db, func(tx *gorm.DB) error {
+	_, err := RemoveNodeWithPaths(ctx, db, memberID)
+	return err
+}
+
+// RemoveNodeWithPaths is RemoveNode that answers how many custom paths
+// naming the node it deleted, as the transaction deleted them.
+func RemoveNodeWithPaths(ctx context.Context, db *gorm.DB, memberID uint) (int, error) {
+	paths := 0
+	err := change(ctx, db, func(tx *gorm.DB) error {
 		home, err := findHome(tx, memberID)
 		if err != nil {
 			return err
@@ -575,11 +583,14 @@ func RemoveNode(ctx context.Context, db *gorm.DB, memberID uint) error {
 		if err := rejectPendingOf(tx, home.NodeRef, "the node left the mesh", time.Now().UTC()); err != nil {
 			return err
 		}
-		if err := deleteMemberPaths(tx, AllowNode+":"+home.NodeRef); err != nil {
+		deleted, err := deleteMemberPaths(tx, AllowNode+":"+home.NodeRef)
+		if err != nil {
 			return err
 		}
+		paths = deleted
 		return tx.Where("node_ref = ?", home.NodeRef).Delete(&model.MeshMember{}).Error
 	})
+	return paths, err
 }
 
 // findRegion reads a region a change is about to use, after locking its

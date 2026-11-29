@@ -200,13 +200,9 @@ func (h *MeshHandler) DeleteMeshDevice(c *gin.Context) {
 		return
 	}
 	// The custom paths that name the device go with it; the audit counts
-	// them.
-	paths, err := meshregion.MemberPaths(c.Request.Context(), db, meshregion.DeviceEntry(id))
+	// the ones the deletion removed.
+	paths, err := meshregion.DeleteDeviceWithPaths(c.Request.Context(), db, id, h.now())
 	if err != nil {
-		meshError(c, err)
-		return
-	}
-	if err := meshregion.DeleteDevice(c.Request.Context(), db, id, h.now()); err != nil {
 		meshError(c, err)
 		return
 	}
