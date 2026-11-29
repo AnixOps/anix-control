@@ -32,10 +32,9 @@ func TestMeshBridgesAPI(t *testing.T) {
 	router.PUT("/mesh/bridges/:bridge_id", handler.UpdateMeshBridge)
 	router.DELETE("/mesh/bridges/:bridge_id", handler.DeleteMeshBridge)
 
-	features.SetVersion("5.0.13")
+	features.SetVersion("5.0.13") // stable: a release build serves it
 	response := serveJSON(router, http.MethodGet, "/mesh/bridges", "")
-	assert.Equal(t, "feature_disabled", errorCode(t, response))
-	features.SetVersion("5.0.13.dev.1")
+	assert.NotContains(t, response.Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	response = serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)

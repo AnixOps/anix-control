@@ -47,7 +47,8 @@ func TestAgentControlMeshNegotiation(t *testing.T) {
 	forwardNode := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindForward, ID: 1}
 	proxyNode := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: 1}
 	features.SetVersion("5.0.13")
-	assert.False(t, listed(proxyNode, meshHello(), agentcontrol.CapabilityMesh), "the feature is off in releases")
+	t.Cleanup(func() { features.SetVersion("") })
+	assert.True(t, listed(proxyNode, meshHello(), agentcontrol.CapabilityMesh), "the feature is stable: a release offers it")
 	enableMesh(t)
 	for _, node := range []agentcontrol.AgentNode{forwardNode, proxyNode} {
 		assert.True(t, listed(node, meshHello(), agentcontrol.CapabilityMesh), node.String())

@@ -43,10 +43,9 @@ func TestMeshAddressesAPI(t *testing.T) {
 	router.POST("/mesh/changes/:change_id/approve", handler.ApproveMeshChange)
 	router.POST("/mesh/changes/:change_id/reject", handler.RejectMeshChange)
 
-	features.SetVersion("5.0.13")
+	features.SetVersion("5.0.13") // stable: a release build serves it
 	response := serveJSON(router, http.MethodGet, "/mesh/summary", "")
-	assert.Equal(t, "feature_disabled", errorCode(t, response))
-	features.SetVersion("5.0.13.dev.1")
+	assert.NotContains(t, response.Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	regionID := func(body string) string {

@@ -48,9 +48,8 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 	router.POST("/mesh/legacy-networks/:legacy_id/bridges", handler.AddMeshLegacyBridge)
 	router.DELETE("/mesh/legacy-networks/:legacy_id/bridges/:bridge_id", handler.RemoveMeshLegacyBridge)
 
-	features.SetVersion("5.0.13")
-	assert.Equal(t, "feature_disabled", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/legacy-networks", "")))
-	features.SetVersion("5.0.13.dev.1")
+	features.SetVersion("5.0.13") // stable: a release build serves it
+	assert.NotContains(t, serveJSON(router, http.MethodGet, "/mesh/legacy-networks", "").Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	response := serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)
@@ -183,9 +182,8 @@ func TestMeshLocalLegacyAPI(t *testing.T) {
 	router.POST("/mesh/nodes/:node_ref/local-legacy", handler.AddMeshLocalLegacy)
 	router.DELETE("/mesh/nodes/:node_ref/local-legacy/:local_legacy_id", handler.RemoveMeshLocalLegacy)
 
-	features.SetVersion("5.0.13")
-	assert.Equal(t, "feature_disabled", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/nodes/forward-5/local-legacy", "")))
-	features.SetVersion("5.0.13.dev.1")
+	features.SetVersion("5.0.13") // stable: a release build serves it
+	assert.NotContains(t, serveJSON(router, http.MethodGet, "/mesh/nodes/forward-5/local-legacy", "").Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	base := "/mesh/nodes/forward-5/local-legacy"
@@ -266,9 +264,8 @@ func TestMeshLegacyMembersAPI(t *testing.T) {
 	router.POST("/mesh/legacy-networks/:legacy_id/members", handler.AddMeshLegacyMembers)
 	router.POST("/mesh/legacy-networks/:legacy_id/members/migrate-out", handler.MigrateOutMeshLegacyMembers)
 
-	features.SetVersion("5.0.13")
-	assert.Equal(t, "feature_disabled", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/legacy-networks/1/members", "")))
-	features.SetVersion("5.0.13.dev.1")
+	features.SetVersion("5.0.13") // stable: a release build serves it
+	assert.NotContains(t, serveJSON(router, http.MethodGet, "/mesh/legacy-networks/1/members", "").Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	response := serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)
