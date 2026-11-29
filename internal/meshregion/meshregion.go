@@ -538,9 +538,19 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 			return err
 		}
 		// Enabling a region or changing its range changes what every
-		// boundary node advertises.
+		// boundary node advertises. Enabling also counts the host groups and
+		// legacy bridges of the region's own nodes, which were not counted
+		// while it was disabled (they can pile up on a non-boundary node).
 		if changesAdvertise {
-			return checkBoundaryRoutePrefixes(tx)
+			refs, err := boundaryNodeRefs(tx)
+			if err != nil {
+				return err
+			}
+			var members []string
+			if err := tx.Model(&model.MeshMember{}).Where("region_id = ?", row.ID).Pluck("node_ref", &members).Error; err != nil {
+				return err
+			}
+			return checkRoutePrefixes(tx, append(refs, members...)...)
 		}
 		return nil
 	})
