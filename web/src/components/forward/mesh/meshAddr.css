@@ -55,7 +55,7 @@
 }
 
 .mesh-stats dt {
-  color: var(--text-secondary);
+  color: var(--label-2);
   font-size: var(--type-caption-size);
 }
 
