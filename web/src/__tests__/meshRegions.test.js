@@ -56,23 +56,20 @@ describe('MeshRegions', () => {
     wrapper.unmount()
   })
 
-  it('marks the security of the networks and shows the migration progress', async () => {
+  it('marks the running networks without forward secrecy', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
       { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
         { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true,
-          status: { networks: [{ id: 'cn', kind: 'managed', running: true, security: 'standard', limitations: ['reference_peers'] }, { id: 'old', kind: 'legacy', running: true, security: 'none' }] }, status_received_at: fresh() },
+          status: { networks: [{ id: 'cn', running: true, forward_secrecy: false }] }, status_received_at: fresh() },
         { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false,
-          status: { networks: [{ id: 'old', kind: 'legacy', running: true }] }, status_received_at: fresh() }
+          status: { networks: [{ id: 'cn', running: true, forward_secrecy: true }] }, status_received_at: fresh() }
       ] }
     ])
     const wrapper = mount(MeshRegions, { attachTo: document.body })
     await flushPromises()
     const members = wrapper.get('[data-testid="mesh-member-table"]').text()
-    expect(members).toContain('未启用前向保密')
-    expect(members).toContain('未加密')
-    expect(members).toContain('含原版节点，保密性受限')
-    expect(wrapper.get('[data-testid="mesh-migration-progress"]').text())
-      .toBe('旧网络迁移：已迁移 0 / 1 台，仍在旧网络中 1 台；桥接节点 1 台不计入。')
+    expect(members.match(/未启用前向保密/g)).toHaveLength(1)
+    expect(wrapper.find('[data-testid="mesh-migration-progress"]').exists()).toBe(false)
     wrapper.unmount()
   })
 

@@ -45,68 +45,16 @@ export function statusSummary(member, now = Date.now()) {
   return { state: pending ? 'pending' : 'stopped', alerts }
 }
 
-// securityBadges answers the codes, in this order and once each, that mark
-// the networks of a member's last status: no_forward_secrecy (a network with
-// security standard), no_encryption (security none) and reference_peers (a
-// network whose limitations include reference_peers). The fields come with
-// kernel 0.3; a status without them gives no code.
+// securityBadges answers the codes that mark the networks of a member's last
+// status, from the Agent-reported field networks[].forward_secrecy:
+// no_forward_secrecy when a running network reports forward_secrecy false
+// (it is not in secure mode). A stopped network always reports false, so it
+// is ignored; a missing or non-boolean field means unknown and gives no code.
 export function securityBadges(member) {
   const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
-  const limits = network => (Array.isArray(network?.limitations) ? network.limitations : [])
-  const codes = []
-  if (networks.some(network => network?.security === 'standard')) codes.push('no_forward_secrecy')
-  if (networks.some(network => network?.security === 'none')) codes.push('no_encryption')
-  if (networks.some(network => limits(network).includes('reference_peers'))) codes.push('reference_peers')
-  return codes
-}
-
-// migrationProgress answers the progress of the move from the old network
-// to the region networks over members, the rows of memberRows (one per node
-// with an Agent), following core spec section 15.11.3:
-// { migrated, inOld, total, bridges }, or null when no row reports a legacy
-// network. A node that reports both a legacy and a managed network is a
-// bridge (the panel cannot designate bridges yet) and is counted on neither
-// side; bridges is their number. migrated are the non-bridge nodes that
-// report a managed network and no legacy network, whether or not it runs.
-// inOld is the union of (a) the non-bridge nodes that report a legacy
-// network and (b) the members, listed in members[] of a bridge's legacy
-// network (mesh-status.md: networks[].members[].address), that are not ours:
-// whose address is not the own address (networks[].self.address) of the
-// legacy network of any of our nodes, bridge or not, nor the reporting
-// bridge's own; (b) is deduplicated by address across all bridges.
-// total is migrated + inOld.
-export function migrationProgress(members) {
-  const networksOf = member => (Array.isArray(member?.status?.networks) ? member.status.networks : [])
-  const address = value => (typeof value === 'string' ? value.trim().replace(/\/\d+$/, '') : '')
-  const rows = (members || []).map(member => {
-    const networks = networksOf(member)
-    const legacy = networks.filter(network => network?.kind === 'legacy')
-    const managed = networks.some(network => network?.kind === 'managed')
-    return { legacy, managed, bridge: legacy.length > 0 && managed }
-  })
-  if (!rows.some(row => row.legacy.length > 0)) return null
-  const ours = new Set()
-  for (const row of rows) {
-    for (const network of row.legacy) {
-      const own = address(network.self?.address)
-      if (own) ours.add(own)
-    }
-  }
-  const foreign = new Set()
-  for (const row of rows) {
-    if (!row.bridge) continue
-    for (const network of row.legacy) {
-      const own = address(network.self?.address)
-      for (const member of Array.isArray(network.members) ? network.members : []) {
-        const found = address(member?.address)
-        if (found && found !== own && !ours.has(found)) foreign.add(found)
-      }
-    }
-  }
-  const bridges = rows.filter(row => row.bridge).length
-  const migrated = rows.filter(row => !row.bridge && row.managed).length
-  const inOld = rows.filter(row => !row.bridge && row.legacy.length > 0).length + foreign.size
-  return { migrated, inOld, total: migrated + inOld, bridges }
+  return networks.some(network => network?.running === true && network?.forward_secrecy === false)
+    ? ['no_forward_secrecy']
+    : []
 }
 
 // deviceStatus answers { state, alerts } of an enrolled device without an

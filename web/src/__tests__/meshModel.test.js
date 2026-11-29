@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, migrationProgress, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -81,39 +81,15 @@ describe('mesh model', () => {
     expect(deviceStatus({ status: { networks: [{ running: true }] }, status_received_at: '2026-11-25T07:59:30Z' }, now).state).toBe('running')
   })
 
-  it('marks the networks without forward secrecy, without encryption or with original peers', () => {
+  it('marks the running networks without forward secrecy', () => {
     expect(securityBadges({})).toEqual([])
-    expect(securityBadges({ status: { networks: [{ security: 'standard' }] } })).toEqual(['no_forward_secrecy'])
-    expect(securityBadges({
-      status: { networks: [
-        { security: 'forward_secrecy', limitations: ['reference_peers'] },
-        { security: 'none' },
-        { security: 'standard' },
-        { security: 'standard', limitations: ['reference_peers'] }
-      ] }
-    })).toEqual(['no_forward_secrecy', 'no_encryption', 'reference_peers'])
-    expect(securityBadges({ status: { networks: [{ running: true }, { kind: 'managed' }] } })).toEqual([])
-    expect(securityBadges({ status: { networks: [{ security: 'forward_secrecy', limitations: [] }] } })).toEqual([])
-  })
-
-  it('counts the migration progress with bridges counted on neither side (spec 15.11.3)', () => {
-    const managed = running => ({ kind: 'managed', running })
-    const legacy = (address, members) => ({ kind: 'legacy', running: true, self: { address }, members: members?.map(item => ({ address: item })) })
-    expect(migrationProgress([])).toBeNull()
-    expect(migrationProgress([{}, { status: { networks: [managed(true)] } }])).toBeNull()
-    expect(migrationProgress([
-      // A: legacy only
-      { status: { networks: [legacy('10.1.0.1')] } },
-      // B: bridge; its members are A, two foreign nodes (one listed twice) and itself
-      { status: { networks: [legacy('10.1.0.2', ['10.1.0.1', '10.1.0.9', '10.1.0.8', '10.1.0.9', '10.1.0.2']), managed(true)] } },
-      // C: second bridge; shares a foreign member with B
-      { status: { networks: [legacy('10.1.0.3', ['10.1.0.9']), managed(true)] } },
-      // D: managed only
-      { status: { networks: [managed(true)] } },
-      // E: managed, not running, no legacy
-      { status: { networks: [managed(false)] } },
-      {}
-    ])).toEqual({ migrated: 2, inOld: 3, total: 5, bridges: 2 })
+    expect(securityBadges({ status: { networks: [{ id: 'cn', running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
+    expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }] } })).toEqual([])
+    // A stopped network always reports false.
+    expect(securityBadges({ status: { networks: [{ running: false, forward_secrecy: false }] } })).toEqual([])
+    // A missing or non-boolean field is unknown.
+    expect(securityBadges({ status: { networks: [{ running: true }, { running: true, forward_secrecy: 'no' }] } })).toEqual([])
+    expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }, { running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
   })
 
   it('recognizes the disabled feature', () => {

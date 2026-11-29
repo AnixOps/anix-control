@@ -54,11 +54,8 @@ export default {
         lost: '控制面失联'
       },
       security: {
-        no_forward_secrecy: '未启用前向保密',
-        no_encryption: '未加密',
-        reference_peers: '含原版节点，保密性受限'
+        no_forward_secrecy: '未启用前向保密'
       },
-      migration: '旧网络迁移：已迁移 {migrated} / {total} 台，仍在旧网络中 {inOld} 台；桥接节点 {bridges} 台不计入。',
       alerts: {
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',
