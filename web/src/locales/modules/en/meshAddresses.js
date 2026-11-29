@@ -256,7 +256,8 @@ export default {
         node: 'Node',
         device: 'Device',
         host_group: 'Host group',
-        local: 'Local device'
+        local: 'Local device',
+        external: 'External network device'
       }
     },
     changes: {
