@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
-	"strconv"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,26 +30,47 @@ type HostGroupView struct {
 	model.MeshHostGroup
 	RegionID   uint   `json:"region_id"`
 	RegionCode string `json:"region_code"`
+	// GatewaySharedWith and StandbySharedWith list the other nodes that
+	// report the gateway's or the standby's instance id in the gateway's
+	// region, boundary nodes of other regions included; never null.
+	GatewaySharedWith []string `json:"gateway_shared_with"`
+	StandbySharedWith []string `json:"standby_shared_with"`
 	// Warnings: WarningSharedAddressSpace when the segment lies in
-	// 100.64.0.0/10; WarningGatewayInstanceShared when another node of the
-	// region reports the gateway's or the standby's instance id.
+	// 100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is
+	// not empty; WarningStandbyInstanceShared when StandbySharedWith is not
+	// empty, in this order.
 	Warnings []string `json:"warnings"`
 }
 
 // WarningGatewayInstanceShared: a host group names its gateways by
-// instance id, and another node of the gateway's region reports the
-// gateway's or the standby's id, so the segment's gateway is ambiguous.
+// instance id, and another node with a membership in the gateway's region
+// reports the gateway's id, so the segment's gateway is ambiguous.
 const WarningGatewayInstanceShared = "gateway_instance_shared"
 
-// sharedInstance tells whether another node of the region reports the
-// instance id nodeRef reports.
-func sharedInstance(ids map[string]string, holders map[string]int, homes map[string]uint, nodeRef string) bool {
-	id := ids[nodeRef]
-	return id != "" && holders[instanceKey(homes[nodeRef], id)] > 1
+// WarningStandbyInstanceShared: the same for the standby's instance id. A
+// standby reporting the gateway's id is not delivered as backup gateway.
+const WarningStandbyInstanceShared = "standby_instance_shared"
+
+// instanceHolder is an instance id in a region.
+type instanceHolder struct {
+	region uint
+	id     string
 }
 
-func instanceKey(region uint, id string) string {
-	return strconv.FormatUint(uint64(region), 10) + " " + id
+// sharedWith answers the nodes other than self that report id in region,
+// sorted; never nil.
+func sharedWith(holders map[instanceHolder]map[string]struct{}, region uint, id, self string) []string {
+	answer := []string{}
+	if id == "" {
+		return answer
+	}
+	for ref := range holders[instanceHolder{region, id}] {
+		if ref != self {
+			answer = append(answer, ref)
+		}
+	}
+	sort.Strings(answer)
+	return answer
 }
 
 // homeOf answers the home membership of nodeRef.
@@ -263,30 +284,53 @@ func HostGroups(ctx context.Context, db *gorm.DB) ([]HostGroupView, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Every status, not a list of nodes: a mesh may hold more nodes than a
-	// query takes parameters.
+	// Every member and status, not a list of nodes: a mesh may hold more
+	// nodes than a query takes parameters.
+	var members []model.MeshMember
+	if err := db.Select("region_id", "node_ref").Find(&members).Error; err != nil {
+		return nil, err
+	}
+	regionsOf := map[string][]uint{}
+	for _, member := range members {
+		regionsOf[member.NodeRef] = append(regionsOf[member.NodeRef], member.RegionID)
+	}
 	var statuses []model.MeshStatus
-	if err := db.Find(&statuses).Error; err != nil {
+	if err := db.Select("node_ref", "payload").Find(&statuses).Error; err != nil {
 		return nil, err
 	}
 	ids := map[string]string{}
-	holders := map[string]int{}
+	holders := map[instanceHolder]map[string]struct{}{}
 	for _, status := range statuses {
-		region, inMesh := homes[status.NodeRef]
-		if id := statusInstanceID(status.Payload); inMesh && id != "" {
-			ids[status.NodeRef] = id
-			holders[instanceKey(region, id)]++
+		id := statusInstanceID(status.Payload)
+		if id == "" {
+			continue
+		}
+		ids[status.NodeRef] = id
+		for _, region := range regionsOf[status.NodeRef] {
+			key := instanceHolder{region, id}
+			if holders[key] == nil {
+				holders[key] = map[string]struct{}{}
+			}
+			holders[key][status.NodeRef] = struct{}{}
 		}
 	}
 	views := make([]HostGroupView, 0, len(rows))
 	for _, row := range rows {
 		region := homes[row.GatewayRef]
 		view := HostGroupView{MeshHostGroup: row, RegionID: region, RegionCode: codes[region], Warnings: []string{}}
+		view.GatewaySharedWith = sharedWith(holders, region, ids[row.GatewayRef], row.GatewayRef)
+		view.StandbySharedWith = []string{}
+		if row.StandbyRef != nil {
+			view.StandbySharedWith = sharedWith(holders, region, ids[*row.StandbyRef], *row.StandbyRef)
+		}
 		if inSharedSpace(row.Segment) {
 			view.Warnings = append(view.Warnings, WarningSharedAddressSpace)
 		}
-		if sharedInstance(ids, holders, homes, row.GatewayRef) || (row.StandbyRef != nil && sharedInstance(ids, holders, homes, *row.StandbyRef)) {
+		if len(view.GatewaySharedWith) > 0 {
 			view.Warnings = append(view.Warnings, WarningGatewayInstanceShared)
+		}
+		if len(view.StandbySharedWith) > 0 {
+			view.Warnings = append(view.Warnings, WarningStandbyInstanceShared)
 		}
 		views = append(views, view)
 	}

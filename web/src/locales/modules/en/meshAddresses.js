@@ -145,7 +145,9 @@ export default {
       edit: 'Edit…',
       deleteTitle: 'Delete host group {name}',
       deleteMessage: 'The device names of the host group are deleted with it.',
-      gatewayInstanceShared: 'Gateway instance ID shared by another node'
+      gatewayInstanceShared: 'Gateway instance ID shared with {nodes}',
+      standbyInstanceShared: 'Standby instance ID shared with {nodes}',
+      instanceSharedHelp: 'A shared instance ID usually comes from a copied data directory. Remove the data directory on one of the nodes and rejoin. While the standby reports the gateway\'s instance ID, the standby is not used.'
     },
     bridges: {
       title: 'External network bridges',

@@ -256,14 +256,18 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
-  it('marks a host group whose gateway instance id another node reports', async () => {
+  it('marks a host group whose instance ids other nodes report', async () => {
     const members = [
       { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },
       { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0] }
     ]
     api.listKernelMeshHostGroups.mockResolvedValue([
-      { id: 6, name: 'vms', segment: '10.127.0.0/24', gateway_ref: 'proxy-1', region_id: 1, warnings: ['gateway_instance_shared'] },
-      { id: 7, name: 'lab', segment: '10.127.1.0/24', gateway_ref: 'proxy-2', region_id: 1, warnings: [] }
+      {
+        id: 6, name: 'vms', segment: '100.127.0.0/24', gateway_ref: 'proxy-1', standby_ref: 'proxy-2', region_id: 1,
+        warnings: ['shared_address_space', 'gateway_instance_shared', 'standby_instance_shared'],
+        gateway_shared_with: ['proxy-2'], standby_shared_with: ['proxy-1']
+      },
+      { id: 7, name: 'lab', segment: '10.127.1.0/24', gateway_ref: 'proxy-2', region_id: 1, warnings: [], gateway_shared_with: [], standby_shared_with: [] }
     ])
     api.listKernelMeshDeviceNames.mockResolvedValue([])
     const wrapper = mount(MeshHostGroups, { props: { regions: REGIONS, members }, attachTo: document.body })
@@ -271,8 +275,12 @@ describe('mesh addresses', () => {
     const rows = wrapper.get('[data-testid="mesh-host-group-table"]').findAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(rows[0].text()).toContain('vms')
-    expect(rows[0].text()).toContain('网关实例 ID 与其他节点重复')
-    expect(rows[1].text()).not.toContain('网关实例 ID 与其他节点重复')
+    expect(rows[0].text()).toContain('位于共享地址段')
+    expect(rows[0].text()).toContain('网关实例 ID 与 home 重复')
+    expect(rows[0].text()).toContain('备用网关实例 ID 与 edge 重复')
+    expect(rows[1].text()).not.toContain('网关实例 ID')
+    expect(rows[1].text()).not.toContain('备用网关实例 ID')
+    expect(wrapper.find('[data-testid="mesh-host-group-instance-help"]').exists()).toBe(true)
     wrapper.unmount()
   })
 

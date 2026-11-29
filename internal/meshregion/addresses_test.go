@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
-	"slices"
 	"strings"
 	"testing"
 
@@ -561,56 +560,144 @@ func TestSharedAddressSpaceWarnings(t *testing.T) {
 	require.False(t, inSharedSpace("bad"))
 }
 
-// A host group names its gateways by instance id: another node of the
-// region reporting the gateway's or the standby's id makes the segment's
-// gateway ambiguous, and the group is warned. A node of another region
-// with the same id is not counted.
+// A host group names its gateways by instance id: another node with a
+// membership in the gateway's region reporting the gateway's or the
+// standby's id makes the segment's gateway ambiguous, and the group is
+// warned and lists the nodes. A node whose memberships are all elsewhere,
+// or that left the mesh, is not counted.
 func TestGatewayInstanceShared(t *testing.T) {
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")
 	eu := region(t, db, "eu", "10.152.0.0/16")
-	for _, id := range []uint32{1, 2, 3} {
+	// openDB has the nodes 1 to 4.
+	for i, host := range []string{"e.example.com", "f.example.com"} {
+		require.NoError(t, db.Create(&model.Node{ID: uint(i + 5), Name: host[:1], Host: host}).Error)
+	}
+	for _, id := range []uint32{1, 2, 3, 6} {
 		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
 		require.NoError(t, err)
 	}
 	_, err := AddNode(ctx, db, eu.ID, proxy(4), false, now)
 	require.NoError(t, err)
-	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "vms", Gateway: "proxy-1", Standby: "proxy-2"}, now)
+	_, err = AddNode(ctx, db, eu.ID, proxy(5), true, now)
 	require.NoError(t, err)
-	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "lab", Gateway: "proxy-3"}, now)
-	require.NoError(t, err)
+	var memberships int64
+	require.NoError(t, db.Model(&model.MeshMember{}).Where("node_ref = ? AND region_id = ? AND home = ?", "proxy-5", cn.ID, false).Count(&memberships).Error)
+	require.EqualValues(t, 1, memberships, "the boundary node of eu is a member of cn")
+	for _, group := range []HostGroupInput{
+		{Name: "vms", Gateway: "proxy-1", Standby: "proxy-2"},
+		{Name: "lab", Gateway: "proxy-3"},
+		{Name: "lab2", Gateway: "proxy-3"},
+	} {
+		_, err = CreateHostGroup(ctx, db, group, now)
+		require.NoError(t, err)
+	}
 
 	status := func(id uint32, instance string) {
 		payload := fmt.Sprintf(`{"networks":[],"instance_id":%q}`, instance)
 		require.NoError(t, RecordStatus(ctx, db, proxy(id), []byte(payload), now, now))
 	}
-	warned := func() map[string]bool {
+	view := func(name string) HostGroupView {
 		groups, err := HostGroups(ctx, db)
 		require.NoError(t, err)
-		require.Len(t, groups, 2)
-		byName := map[string]bool{}
+		require.Len(t, groups, 3)
 		for _, group := range groups {
-			byName[group.Name] = slices.Contains(group.Warnings, WarningGatewayInstanceShared)
+			if group.Name == name {
+				require.NotNil(t, group.GatewaySharedWith)
+				require.NotNil(t, group.StandbySharedWith)
+				require.NotNil(t, group.Warnings)
+				return group
+			}
 		}
-		return byName
+		t.Fatalf("no host group %s", name)
+		return HostGroupView{}
 	}
-	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "no id reported")
+	none := func(name string) {
+		t.Helper()
+		group := view(name)
+		require.Equal(t, []string{}, group.Warnings, name)
+		require.Equal(t, []string{}, group.GatewaySharedWith, name)
+		require.Equal(t, []string{}, group.StandbySharedWith, name)
+	}
 
 	const a, b, c = "2f6d7c1e-0b8a-4c55-9e0e-6a1f3b9d2c10", "7a0c9e42-51d3-4b1e-8f7a-3c2d1e0f9b88", "c41b7d0e-9a2f-4e63-8d15-0f7e6b5a4c39"
+	none("vms")
+	none("lab")
+
 	status(1, a)
 	status(4, a)
-	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "the same id in another region")
+	none("vms")
+	none("lab")
 
-	status(3, a)
-	require.Equal(t, map[string]bool{"vms": true, "lab": true}, warned(), "two gateways of the region")
+	status(5, a)
+	vms := view("vms")
+	require.Equal(t, []string{"proxy-5"}, vms.GatewaySharedWith, "a boundary node of another region")
+	require.Equal(t, []string{}, vms.StandbySharedWith)
+	require.Equal(t, []string{WarningGatewayInstanceShared}, vms.Warnings)
+	none("lab")
 
-	status(3, b)
-	status(2, b)
-	require.Equal(t, map[string]bool{"vms": true, "lab": true}, warned(), "the standby's id")
+	// The standby reports the gateway's id: both are warned, and only the
+	// gateway is delivered.
+	status(5, b)
+	status(2, a)
+	vms = view("vms")
+	require.Equal(t, []string{"proxy-2"}, vms.GatewaySharedWith)
+	require.Equal(t, []string{"proxy-1"}, vms.StandbySharedWith)
+	require.Equal(t, []string{WarningGatewayInstanceShared, WarningStandbyInstanceShared}, vms.Warnings)
+	doc, err := NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	networks := doc["networks"].([]map[string]any)
+	require.Len(t, networks, 1)
+	sections := networks[0]["host_groups"].([]map[string]any)
+	require.Len(t, sections, 1)
+	require.Equal(t, a, sections[0]["gateway"])
+	require.NotContains(t, sections[0], "backup_gateway")
 
 	status(2, "bad id")
-	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "an invalid id is ignored")
-	status(2, c)
-	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "every id distinct")
+	none("vms")
+	status(2, "9b3e5f60-1a2b-4c3d-8e4f-5a6b7c8d9e0f")
+	none("vms")
+
+	// One node is the gateway of two groups: not shared.
+	status(3, c)
+	none("vms")
+	none("lab")
+	none("lab2")
+
+	// A node that left the mesh keeps its status row and is not counted.
+	status(6, c)
+	require.Equal(t, []string{"proxy-6"}, view("lab").GatewaySharedWith)
+	require.NoError(t, RemoveNode(ctx, db, mustHome(t, db, "proxy-6")))
+	var rows int64
+	require.NoError(t, db.Model(&model.MeshStatus{}).Where("node_ref = ?", "proxy-6").Count(&rows).Error)
+	require.EqualValues(t, 1, rows)
+	none("lab")
+	none("lab2")
+}
+
+// The warnings come in the order shared address space, gateway, standby.
+func TestHostGroupWarningOrder(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	for _, id := range []uint32{1, 2, 3} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
+		require.NoError(t, err)
+	}
+	_, err := SaveSettings(ctx, db, SettingsInput{NameSuffix: "mesh.internal", HostGroupSupernet: "100.127.0.0/16", HostGroupPrefix: 24}, now)
+	require.NoError(t, err)
+	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "vms", Gateway: "proxy-1", Standby: "proxy-2"}, now)
+	require.NoError(t, err)
+	const a = "2f6d7c1e-0b8a-4c55-9e0e-6a1f3b9d2c10"
+	for _, id := range []uint32{1, 2, 3} {
+		payload := fmt.Sprintf(`{"networks":[],"instance_id":%q}`, a)
+		require.NoError(t, RecordStatus(ctx, db, proxy(id), []byte(payload), now, now))
+	}
+	groups, err := HostGroups(ctx, db)
+	require.NoError(t, err)
+	require.Len(t, groups, 1)
+	require.Equal(t, []string{WarningSharedAddressSpace, WarningGatewayInstanceShared, WarningStandbyInstanceShared}, groups[0].Warnings)
+	require.Equal(t, []string{"proxy-2", "proxy-3"}, groups[0].GatewaySharedWith)
+	require.Equal(t, []string{"proxy-1", "proxy-3"}, groups[0].StandbySharedWith)
 }

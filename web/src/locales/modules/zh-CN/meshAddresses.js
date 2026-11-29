@@ -144,7 +144,9 @@ export default {
       edit: '编辑…',
       deleteTitle: '删除宿主组 {name}',
       deleteMessage: '该宿主组的设备命名一并删除。',
-      gatewayInstanceShared: '网关实例 ID 与其他节点重复'
+      gatewayInstanceShared: '网关实例 ID 与 {nodes} 重复',
+      standbyInstanceShared: '备用网关实例 ID 与 {nodes} 重复',
+      instanceSharedHelp: '实例 ID 重复通常因复制了节点的数据目录。请在其中一台节点上删除数据目录后重新加入。备用网关与网关实例 ID 相同时，备用网关暂不生效。'
     },
     bridges: {
       title: '外部网络桥接',

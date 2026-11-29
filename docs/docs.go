@@ -11431,6 +11431,13 @@ const docTemplate = `{
                     "description": "GatewayRef and StandbyRef are nodes (\"proxy-\u003cid\u003e\", \"forward-\u003cid\u003e\").",
                     "type": "string"
                 },
+                "gateway_shared_with": {
+                    "description": "GatewaySharedWith and StandbySharedWith list the other nodes that\nreport the gateway's or the standby's instance id in the gateway's\nregion, boundary nodes of other regions included; never null.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -11449,11 +11456,17 @@ const docTemplate = `{
                 "standby_ref": {
                     "type": "string"
                 },
+                "standby_shared_with": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when another node of the\nregion reports the gateway's or the standby's instance id.",
+                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is\nnot empty; WarningStandbyInstanceShared when StandbySharedWith is not\nempty, in this order.",
                     "type": "array",
                     "items": {
                         "type": "string"
