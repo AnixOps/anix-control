@@ -83,7 +83,7 @@
 | `peers` | 管理员登记的接入地址（端口为登记值）加同一旧网络的其他桥接节点（端口 11010） |
 | `subnets.advertise` | 全部已启用地区的网段与宿主组地址范围；`accept` 为空 |
 
-桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。密钥无法解封时该旧网络不下发。
+桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。Agent 将旧网络项与地区网络项放在同一次 `PUT /v1/mesh` 请求体中交给内核，`tag` 为 `mesh-<旧网代码>`；内核在 `networks[]` 中以该 `tag` 上报，Agent 上报前与地区网络项相同，把它换回 `id: <旧网代码>`。旧网络代码与地区代码互不相同，故该 `tag` 唯一。密钥无法解封时该旧网络不下发。
 
 `dns`、`host_groups` 与 `external_bridge` 只在对应内核版本支持后生效（内核拒绝未知字段）：Agent 按本机内核版本省略内核尚不支持的部分（包括 `dns.resolver_address`；`external_bridge` 只交给列出 `mesh_external_bridge` 的内核），面板始终下发。
 

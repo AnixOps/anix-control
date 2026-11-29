@@ -429,3 +429,58 @@ func TestLegacyBridgeInsufficient(t *testing.T) {
 	report("proxy-2", now, running)
 	check(2, 2, false)
 }
+
+// TestLegacyRunningReportSample checks the legacy online rule against full
+// "mesh.status" payloads shaped like the example in
+// docs/design/mesh-regions/agent-contract.md. The kernel reports the legacy
+// network under tag "mesh-<code>"; the Agent swaps that back to id "<code>"
+// before reporting (networkcore_anixops docs/architecture/mesh-status.md:115),
+// so the panel reads "id" only and a raw kernel tag does not count.
+func TestLegacyRunningReportSample(t *testing.T) {
+	const code = "old-net"
+	entry := func(key, value string, running bool) string {
+		return fmt.Sprintf(`{
+      %q: %q,
+      "running": %t,
+      "error": "",
+      "static_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "address": "10.150.0.5/16",
+      "forward_secrecy": true,
+      "peers": [{ "address": "10.150.0.1", "subnets": [], "via": [], "hops": 1, "latency_ms": 12, "forward_secrecy": true }],
+      "rejected_advertisements": 0,
+      "overlaps": [],
+      "alerts": []
+    }`, key, value, running)
+	}
+	payload := func(entries ...string) string {
+		list := ""
+		for i, e := range entries {
+			if i > 0 {
+				list += ","
+			}
+			list += e
+		}
+		return `{
+  "instance_id": "2f6d7c1e-0b8a-4c55-9e0e-6a1f3b9d2c10",
+  "networks": [` + list + `],
+  "takeover": { "found": false, "stopped": [], "error": "" }
+}`
+	}
+
+	cases := []struct {
+		name    string
+		payload string
+		want    bool
+	}{
+		{"legacy id running", payload(entry("id", "cn", true), entry("id", code, true)), true},
+		{"legacy id not running", payload(entry("id", "cn", true), entry("id", code, false)), false},
+		{"raw kernel tag without id", payload(entry("id", "cn", true), entry("tag", "mesh-"+code, true)), false},
+		{"only region running, legacy absent", payload(entry("id", "cn", true)), false},
+		{"malformed json", `{"instance_id": "x", "networks": [`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, legacyRunning(tc.payload, code))
+		})
+	}
+}
