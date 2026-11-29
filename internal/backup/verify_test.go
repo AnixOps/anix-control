@@ -199,8 +199,9 @@ func TestVerifyAcceptsMeshKeysOfBeforeMigration0062(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			p := newPanel(t)
-			region := model.MeshRegion{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16"}
-			require.NoError(t, p.db.Create(&region).Error)
+			// The migrations seed the region cn.
+			var region model.MeshRegion
+			require.NoError(t, p.db.Where("code = ?", "cn").First(&region).Error)
 			old := meshsecrettest.SealOldAAD(t, p.key.Base64(), rootkey.LabelMeshRegionSecret, "region:"+strconv.FormatUint(uint64(region.ID), 10), "region-network-key")
 			require.NoError(t, p.db.Model(&model.MeshRegion{}).Where("id = ?", region.ID).Update("secret_sealed", old).Error)
 			if !withCA {
