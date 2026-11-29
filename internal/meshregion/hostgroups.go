@@ -219,9 +219,20 @@ func CreateHostGroup(ctx context.Context, db *gorm.DB, input HostGroupInput, now
 			return err
 		}
 		row = model.MeshHostGroup{Name: name, Segment: segment.String(), GatewayRef: home.NodeRef, StandbyRef: standby, CreatedAt: now, UpdatedAt: now}
-		return tx.Create(&row).Error
+		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+		return checkRoutePrefixes(tx, groupNodes(row)...)
 	})
 	return row, err
+}
+
+// groupNodes are the gateway and the standby of a host group.
+func groupNodes(row model.MeshHostGroup) []string {
+	if row.StandbyRef == nil {
+		return []string{row.GatewayRef}
+	}
+	return []string{row.GatewayRef, *row.StandbyRef}
 }
 
 // UpdateHostGroup changes a host group's name and gateways; its segment
@@ -250,7 +261,10 @@ func UpdateHostGroup(ctx context.Context, db *gorm.DB, id uint, input HostGroupI
 			}
 		}
 		row.Name, row.GatewayRef, row.StandbyRef, row.UpdatedAt = name, home.NodeRef, standby, now
-		return saveExisting(tx, &row, "host group")
+		if err := saveExisting(tx, &row, "host group"); err != nil {
+			return err
+		}
+		return checkRoutePrefixes(tx, groupNodes(row)...)
 	})
 	return row, err
 }

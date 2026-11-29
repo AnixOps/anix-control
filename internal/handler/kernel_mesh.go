@@ -82,6 +82,10 @@ func meshError(c *gin.Context, err error) {
 		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, meshregion.ErrNotFound):
 		kernelError(c, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, meshregion.ErrRoutePrefixesExceeded):
+		// Before ErrConflict, which it wraps: the message names the node, the
+		// network and the count.
+		kernelError(c, http.StatusConflict, "mesh_route_prefixes_exceeded", err.Error())
 	case errors.Is(err, meshregion.ErrConflict):
 		kernelError(c, http.StatusConflict, "mesh_conflict", err.Error())
 	case errors.Is(err, meshregion.ErrBridgeCannotMigrate):
@@ -384,7 +388,7 @@ func (h *MeshHandler) RemoveAutoMember(c *gin.Context) {
 
 // UpdateMember godoc
 // @Summary Change a node's mesh membership
-// @Description On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update).
+// @Description On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json

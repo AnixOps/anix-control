@@ -562,7 +562,16 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		row.Name, row.SecureMode, row.Cipher, row.CIDR = input.Name, input.SecureMode, input.Cipher, input.CIDR
 		row.Subnets, row.Peers, row.UpdatedAt = strings.Join(subnets, ","), strings.Join(peers, ","), now
 		row.ListenPort = input.ListenPort
-		return saveExisting(tx, &row, "legacy network")
+		if err := saveExisting(tx, &row, "legacy network"); err != nil {
+			return err
+		}
+		// More business subnets are advertised by the bridges' home region
+		// networks.
+		refs := make([]string, 0, len(bridges))
+		for _, bridge := range bridges {
+			refs = append(refs, bridge.NodeRef)
+		}
+		return checkRoutePrefixes(tx, refs...)
 	})
 	return row, err
 }
@@ -714,7 +723,12 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 			return conflict("the address %s is taken in this legacy network", address)
 		}
 		row = model.MeshLegacyBridge{LegacyNetworkID: id, NodeRef: node.String(), Address: address.String(), CreatedAt: now}
-		return tx.Create(&row).Error
+		if err := tx.Create(&row).Error; err != nil {
+			return err
+		}
+		// The node's home region network now advertises the network's range
+		// and business subnets.
+		return checkRoutePrefixes(tx, node.String())
 	})
 	return row, err
 }

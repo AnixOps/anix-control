@@ -6816,7 +6816,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create).",
+                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6855,7 +6855,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update).",
+                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6995,7 +6995,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update).",
+                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7070,7 +7070,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).",
+                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7528,7 +7528,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update).",
+                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],

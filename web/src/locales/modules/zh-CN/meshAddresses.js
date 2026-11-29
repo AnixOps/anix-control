@@ -200,6 +200,7 @@ export default {
       problems: { required: '请输入网络名称。', length: '名称不超过 64 字节。', control: '名称不含控制字符。' }
     },
     errors: {
+      mesh_route_prefixes_exceeded: '节点在同一网络中最多携带 256 个路由前缀：通告网段加上它作为网关或备用网关的宿主组网段。请先减少一部分。',
       legacy_bridge_cannot_migrate: '桥接节点不能单独迁出，下线该旧网络时一并处理。',
       legacy_migrate_region_not_running: '最近 3 分钟内的上报没有显示该节点的地区网络在运行。请等待新的上报后重试。',
       legacy_migrate_needs_keep: '该节点保留了同名的本机旧网络，但其 Agent 未上报 mesh_legacy_keep。请先升级 Agent。',

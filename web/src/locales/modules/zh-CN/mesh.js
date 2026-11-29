@@ -84,6 +84,7 @@ export default {
         invalid_kind: '网络类型无效',
         static_key_taken: '公钥与其他成员重复',
         mesh_config_held: '组网配置暂缓下发：密钥无法解封',
+        route_prefixes_exceeded: '路由前缀超过 256 个（同一网络内）：组网配置暂缓下发',
         mesh_held: '组网配置暂缓中',
         external_bridge_unsupported: '内核不支持外部网络桥接',
         external_bridge_apply_failed: '外部网络桥接未能生效',

@@ -106,7 +106,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import {
   deleteKernelMeshDeviceName, deleteKernelMeshHostGroup, listKernelMeshDeviceNames, listKernelMeshHostGroups, saveKernelMeshDeviceName, saveKernelMeshHostGroup
 } from '@/api/kernel'
-import { meshErrorMessage } from '../meshModel'
+import { meshErrorMessage, meshErrorText } from '../meshModel'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
@@ -115,7 +115,7 @@ const props = defineProps({
   members: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['changed'])
-const { t } = useAppI18n()
+const { t, te } = useAppI18n()
 const toast = useToast()
 const confirm = useConfirm()
 
@@ -201,7 +201,7 @@ async function submit(action, close) {
     await load()
     emit('changed')
   } catch (e) {
-    saveError.value = meshErrorMessage(e)
+    saveError.value = meshErrorText(e, t, te)
   } finally {
     saving.value = false
   }
