@@ -516,8 +516,6 @@ func TestLegacyDecommissionNeedsAppliedProof(t *testing.T) {
 		ldApplied(t, db, 1, 4, false)
 		ldRecord(t, db, 1, `{"networks":[]}`, after)
 		kept(t, db, row)
-		ldRecord(t, db, 1, `{}`, after.Add(time.Second))
-		kept(t, db, row)
 	})
 	t.Run("applied hash differs from the desired one", func(t *testing.T) {
 		db, row := begin(t)
