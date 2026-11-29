@@ -158,7 +158,10 @@ func TestAgentControlForwardConfigPush(t *testing.T) {
 	require.True(t, found)
 	assert.EqualValues(t, 2, state.GetGeneration())
 	assert.Empty(t, state.GetHops(), "routes run on the network model")
-	assert.Equal(t, before+1, snapshotsSent(configTriggerForward))
+	// The push runs in its own goroutine and sendConfig counts the snapshot
+	// after the send, so the agent can read it a moment before the counter
+	// moves: wait for exactly one count (a double count never settles).
+	require.Eventually(t, func() bool { return snapshotsSent(configTriggerForward) == before+1 }, 5*time.Second, 5*time.Millisecond)
 	// The agent answers as for any snapshot.
 	session.status(&agentv1pb.ConfigStatus{ConfigRevision: pushed.GetConfigRevision(), ConfigHash: pushed.GetConfigHash(), Applied: true})
 	session.heartbeat()
