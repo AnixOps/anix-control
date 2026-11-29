@@ -123,13 +123,6 @@ type LegacyMigrateResult struct {
 	Added bool `json:"added"`
 }
 
-// memberDelivered tells whether a member gets the legacy network item: it is
-// active, or migrating out in the replacing phase.
-func memberDelivered(member model.MeshLegacyMember) bool {
-	return member.State == MemberActive ||
-		(member.State == MemberMigratingOut && member.Phase != nil && *member.Phase == PhaseReplacing)
-}
-
 // deliveredMemberRows answers the members of the delivery set, optionally of
 // one node (nodeRef not empty) or one network (legacyID not 0), by id.
 func deliveredMemberRows(db *gorm.DB, nodeRef string, legacyID uint) ([]model.MeshLegacyMember, error) {
