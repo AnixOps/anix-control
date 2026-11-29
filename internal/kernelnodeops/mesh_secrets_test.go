@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
@@ -129,7 +130,33 @@ func TestDesiredConfigNeverStoresMeshKeys(t *testing.T) {
 		assert.Equal(t, regionKey, sent["cn"])
 		assert.Equal(t, meshLegacyKey, sent["old"])
 		assert.NotContains(t, string(snapshot.GetConfigJson()), meshsecret.ReferencePrefix)
-		assert.Equal(t, row.ConfigHash, snapshot.GetConfigHash(), "the Agent is told the stored hash")
+		sentSum := sha256.Sum256(snapshot.GetConfigJson())
+		assert.Equal(t, hex.EncodeToString(sentSum[:]), snapshot.GetConfigHash(), "the Agent is told the hash of the bytes it gets")
+		assert.NotEqual(t, row.ConfigHash, snapshot.GetConfigHash(), "the stored hash covers the references")
+		wire, err := WireHash(row)
+		require.NoError(t, err)
+		assert.Equal(t, snapshot.GetConfigHash(), wire)
+
+		// The verdict takes the wire hash and refuses the stored one.
+		report := func(hash string) *agentv1pb.ConfigStatus {
+			return &agentv1pb.ConfigStatus{ConfigRevision: row.Revision, ConfigHash: hash, Applied: true}
+		}
+		assert.Equal(t, model.ConfigVerdictApplied, ConfigVerdict(row, true, report(wire)))
+		assert.Equal(t, model.ConfigVerdictMismatch, ConfigVerdict(row, true, report(row.ConfigHash)))
+		_, err = RecordConfigStatus(context.Background(), db, env.node, "s1", report(wire), env.now)
+		require.NoError(t, err)
+		applied, err := appliedDesired(context.Background(), db, env.node, row)
+		require.NoError(t, err)
+		assert.True(t, applied)
+		var columns []string
+		require.NoError(t, db.Raw("SELECT reported_hash || applied_hash FROM v4_kernel_node_config_status").Scan(&columns).Error)
+		for _, key := range []string{regionKey, meshLegacyKey} {
+			assert.NotContains(t, fmt.Sprint(columns), key)
+		}
+		var rowsText string
+		require.NoError(t, db.Raw("SELECT config_json FROM v4_kernel_node_desired_config").Scan(&rowsText).Error)
+		assert.NotContains(t, rowsText, regionKey)
+		assert.NotContains(t, rowsText, meshLegacyKey)
 		assert.Equal(t, row.Revision, snapshot.GetConfigRevision())
 		assert.Equal(t, row.ConfigJSON, table, "sending changed no row")
 

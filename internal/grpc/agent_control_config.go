@@ -148,8 +148,9 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 		// applies; one it refused as invalid waits for a new revision
 		// (CT-009).
 		status, found, err := kernelnodeops.LoadConfigStatus(ctx, db, node)
-		force = err == nil && found && !status.ReportedApplied &&
-			status.ReportedRevision == row.Revision && status.ReportedHash == row.ConfigHash &&
+		wire, wireErr := kernelnodeops.WireHash(row)
+		force = err == nil && wireErr == nil && found && !status.ReportedApplied &&
+			status.ReportedRevision == row.Revision && status.ReportedHash == wire &&
 			status.ReportedErrorCode == agentcontrol.ConfigErrorCodeApplyFailed
 	}
 	snapshot, err := kernelnodeops.ConfigSnapshotOf(row)

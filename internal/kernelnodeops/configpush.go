@@ -2,6 +2,8 @@ package kernelnodeops
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -32,16 +34,38 @@ import (
 // network keys put back (DeliveredDocument). The stored document, and so its
 // hash, holds a reference to each mesh network key and never the key; the
 // snapshot is the only place the key is put in, in memory, and it goes to
-// the node's Agent alone. The hash and the revision are the stored ones: the
-// Agent only echoes them in its ConfigStatus.
+// the node's Agent alone. The revision is the stored one; the hash is the
+// wire hash, that of the delivered document (WireHash), because the Agent
+// checks it against the bytes it receives and echoes it in its ConfigStatus.
 func ConfigSnapshotOf(row model.KernelNodeDesiredConfig) (*agentv1pb.ConfigSnapshot, error) {
 	document, err := DeliveredDocument(row.ConfigJSON)
 	if err != nil {
 		return nil, fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
 	}
 	return &agentv1pb.ConfigSnapshot{
-		ConfigRevision: row.Revision, ConfigHash: row.ConfigHash, Format: row.Format, ConfigJson: []byte(document),
+		ConfigRevision: row.Revision, ConfigHash: documentHash(document), Format: row.Format, ConfigJson: []byte(document),
 	}, nil
+}
+
+// documentHash is the lowercase hex SHA-256 of document, the encoding of the
+// stored hash (BuildDesiredConfig) and of the Agent's check.
+func documentHash(document string) string {
+	sum := sha256.Sum256([]byte(document))
+	return hex.EncodeToString(sum[:])
+}
+
+// WireHash is the hash of the document row is delivered as (DeliveredDocument):
+// what the snapshot carries and what the Agent reports back. The stored hash
+// covers the reference form; the two are equal when the document holds no
+// reference. It is computed from the stored row each time, so that the
+// delivered document, which holds keys, is never stored; it is not a secret
+// (a SHA-256 over a document holding a random 256-bit key does not reveal it).
+func WireHash(row model.KernelNodeDesiredConfig) (string, error) {
+	document, err := DeliveredDocument(row.ConfigJSON)
+	if err != nil {
+		return "", fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
+	}
+	return documentHash(document), nil
 }
 
 // DeliveredDocument is a stored desired configuration as it is sent to the
@@ -94,14 +118,17 @@ const maxConfigStatusError = 1024
 // configuration (model.ConfigVerdict*): applied or failed when it names
 // the desired revision and hash, stale when it names an older revision,
 // mismatch otherwise (the desired revision with another hash, a revision
-// the kernel never stored, or no desired configuration).
+// the kernel never stored, or no desired configuration). The hash is
+// compared with the wire hash (WireHash), not the stored one.
 func ConfigVerdict(desired model.KernelNodeDesiredConfig, found bool, status *agentv1pb.ConfigStatus) string {
-	switch {
-	case !found:
+	if !found {
 		return model.ConfigVerdictMismatch
+	}
+	wire, err := WireHash(desired)
+	switch {
 	case status.GetConfigRevision() < desired.Revision:
 		return model.ConfigVerdictStale
-	case status.GetConfigRevision() != desired.Revision || status.GetConfigHash() != desired.ConfigHash:
+	case err != nil || status.GetConfigRevision() != desired.Revision || status.GetConfigHash() != wire:
 		return model.ConfigVerdictMismatch
 	case status.GetApplied():
 		return model.ConfigVerdictApplied
@@ -202,7 +229,11 @@ func appliedDesired(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNod
 	if err != nil || !found {
 		return false, err
 	}
-	return status.AppliedRevision == row.Revision && status.AppliedHash == row.ConfigHash, nil
+	wire, err := WireHash(row)
+	if err != nil {
+		return false, nil
+	}
+	return status.AppliedRevision == row.Revision && status.AppliedHash == wire, nil
 }
 
 func truncateUTF8(text string, limit int) string {

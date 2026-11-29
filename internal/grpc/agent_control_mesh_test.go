@@ -2,6 +2,8 @@ package grpc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 	"time"
@@ -97,7 +99,9 @@ func TestAgentControlMeshMemberAndStatus(t *testing.T) {
 	require.NoError(t, db.Where("node_kind = ? AND node_id = ?", node.Kind, node.ID).First(&stored).Error)
 	assert.NotContains(t, stored.ConfigJSON, secret, "the stored document never holds the key")
 	assert.Contains(t, stored.ConfigJSON, meshsecret.ReferencePrefix+meshsecret.KindRegion+":")
-	assert.Equal(t, stored.ConfigHash, pushed.GetConfigHash(), "the hash is the stored one, over the reference")
+	sum := sha256.Sum256(pushed.GetConfigJson())
+	assert.Equal(t, hex.EncodeToString(sum[:]), pushed.GetConfigHash(), "the hash is that of the delivered bytes")
+	assert.NotEqual(t, stored.ConfigHash, pushed.GetConfigHash(), "the stored hash covers the reference form")
 
 	accepted := readPackageReportCounts().results[packageReportAccepted]
 	session.send(packageReportMessage("", uint32(node.ID), meshStatusReport(`{"networks":[{"id":"cn","running":true}]}`)))
