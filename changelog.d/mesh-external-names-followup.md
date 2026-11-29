@@ -6,3 +6,5 @@
   bridge. The device name form says to pick the bridge node as the
   gateway of an external network device. The design document lists every
   name source.
+- Mesh: `bridged_by` lists only the bridge nodes of the gateway's own
+  region, since a bridge advertises its routes only in its home region.

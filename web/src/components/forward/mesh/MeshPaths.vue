@@ -42,7 +42,7 @@
             <UiBadge v-for="code in row.warnings || []" :key="code" tone="warning" :label="t(`meshAddr.paths.warnings.${code}`)" />
           </span>
           <span v-if="reasonText(row.status)" class="mesh-muted">{{ reasonText(row.status) }}</span>
-          <span v-if="unreachableNames(row).length" class="mesh-muted">{{ t('meshAddr.paths.unreachable', { name: unreachableNames(row).join('、') }) }}</span>
+          <span v-if="unreachableNames(row).length" class="mesh-muted">{{ t('meshAddr.paths.unreachable', { name: unreachableNames(row).join(t('meshAddr.common.listSeparator')) }) }}</span>
         </span>
       </template>
     </UiDataTable>

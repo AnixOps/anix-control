@@ -16,14 +16,14 @@
         <span class="mesh-badges">
           <span class="mesh-mono">{{ row.fqdn }}</span>
           <UiBadge v-if="row.duplicate" tone="warning" :label="t('meshAddr.names.duplicate')" />
-          <UiBadge v-if="row.bridged_by?.length" tone="warning" :label="t('meshAddr.names.bridgedBy', { nodes: row.bridged_by.map(nodeName).join('、') })" />
+          <UiBadge v-if="row.bridged_by?.length" tone="warning" :label="t('meshAddr.names.bridgedBy', { nodes: row.bridged_by.map(nodeName).join(t('meshAddr.common.listSeparator')) })" />
         </span>
       </template>
       <template #cell-address="{ row }"><span class="mesh-mono">{{ row.address }}</span></template>
       <template #cell-source="{ row }">{{ t(`meshAddr.names.sources.${row.source}`) }}</template>
     </UiDataTable>
     <p v-if="list?.unnamed?.length" class="mesh-muted" data-testid="mesh-names-unnamed">
-      {{ t('meshAddr.names.unnamed', { names: list.unnamed.map(node => node.node_name || node.node_ref).join('、') }) }}
+      {{ t('meshAddr.names.unnamed', { names: list.unnamed.map(node => node.node_name || node.node_ref).join(t('meshAddr.common.listSeparator')) }) }}
     </p>
   </UiSection>
 </template>

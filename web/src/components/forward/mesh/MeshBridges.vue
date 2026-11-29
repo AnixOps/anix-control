@@ -33,7 +33,7 @@
       <template #cell-allow="{ row }">
         <span class="mesh-cell">
           <span>{{ t('meshAddr.bridges.allowCount', { n: row.allow.length }, row.allow.length) }}</span>
-          <span v-if="row.allow.length" class="mesh-muted">{{ row.allow.map(entryLabel).join('、') }}</span>
+          <span v-if="row.allow.length" class="mesh-muted">{{ row.allow.map(entryLabel).join(t('meshAddr.common.listSeparator')) }}</span>
         </span>
       </template>
       <template #cell-state="{ row }">

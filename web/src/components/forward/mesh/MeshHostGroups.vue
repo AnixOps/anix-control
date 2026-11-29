@@ -129,7 +129,7 @@ const saveError = ref('')
 
 const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared', 'standby_instance_shared']
 const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
-const sharedNodes = refs => (refs || []).map(nodeName).join('、')
+const sharedNodes = refs => (refs || []).map(nodeName).join(t('meshAddr.common.listSeparator'))
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const groupName = id => groups.value?.find(group => group.id === id)?.name || String(id)
 const nodeOptions = computed(() => props.members.map(member => ({ value: member.node_ref, label: `${member.node_name || member.node_ref} · ${member.region?.name || ''}` })))
