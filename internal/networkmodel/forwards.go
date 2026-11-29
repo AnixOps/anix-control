@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -54,6 +55,10 @@ type Forward struct {
 	Egress string
 	// Paused routes are left out.
 	Paused bool
+	// AllowPrivate lets the last device dial Targets even when they are
+	// private (forward.v1 TARGET_POLICY_ALLOW_PRIVATE): they go into the
+	// last transport's Forwarding.private_targets.
+	AllowPrivate bool
 	// ReverseProxy, when set, makes this an HTTP(S) reverse proxy on the
 	// same chain: each entry runs it instead of a port forward, and its
 	// routes' upstreams are dialed where Targets would be. Protocols,
@@ -167,6 +172,24 @@ func (p *planned) addTransport(id, next string) {
 	accepter.Forwarding = append(accepter.Forwarding, forwarding)
 	if ip, err := netip.ParseAddr(from.Source); err == nil {
 		p.peers[to.ID] = append(p.peers[to.ID], netip.PrefixFrom(ip, ip.BitLen()).String())
+	}
+}
+
+// allowPrivate adds targets to the private targets the accepting end of
+// transport id may dial, once each.
+func (p *planned) allowPrivate(id string, targets []*networkv1.ForwardTarget) {
+	to := p.ingresses[p.transports[id].ToIngress]
+	for _, forwarding := range p.plans(p.nodeOf(to.Line)).Forwarding {
+		if forwarding.GetFromTransportId() != id {
+			continue
+		}
+		for _, target := range targets {
+			if !slices.ContainsFunc(forwarding.PrivateTargets, func(e *networkv1.Endpoint) bool {
+				return e.GetAddress() == target.GetHost() && e.GetPort() == target.GetPort()
+			}) {
+				forwarding.PrivateTargets = append(forwarding.PrivateTargets, &networkv1.Endpoint{Address: target.GetHost(), Port: target.GetPort()})
+			}
+		}
 	}
 }
 
@@ -362,6 +385,9 @@ func (p *planned) planForwards(forwards []Forward) []Pending {
 			}
 			for j, id := range segments {
 				p.addTransport(id, continuation(segments, j, egress))
+			}
+			if forward.AllowPrivate && len(segments) > 0 {
+				p.allowPrivate(segments[len(segments)-1], forward.Targets)
 			}
 			plan := p.plans(entry)
 			plan.PortForwards = append(plan.PortForwards, out)

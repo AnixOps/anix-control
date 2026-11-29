@@ -218,6 +218,7 @@ v6 出口同理（`ip -6`）。内核侧只需要在出站套接字上 `bind(sou
 - **出口 = 绑定源地址的直连出站。** 现有 `DirectOutbound` 增加可选源地址（TCP `bind` 后 `connect`，UDP `bind(source:0)`），每个出口一个实例，命名 `egress:<id>`。
 - **路径选择。** 用户入口按配对策略/规则选出路径；第一段是 `local` 就直接交给出口，否则交给对应传输的出站（WireGuard、ANX-Line、iWAN 出站已存在或在建）。现有 `egress::Router`（域名分流）是 `rules` 模式的一个实现，迁移后它选的是路径而不是一个 SS-2022 服务器。
 - **中继转发。** 收到 hop 入口的流量后按 `forwarding` 表交给下一段，不查用户规则。
+- **内网目标。** 出口默认拒绝连回环、内网和链路本地地址。管理员路由设置了“允许内网目标”（`TARGET_POLICY_ALLOW_PRIVATE`）时，Control 把这条路由的目标写进最后一段传输在出口上的 `forwarding.private_targets`，接收端只放行这些确切的“地址:端口”，其余内网目标仍然拒绝。
 - **健康检查的拥有者：内核。** 每个出口用自己的源地址探测（这样探测走的就是那条线路），失败切换在进程内完成（毫秒级、不改路由表），结果回报给 agent；agent 只在计划变化时改路由表。WireGuard 这类由 agent 直接管理的传输保持现状，健康仍由 agent 做。
 - **iWAN 在用户态终止。** iWAN 是三层隧道，但 anixcore 在进程内终止它（地址池、网关、DNS 都在内核里），解出来的 TCP/UDP 流量和其他入口一样带 `ingress_id` 进入路径选择，可以按规则分流，不需要打开 `ip_forward`，也不需要在 Linux 上为地址池写 SNAT。
 

@@ -467,6 +467,12 @@ message Forwarding {
     string egress_id = 2;
     string transport_id = 3;
   }
+  // When the transport leaves by an egress: the targets of the port
+  // forwards ending here whose routes allow private targets
+  // (forward.v1 TARGET_POLICY_ALLOW_PRIVATE), as host and port. The
+  // accepting end may dial exactly these even when they are loopback,
+  // private or link-local; every other such destination stays refused.
+  repeated Endpoint private_targets = 4;
 }
 
 enum ComponentState {
