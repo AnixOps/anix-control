@@ -44,7 +44,11 @@ func legacyAEAD() (cipher.AEAD, bool) {
 	if err != nil {
 		return nil, false
 	}
-	block, err := aes.NewCipher(key.Derive(rootkey.LabelMeshLegacySecret))
+	// The derived key bytes are zeroed once the cipher is built; the cipher
+	// keeps its own key schedule.
+	derived := key.Derive(rootkey.LabelMeshLegacySecret)
+	defer clear(derived)
+	block, err := aes.NewCipher(derived)
 	if err != nil {
 		return nil, false
 	}
@@ -85,5 +89,29 @@ func openLegacySecret(code, sealed string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("legacy network %q: the network key cannot be unsealed", code)
 	}
-	return string(plain), nil
+	// The caller gets a Go string, which cannot be zeroed (a known
+	// limitation of the delivery path); the opened bytes are.
+	secret := string(plain)
+	clear(plain)
+	return secret, nil
+}
+
+// checkLegacySecret tells whether the sealed network key opens, without
+// keeping the opened bytes: they are zeroed at once (the list only needs to
+// know whether the network can be delivered).
+func checkLegacySecret(code, sealed string) error {
+	aead, ok := legacyAEAD()
+	if !ok {
+		return fmt.Errorf("legacy network %q: no usable key-encryption key", code)
+	}
+	raw, err := base64.StdEncoding.DecodeString(sealed)
+	if err != nil || len(raw) < aead.NonceSize() {
+		return fmt.Errorf("legacy network %q: the sealed network key is corrupt", code)
+	}
+	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], legacyAdditionalData(code))
+	clear(plain)
+	if err != nil {
+		return fmt.Errorf("legacy network %q: the network key cannot be unsealed", code)
+	}
+	return nil
 }

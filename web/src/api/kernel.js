@@ -937,18 +937,19 @@ export async function deleteKernelMeshBridge(id) {
 }
 
 // Legacy networks: networks of the previous implementation registered for a
-// migration (code, name, network key, mode, range, business subnets, peers)
+// migration (code, name, network key, listen port, mode, range, business subnets, peers)
 // and the mesh nodes that bridge them. The network key is only sent: an empty
 // secret on an edit keeps it, and no answer carries it.
 export async function listKernelMeshLegacyNetworks() {
   return unwrap(await v4({ url: meshPath('legacy-networks'), method: 'get' }))
 }
 
-export async function saveKernelMeshLegacyNetwork(id, { code, name, secret, secure_mode, cipher, cidr, subnets, peers }) {
+export async function saveKernelMeshLegacyNetwork(id, { code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers }) {
   const data = {
     code: String(code || '').trim(),
     name: String(name ?? ''),
     secret: String(secret ?? ''),
+    listen_port: Number(listen_port) || 0,
     secure_mode: Boolean(secure_mode),
     cipher: cipher || '',
     cidr: String(cidr || '').trim(),

@@ -60,24 +60,40 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 
 	// Errors do not echo the key.
-	body := `{"code":"old","name":"Old","secret":"` + secret + `","secure_mode":false,"cipher":"aes-gcm","cidr":"8.8.0.0/16"}`
+	body := `{"code":"old","name":"Old","secret":"` + secret + `","secure_mode":false,"cipher":"aes-gcm","listen_port":11011,"cidr":"8.8.0.0/16"}`
 	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", body)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
 	assert.NotContains(t, response.Body.String(), secret)
-	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"old","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","cidr":"10.150.0.0/16"}`)
+	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"old","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11011,"cidr":"10.150.0.0/16"}`)
 	assert.Equal(t, "mesh_conflict", errorCode(t, response))
 	assert.NotContains(t, response.Body.String(), secret)
 	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"old","secret":"`+secret+`","cipher":`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
 	assert.NotContains(t, response.Body.String(), secret)
 
-	body = `{"code":"old","name":"Old","secret":"` + secret + `","secure_mode":false,"cipher":"aes-gcm","cidr":"10.126.0.0/16","subnets":["192.168.50.0/24"],"peers":["old.example.com:11010"]}`
+	body = `{"code":"old","name":"Old","secret":"` + secret + `","secure_mode":false,"cipher":"aes-gcm","listen_port":11011,"cidr":"10.126.0.0/16","subnets":["192.168.50.0/24"],"peers":["old.example.com:11010"]}`
 	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", body)
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), secret)
 	assert.NotContains(t, response.Body.String(), "secret")
-	var created model.MeshLegacyNetwork
+	// The answer is the view the list gives: subnets, peers and the bridge
+	// state, never the key.
+	var created meshregion.LegacyNetworkView
 	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &created))
+	assert.Equal(t, 11011, created.ListenPort)
+	assert.Equal(t, []string{"192.168.50.0/24"}, created.Subnets)
+	assert.Equal(t, []string{"old.example.com:11010"}, created.Peers)
+	assert.Empty(t, created.Bridges)
+	require.Len(t, created.BridgeAlerts, 1)
+	assert.Equal(t, meshregion.AlertLegacyBridgeMissing, created.BridgeAlerts[0].Code)
+	assert.Nil(t, created.BridgeAlerts[0].RegionID)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &fields))
+	for _, key := range []string{"subnets", "peers", "bridges", "bridges_by_region", "bridge_alerts", "warnings", "listen_port"} {
+		assert.Contains(t, fields, key)
+	}
+	assert.NotContains(t, fields, "secret")
+	assert.NotContains(t, fields, "secret_sealed")
 	base := "/mesh/legacy-networks/" + strconv.FormatUint(uint64(created.ID), 10)
 
 	response = serveJSON(router, http.MethodPost, base+"/bridges", `{"node":"forward-5","address":"10.150.0.9"}`)
@@ -98,11 +114,32 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 	assert.Equal(t, []string{"old.example.com:11010"}, views[0].Peers)
 	require.Len(t, views[0].Bridges, 1)
 	assert.False(t, views[0].Bridges[0].Online)
-	assert.Equal(t, []string{meshregion.WarningLegacyBridgeInsufficient}, views[0].Warnings)
+	assert.Empty(t, views[0].Warnings)
+	require.Len(t, views[0].BridgeAlerts, 1)
+	alert := views[0].BridgeAlerts[0]
+	assert.Equal(t, meshregion.AlertLegacyBridgeMissing, alert.Code)
+	require.NotNil(t, alert.RegionID)
+	assert.Equal(t, region.ID, *alert.RegionID)
+	assert.Equal(t, "cn", alert.RegionCode)
+	assert.Equal(t, 0, alert.Online)
+	assert.Equal(t, 1, alert.Total)
 
-	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","secure_mode":true,"cipher":"aes-256-gcm","cidr":"10.126.0.0/16"}`)
+	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","secure_mode":true,"cipher":"aes-256-gcm","listen_port":11012,"cidr":"10.126.0.0/16","subnets":["192.168.50.0/24"]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	response = serveJSON(router, http.MethodPut, base, `{"code":"new","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","cidr":"10.126.0.0/16"}`)
+	assert.NotContains(t, response.Body.String(), secret)
+	assert.NotContains(t, response.Body.String(), "secret")
+	var updated meshregion.LegacyNetworkView
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &updated))
+	assert.Equal(t, 11012, updated.ListenPort)
+	assert.Equal(t, []string{"192.168.50.0/24"}, updated.Subnets)
+	require.Len(t, updated.Bridges, 1, "the answer has the bridges")
+	assert.True(t, updated.SecureMode)
+	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","cipher":"aes-gcm","listen_port":11010,"cidr":"10.126.0.0/16"}`)
+	assert.Equal(t, "invalid_request", errorCode(t, response))
+	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"legacy-local","name":"Other","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11013,"cidr":"10.131.0.0/16"}`)
+	assert.Equal(t, "invalid_request", errorCode(t, response))
+	assert.NotContains(t, response.Body.String(), secret)
+	response = serveJSON(router, http.MethodPut, base, `{"code":"new","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11011,"cidr":"10.126.0.0/16"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
 	assert.NotContains(t, response.Body.String(), secret)
 	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodPut, "/mesh/legacy-networks/99", body)))

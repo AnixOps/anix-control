@@ -54,16 +54,20 @@ export default {
         stopped: 'Not running',
         lost: 'Control link lost'
       },
-      takeoverHelp: 'The original mesh program is still running on this node, so the Agent holds the mesh configuration. Run anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh on the node from the deployment tool to stop it.',
+      // The command is fixed to the installer's service and process names until the panel has a takeover setting; then it follows that list.
+      takeoverHelp: 'The original mesh program is still running on this node, so the Agent holds the mesh configuration. Run anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh as root on the node, from the deployment tool, to stop it.',
       localLegacy: {
         badge: 'Local legacy network kept',
-        help: 'This node keeps a legacy network configured by its local installer; the panel did not deliver it. Register it under "Legacy networks" and add the node as a bridge or delivery target.'
+        help: 'Register a legacy network with the same name under "Legacy networks" (network name: {name}). Until delivery sets are available, add the node as a bridge only when it is certain to act as one; otherwise leave it as it is and the legacy network keeps running.',
+        helpNoName: 'Register a legacy network with the same name under "Legacy networks". Until delivery sets are available, add the node as a bridge only when it is certain to act as one; otherwise leave it as it is and the legacy network keeps running.',
+        refused: 'Refused by the kernel, not applied'
       },
       security: {
         no_forward_secrecy: 'Forward secrecy off'
       },
       alerts: {
         local_legacy_config_unreadable: 'Local legacy configuration unreadable',
+        local_legacy_name_taken: 'Has the name of a kept local legacy network; the panel network is not applied',
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',
         unsupported: 'Kernel without mesh',

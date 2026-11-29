@@ -227,4 +227,7 @@
 //     registered for a migration, with their sealed network key, and the
 //     nodes that bridge them (v5_mesh_legacy_network,
 //     v5_mesh_legacy_bridge, internal/meshregion).
+//   - 0060_mesh_legacy_listen_port: the port a legacy network item listens
+//     on at its bridge nodes (v5_mesh_legacy_network.listen_port,
+//     internal/meshregion).
 package migrations

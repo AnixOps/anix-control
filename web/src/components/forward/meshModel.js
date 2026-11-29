@@ -25,11 +25,20 @@ export function memberRows(regions) {
   return [...byNode.values()].filter(row => row.region)
 }
 
-// isLegacyLocalId tells whether a reported network id is one of the local
-// legacy networks a node's Agent keeps (not delivered by the panel).
+// isLegacyLocalId tells whether a reported network id has the form of the
+// ids the Agent gives the local legacy networks it keeps.
 const LEGACY_LOCAL_ID = /^legacy-local(-[0-9]+)?$/
 export function isLegacyLocalId(id) {
   return typeof id === 'string' && LEGACY_LOCAL_ID.test(id)
+}
+
+// isKeptLocalNetwork follows the panel's decision (internal/meshregion
+// legacylocal.go): a reported network is a kept local one only when its id
+// is NOT among the ids the panel delivers to the node (delivered_ids) and
+// has the form legacy-local[-N]. Without delivered_ids the form decides.
+export function isKeptLocalNetwork(member, id) {
+  const delivered = Array.isArray(member?.delivered_ids) ? member.delivered_ids : []
+  return isLegacyLocalId(id) && !delivered.includes(id)
 }
 
 // panelNetworks are the networks of a member's last status that the panel
@@ -37,11 +46,21 @@ export function isLegacyLocalId(id) {
 // (localLegacy) and take no part in the member's state or alerts.
 function panelNetworks(member) {
   const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
-  return networks.filter(network => !isLegacyLocalId(network?.id))
+  return networks.filter(network => !isKeptLocalNetwork(member, network?.id))
+}
+
+// unmanagedDetail answers the Agent's detail text of legacy_network_unmanaged
+// on a network the panel delivered (shown as a hint), '' for none.
+export function unmanagedDetail(member) {
+  for (const network of panelNetworks(member)) {
+    const alert = (Array.isArray(network?.alerts) ? network.alerts : []).find(entry => entry?.code === 'legacy_network_unmanaged' && entry?.detail)
+    if (alert) return String(alert.detail)
+  }
+  return ''
 }
 
 // localLegacy answers the local legacy networks the panel reports for a
-// member: [{ id, running, address, alerts }].
+// member: [{ id, name, running, address, alerts, refused }].
 export function localLegacy(member) {
   return Array.isArray(member?.local_legacy) ? member.local_legacy : []
 }

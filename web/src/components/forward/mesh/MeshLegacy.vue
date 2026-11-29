@@ -28,6 +28,7 @@
         <span class="mesh-cell">
           <span>{{ row.secure_mode ? t('meshAddr.legacy.modeSecure') : t('meshAddr.legacy.modeDefault') }}</span>
           <span class="mesh-muted mesh-mono">{{ row.cipher }}</span>
+          <span class="mesh-muted mesh-mono">{{ t('meshAddr.legacy.listenPortValue', { port: row.listen_port }) }}</span>
         </span>
       </template>
       <template #cell-cidr="{ row }">
@@ -49,7 +50,14 @@
       </template>
       <template #cell-state="{ row }">
         <span class="mesh-badges">
-          <UiBadge v-if="!(row.warnings || []).length" tone="success" :label="t('meshAddr.legacy.ok')" />
+          <UiBadge v-if="!(row.warnings || []).length && !(row.bridge_alerts || []).length" tone="success" :label="t('meshAddr.legacy.ok')" />
+          <UiBadge
+            v-for="alert in row.bridge_alerts || []"
+            :key="`${alert.code}-${alert.region_id ?? 'none'}`"
+            :tone="alert.code === 'legacy_bridge_missing' ? 'danger' : 'warning'"
+            :label="alertLabel(alert)"
+            data-testid="mesh-legacy-alert"
+          />
           <UiBadge v-for="code in row.warnings || []" :key="code" tone="warning" :label="warningLabel(code)" />
         </span>
       </template>
@@ -61,6 +69,7 @@
       <UiTextField v-model="form.code" size="md" :label="t('meshAddr.legacy.code')" :help="t('meshAddr.legacy.codeHelp')" :disabled="Boolean(form.id)" required :error="form.errors.code" placeholder="old" />
       <UiTextField v-model="form.name" size="md" :label="t('meshAddr.legacy.name')" :help="t('meshAddr.legacy.nameHelp')" required :error="form.errors.name" />
       <UiPasswordField v-model="form.secret" size="md" autocomplete="new-password" :label="t('meshAddr.legacy.secret')" :help="form.id ? t('meshAddr.legacy.secretEditHelp') : t('meshAddr.legacy.secretHelp')" :required="!form.id" :error="form.errors.secret" data-testid="mesh-legacy-secret" />
+      <UiTextField v-model="form.listen_port" size="md" type="number" inputmode="numeric" :label="t('meshAddr.legacy.listenPort')" :help="t('meshAddr.legacy.listenPortHelp')" required :error="form.errors.listen_port" data-testid="mesh-legacy-port" />
       <UiSwitch v-model="form.secure_mode" :label="t('meshAddr.legacy.secureMode')" :description="t('meshAddr.legacy.secureModeHelp')" />
       <UiSelect v-model="form.cipher" size="md" :label="t('meshAddr.legacy.cipher')" :options="cipherOptions" required />
       <UiTextField v-model="form.cidr" size="md" :label="t('meshAddr.legacy.cidr')" :help="t('meshAddr.legacy.cidrHelp')" required :error="form.errors.cidr" placeholder="10.126.0.0/16" />
@@ -109,6 +118,7 @@ const { t, te } = useAppI18n()
 const toast = useToast()
 const confirm = useConfirm()
 
+const DEFAULT_LISTEN_PORT = 11011
 const CIPHERS = ['aes-gcm', 'aes-256-gcm', 'chacha20', 'none']
 const networks = ref(null)
 const loadError = ref(null)
@@ -117,7 +127,26 @@ const bridgeForm = ref(null)
 const saving = ref(false)
 const saveError = ref('')
 
+const MIN_BRIDGES = 2
+// The number of designated bridge nodes of the (network, region) pair after
+// adding (delta 1, a node) or removing (delta -1, a bridge) one:
+// { region, count }, or null when the region of the node is unknown.
+function designatedAfter(networkId, { nodeRef, bridge }, delta) {
+  const network = networks.value?.find(entry => entry.id === networkId)
+  const member = nodeRef ? props.members.find(entry => entry.node_ref === nodeRef) : null
+  const regionId = bridge ? bridge.region_id : member?.region?.id
+  if (!network || !regionId) return null
+  const count = (network.bridges || []).filter(entry => entry.region_id === regionId).length + delta
+  const region = props.regions.find(entry => entry.id === regionId)
+  return { region: region?.name || region?.code || '', count }
+}
+
 const regionName = id => props.regions.find(region => region.id === id)?.name || ''
+// "legacy_bridge_missing: cn, 0 of 2 online" / "legacy_bridge_insufficient: ...";
+// a network with no bridge at all has no region.
+const alertLabel = alert => (alert.region_code
+  ? t(`meshAddr.legacy.alerts.${alert.code}`, { region: alert.region_code, online: alert.online, total: alert.total })
+  : t('meshAddr.legacy.alerts.noBridge'))
 const warningLabel = code => (te(`meshAddr.legacy.warnings.${code}`) ? t(`meshAddr.legacy.warnings.${code}`) : code)
 // "none" (no encryption) is allowed only in the default mode.
 const cipherOptions = computed(() => CIPHERS.map(value => ({ value, label: value, disabled: value === 'none' && Boolean(form.value?.secure_mode) })))
@@ -144,6 +173,14 @@ async function load() {
   }
 }
 
+// The first port from 11011 no other legacy network listens on.
+function freePort() {
+  const used = new Set((networks.value || []).map(network => network.listen_port))
+  let port = DEFAULT_LISTEN_PORT
+  while (used.has(port) && port < 65535) port += 1
+  return port
+}
+
 function openNetwork(network) {
   saveError.value = ''
   form.value = {
@@ -152,6 +189,7 @@ function openNetwork(network) {
     code: network?.code || '',
     name: network?.name || '',
     secret: '',
+    listen_port: network ? network.listen_port : freePort(),
     secure_mode: Boolean(network?.secure_mode),
     cipher: network?.cipher || 'aes-gcm',
     cidr: network?.cidr || '',
@@ -176,6 +214,8 @@ async function save() {
   if (!current.name) current.errors.name = t('meshAddr.common.required')
   if (!current.id && !current.secret) current.errors.secret = t('meshAddr.common.required')
   if (!current.cidr.trim()) current.errors.cidr = t('meshAddr.common.required')
+  const port = Number(current.listen_port)
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) current.errors.listen_port = t('meshAddr.legacy.listenPortRange')
   if (Object.keys(current.errors).length) return
   saving.value = true
   saveError.value = ''
@@ -184,6 +224,7 @@ async function save() {
       code: current.code,
       name: current.name,
       secret: current.secret,
+      listen_port: Number(current.listen_port),
       secure_mode: current.secure_mode,
       cipher: current.cipher,
       cidr: current.cidr,
@@ -208,6 +249,14 @@ async function saveBridge() {
   if (!current.node) current.errors.node = t('meshAddr.common.required')
   if (!current.address.trim()) current.errors.address = t('meshAddr.common.required')
   if (Object.keys(current.errors).length) return
+  // Fewer than 2 designated bridge nodes in the node's region leave it without redundancy.
+  const after = designatedAfter(current.id, { nodeRef: current.node }, 1)
+  if (after && after.count < MIN_BRIDGES && !(await confirm({
+    title: t('meshAddr.legacy.fewBridgesTitle'),
+    message: t('meshAddr.legacy.fewBridgesMessage', { region: after.region, count: after.count }),
+    confirmLabel: t('meshAddr.legacy.fewBridgesConfirm'),
+    tone: 'danger'
+  }))) return
   saving.value = true
   saveError.value = ''
   try {
@@ -223,6 +272,12 @@ async function saveBridge() {
   }
 }
 
+function removeMessage(row, bridge) {
+  const after = designatedAfter(row.id, { bridge }, -1)
+  const base = t('meshAddr.legacy.removeBridgeMessage')
+  return after && after.count < MIN_BRIDGES ? `${base} ${t('meshAddr.legacy.fewBridgesMessage', { region: after.region, count: after.count })}` : base
+}
+
 function actions(row) {
   return [
     { key: 'edit', label: t('meshAddr.legacy.edit'), icon: Pencil, onSelect: () => openNetwork(row) },
@@ -233,7 +288,7 @@ function actions(row) {
       icon: Unlink,
       onSelect: () => confirm({
         title: t('meshAddr.legacy.removeBridgeTitle', { name: bridge.node_name || bridge.node_ref }),
-        message: t('meshAddr.legacy.removeBridgeMessage'),
+        message: removeMessage(row, bridge),
         confirmLabel: t('meshAddr.legacy.removeConfirm'),
         tone: 'danger',
         onConfirm: async () => {

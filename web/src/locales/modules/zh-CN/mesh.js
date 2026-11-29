@@ -53,16 +53,20 @@ export default {
         stopped: '未运行',
         lost: '控制面失联'
       },
-      takeoverHelp: '节点上仍有原组网程序在运行，Agent 暂不下发组网配置。请由部署工具在该节点执行 anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh 停止原程序。',
+      // 命令固定为本方安装器的服务与进程名，面板具备 takeover 设置之前保持如此；之后按名单生成。
+      takeoverHelp: '节点上仍有原组网程序在运行，Agent 暂不应用组网配置。请由部署工具在该节点以 root 执行 anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh 停止原程序。',
       localLegacy: {
-        badge: '本地保留的旧网',
-        help: '该节点保留了本机安装器配置的旧网，面板未下发。请在“旧网络”中录入该旧网，并把节点加为桥接或下发对象。'
+        badge: '本地保留的旧网络',
+        help: '请在「旧网络」中录入同名旧网络（网络名：{name}）。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。',
+        helpNoName: '请在「旧网络」中录入同名旧网络。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。',
+        refused: '内核拒收，未应用'
       },
       security: {
         no_forward_secrecy: '未启用前向保密'
       },
       alerts: {
-        local_legacy_config_unreadable: '本机旧网配置无法读取',
+        local_legacy_config_unreadable: '本机旧网络配置无法读取',
+        local_legacy_name_taken: '与本机保留的旧网络同名，面板网络未应用',
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',
         unsupported: '内核不支持组网',
