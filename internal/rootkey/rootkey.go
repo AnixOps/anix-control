@@ -72,6 +72,9 @@ const (
 	// LabelMeshLegacySecret derives the key that seals the legacy mesh
 	// network secrets (internal/meshregion).
 	LabelMeshLegacySecret = "anixops mesh legacy secret v1" // #nosec G101 -- an HKDF label, not a credential.
+	// LabelMeshRegionSecret derives the key that seals the network keys of
+	// the mesh regions (internal/meshsecret).
+	LabelMeshRegionSecret = "anixops mesh region secret v1" // #nosec G101 -- an HKDF label, not a credential.
 	// LabelLicenseCA derives the Ed25519 seed of the license CA that signs
 	// device licenses (internal/entitlement): the ANX nodes trust its public
 	// key as license_ca.
@@ -80,6 +83,10 @@ const (
 	// fingerprint (Key.Fingerprint): a backup manifest names its root key
 	// without a digest of the key itself.
 	LabelFingerprint = "anixops root key fingerprint v1"
+	// LabelKEKID derives the bytes whose first 8 are the key's version
+	// identifier (Key.KEKID): sealed values name the root key they were
+	// sealed under without revealing anything about it.
+	LabelKEKID = "anixops kek id v1"
 )
 
 const (
@@ -150,6 +157,14 @@ func (k Key) DerivedIdentityKEK() string {
 func (k Key) Fingerprint() string {
 	sum := sha256.Sum256(k.Derive(LabelFingerprint))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// KEKID is the key-version identifier sealed values carry (internal/meshsecret,
+// "v1:<kek_id>:..."): the first 8 bytes of the LabelKEKID derivation, in hex
+// (16 characters). It tells a value sealed under another root key from a
+// corrupt one, and reveals nothing about the key.
+func (k Key) KEKID() string {
+	return hex.EncodeToString(k.Derive(LabelKEKID)[:8])
 }
 
 // Generate returns a new random root key.

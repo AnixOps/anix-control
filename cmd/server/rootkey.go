@@ -96,7 +96,7 @@ func verifyRootKey(ctx context.Context, cfg *config.Config, db *gorm.DB, logf fu
 		return fmt.Errorf("%s: %w", rootKeyName(), err)
 	}
 	err = rootkeycheck.Check(ctx, db, key.Bytes(), func(what string, cause error) {
-		logf("WARNING: %s opens the CA keys but not a stored %s (%v); reset the node group's token or request the certificate again", rootKeyName(), what, cause)
+		logf("WARNING: %s opens the CA keys but not a stored %s (%v); reset the node group's token, request the certificate again, rotate the region's network key or enter the legacy network's key again", rootKeyName(), what, cause)
 	})
 	var mismatch *rootkeycheck.Mismatch
 	if errors.As(err, &mismatch) {
