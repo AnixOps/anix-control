@@ -13,6 +13,7 @@ package rootkeycheck
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -25,6 +26,13 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 	"gorm.io/gorm"
 )
+
+// ErrOldForm is what a warning says of a mesh network key that opens only in
+// the form of the releases before migration 0062 (additional data without
+// the version and the kek_id) or of migration 0059 (an unprefixed legacy
+// key): the snapshot is of an older release and needs migration 0062 (which
+// seals it again), and the root key is the right one.
+var ErrOldForm = errors.New("sealed in the form before migration 0062: it opens under the root key and needs migration 0062")
 
 // Mismatch is a stored key the root key does not open. Its message never
 // contains key material.
@@ -44,7 +52,10 @@ func (m *Mismatch) Unwrap() error { return m.Err }
 
 // Warning is called for a stored key the root key does not open while it
 // opens the CA keys: resetting a join token or requesting a certificate
-// again heals it, so it does not refuse the key.
+// again heals it, so it does not refuse the key. It is also called, with
+// ErrOldForm, for a mesh network key that opens only in the form before
+// migration 0062; such a key never refuses the root key, with or without a
+// CA.
 type Warning func(what string, err error)
 
 // Check verifies kek (the root key's 32 bytes) against db. It answers a
@@ -74,8 +85,8 @@ func Check(ctx context.Context, db *gorm.DB, kek []byte, warn Warning) error {
 	}{
 		{"ACME account or certificate key", &model.ACMECacheEntry{}, func() (bool, error) { return panelcert.VerifyKEK(ctx, db, kek) }},
 		{"node group join token", &model.NodeGroup{}, func() (bool, error) { return nodegroup.VerifyKEK(db, kek) }},
-		{"mesh region network key", &model.MeshRegion{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindRegion) }},
-		{"mesh legacy network key", &model.MeshLegacyNetwork{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindLegacy) }},
+		{"mesh region network key", &model.MeshRegion{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindRegion, warn) }},
+		{"mesh legacy network key", &model.MeshLegacyNetwork{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindLegacy, warn) }},
 	}
 	for _, other := range others {
 		if !db.WithContext(ctx).Migrator().HasTable(other.table) {
@@ -106,7 +117,7 @@ func ifTable(db *gorm.DB, table any, check func() (int, error)) (int, error) {
 // a key to open. A database before the migration that sealed the region
 // keys (0061) has no such column: nothing to check. The error names the row
 // and never holds a key.
-func verifyMeshKeys(ctx context.Context, db *gorm.DB, kek []byte, kind string) (bool, error) {
+func verifyMeshKeys(ctx context.Context, db *gorm.DB, kek []byte, kind string, warn Warning) (bool, error) {
 	key, err := rootkey.FromBytes(kek)
 	if err != nil {
 		return false, err
@@ -126,6 +137,7 @@ func verifyMeshKeys(ctx context.Context, db *gorm.DB, kek []byte, kind string) (
 	if err := db.WithContext(ctx).Table(table).Select("id, code, secret_sealed").Where("secret_sealed <> ?", "").Order("id ASC").Scan(&rows).Error; err != nil {
 		return false, err
 	}
+	old := false
 	for _, row := range rows {
 		ref := strconv.FormatUint(uint64(row.ID), 10)
 		if kind == meshsecret.KindLegacy {
@@ -136,8 +148,35 @@ func verifyMeshKeys(ctx context.Context, db *gorm.DB, kek []byte, kind string) (
 			return false, err
 		}
 		if err := meshsecret.CheckWith(key.Base64(), label, aad, row.SecretSealed); err != nil {
-			return false, fmt.Errorf("%s network %s: %w", kind, ref, err)
+			// A snapshot of a release before migration 0062 (or 0061 for a
+			// legacy network) holds the old forms. A key that opens in one
+			// is the right key: the snapshot only needs the migration.
+			if !opensInOldForm(key.Base64(), kind, label, aad, row.SecretSealed) {
+				return false, fmt.Errorf("%s network %s: %w", kind, ref, err)
+			}
+			old = true
 		}
 	}
+	if old {
+		warn(fmt.Sprintf("mesh %s network key", kind), ErrOldForm)
+	}
 	return len(rows) > 0, nil
+}
+
+// opensInOldForm tells whether sealed opens under kek in a form a release
+// before migration 0062 wrote: the additional data without version and
+// kek_id, or, for a legacy network, the unprefixed AES-GCM of migration
+// 0059. It keeps nothing of the key.
+func opensInOldForm(kek, kind, label, aad, sealed string) bool {
+	var plain string
+	var err error
+	if meshsecret.IsSealed(sealed) {
+		plain, err = meshsecret.OpenOldAAD(kek, label, aad, sealed)
+	} else if kind == meshsecret.KindLegacy {
+		plain, err = meshsecret.OpenUnprefixed(kek, aad, sealed)
+	} else {
+		return false
+	}
+	_ = plain
+	return err == nil
 }

@@ -432,6 +432,13 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 				return ErrUnauthorized
 			}
 		}
+		// The configuration the device is to get cannot be built while its
+		// region's key does not open: the whole enrollment rolls back, so
+		// the credential is not used up and the device enrolls again,
+		// with the same credential, once the key opens.
+		if err := enrollHeld(tx, device, request.Features); err != nil {
+			return err
+		}
 		row := model.MeshDeviceToken{DeviceID: device.ID, TokenHash: hashToken(token), LastSeenAt: &now, CreatedAt: now}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "device_id"}},
@@ -443,6 +450,34 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 	}
 	config, err := DeviceConfig(ctx, db, device, request.Features, now)
 	return Enrolled{DeviceID: device.ID, DeviceToken: token, Config: config}, err
+}
+
+// enrollHeld answers ErrConfigHeld when DeviceConfig would, for the device
+// and the capabilities it names now, because its region's network key does
+// not open. It reads only, and names the region by its code.
+func enrollHeld(tx *gorm.DB, device model.MeshDevice, features []string) error {
+	capabilities, err := deviceFeatures(tx, device.ID)
+	if err != nil {
+		return err
+	}
+	if features != nil {
+		capabilities = featureSet(features)
+	}
+	if !capabilities[FeatureNativeKeys] {
+		return nil
+	}
+	var region model.MeshRegion
+	if err := readRegion(tx, device.RegionID, &region); err != nil {
+		return err
+	}
+	if !region.Enabled {
+		return nil
+	}
+	if _, err := openRegionSecret(region); err != nil {
+		slog.Warn("mesh: a device's enrollment is held, its credential is not used up", "region", region.Code, "device", device.ID, "error", err)
+		return fmt.Errorf("%w: region %q", ErrConfigHeld, region.Code)
+	}
+	return nil
 }
 
 // PreferredFactor is the factor of the preferred region's latency in the
