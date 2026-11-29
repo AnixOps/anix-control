@@ -56,6 +56,23 @@ describe('MeshRegions', () => {
     wrapper.unmount()
   })
 
+  it('marks the running networks without forward secrecy', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true,
+          status: { networks: [{ id: 'cn', running: true, forward_secrecy: false }] }, status_received_at: fresh() },
+        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false,
+          status: { networks: [{ id: 'cn', running: true, forward_secrecy: true }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const members = wrapper.get('[data-testid="mesh-member-table"]').text()
+    expect(members.match(/未启用前向保密/g)).toHaveLength(1)
+    expect(wrapper.find('[data-testid="mesh-migration-progress"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('says when the build has no mesh', async () => {
     api.listKernelMeshRegions.mockRejectedValue({ response: { status: 404, data: { error: { code: 'feature_disabled' } } } })
     const wrapper = mount(MeshRegions, { attachTo: document.body })

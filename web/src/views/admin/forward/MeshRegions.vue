@@ -95,6 +95,7 @@
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
             <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" tone="warning" :label="alertLabel(code)" />
+            <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
           </span>
         </template>
       </UiDataTable>
@@ -138,7 +139,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, securityBadges, statusSummary } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'

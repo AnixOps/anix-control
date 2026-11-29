@@ -54,6 +54,9 @@ export default {
         stopped: 'Not running',
         lost: 'Control link lost'
       },
+      security: {
+        no_forward_secrecy: 'Forward secrecy off'
+      },
       alerts: {
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',

@@ -53,6 +53,9 @@ export default {
         stopped: '未运行',
         lost: '控制面失联'
       },
+      security: {
+        no_forward_secrecy: '未启用前向保密'
+      },
       alerts: {
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',

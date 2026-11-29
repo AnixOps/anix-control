@@ -45,6 +45,18 @@ export function statusSummary(member, now = Date.now()) {
   return { state: pending ? 'pending' : 'stopped', alerts }
 }
 
+// securityBadges answers the codes that mark the networks of a member's last
+// status, from the Agent-reported field networks[].forward_secrecy:
+// no_forward_secrecy when a running network reports forward_secrecy false
+// (it is not in secure mode). A stopped network always reports false, so it
+// is ignored; a missing or non-boolean field means unknown and gives no code.
+export function securityBadges(member) {
+  const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
+  return networks.some(network => network?.running === true && network?.forward_secrecy === false)
+    ? ['no_forward_secrecy']
+    : []
+}
+
 // deviceStatus answers { state, alerts } of an enrolled device without an
 // Agent: its last report's summary, or lost when it has not reported and
 // has not been seen for longer than STATUS_STALE_MS.

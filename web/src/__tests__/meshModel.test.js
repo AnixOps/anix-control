@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -79,6 +79,17 @@ describe('mesh model', () => {
     expect(deviceStatus({ enrolled: true, last_seen_at: '2026-11-25T07:50:00Z' }, now).state).toBe('lost')
     expect(deviceStatus({ enrolled: true }, now).state).toBe('lost')
     expect(deviceStatus({ status: { networks: [{ running: true }] }, status_received_at: '2026-11-25T07:59:30Z' }, now).state).toBe('running')
+  })
+
+  it('marks the running networks without forward secrecy', () => {
+    expect(securityBadges({})).toEqual([])
+    expect(securityBadges({ status: { networks: [{ id: 'cn', running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
+    expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }] } })).toEqual([])
+    // A stopped network always reports false.
+    expect(securityBadges({ status: { networks: [{ running: false, forward_secrecy: false }] } })).toEqual([])
+    // A missing or non-boolean field is unknown.
+    expect(securityBadges({ status: { networks: [{ running: true }, { running: true, forward_secrecy: 'no' }] } })).toEqual([])
+    expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }, { running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
   })
 
   it('recognizes the disabled feature', () => {
