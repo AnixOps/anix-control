@@ -6790,7 +6790,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every host group by segment, with its gateway node, standby node and the gateway's home region.",
+                "description": "Every host group by segment, with its gateway node, standby node and the gateway's home region. warnings may include gateway_windows when the gateway or the standby runs Windows and the range is not advertised; the data is not changed.",
                 "produces": [
                     "application/json"
                 ],
@@ -6816,7 +6816,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6855,7 +6855,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -12224,7 +12224,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is\nnot empty; WarningStandbyInstanceShared when StandbySharedWith is not\nempty, in this order.",
+                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is\nnot empty; WarningStandbyInstanceShared when StandbySharedWith is not\nempty, in this order.\nWarningGatewayWindows follows them when the gateway or the standby\nruns Windows.",
                     "type": "array",
                     "items": {
                         "type": "string"
