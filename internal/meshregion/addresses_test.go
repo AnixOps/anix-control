@@ -570,6 +570,10 @@ func TestGatewayInstanceShared(t *testing.T) {
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")
 	eu := region(t, db, "eu", "10.152.0.0/16")
+	// openDB has the nodes 1 to 4.
+	for i, host := range []string{"e.example.com", "f.example.com"} {
+		require.NoError(t, db.Create(&model.Node{ID: uint(i + 5), Name: host[:1], Host: host}).Error)
+	}
 	for _, id := range []uint32{1, 2, 3, 6} {
 		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
 		require.NoError(t, err)
