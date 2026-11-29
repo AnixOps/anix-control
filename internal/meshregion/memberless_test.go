@@ -3,6 +3,7 @@ package meshregion
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -96,4 +97,36 @@ func TestAgentOnlyFeatureIsNotAKernelCapability(t *testing.T) {
 	report := `{"features":["mesh_legacy_keep","mesh"],"networks":[{"id":"cn","running":true}]}`
 	require.NoError(t, RecordStatus(ctx, db, proxy(1), []byte(report), now, now))
 	require.Contains(t, bridgeView(t, db, "proxy-1").Warnings, WarningBridgeUnsupported)
+}
+
+// An Agent that sends kernel_features (Agent #224) names the kernel's
+// capabilities there; the Agent's own features say nothing of the kernel.
+func TestBridgeUnsupportedUsesKernelFeatures(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/24")
+	for _, i := range []uint32{1, 2} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(i), false, now)
+		require.NoError(t, err)
+	}
+	_, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{"192.168.50.0/24"}, Allow: []string{"node:proxy-2"}}, now)
+	require.NoError(t, err)
+	networks := `"networks":[{"id":"cn","running":true}]`
+	warned := func(report string) bool {
+		require.NoError(t, RecordStatus(ctx, db, proxy(1), []byte(report), now, now))
+		return slices.Contains(bridgeView(t, db, "proxy-1").Warnings, WarningBridgeUnsupported)
+	}
+
+	// The kernel lists the bridge; the Agent features do not.
+	require.False(t, warned(`{"features":["mesh_hold"],"kernel_features":["mesh","mesh_external_bridge"],`+networks+`}`))
+	// The kernel lists other capabilities only, whatever the Agent says.
+	require.True(t, warned(`{"features":["mesh_external_bridge"],"kernel_features":["mesh"],`+networks+`}`))
+	// Empty: the kernel status was unreadable, so nothing is known.
+	require.False(t, warned(`{"features":["mesh_hold"],"kernel_features":[],`+networks+`}`))
+	// No key: the older reading of features.
+	require.False(t, warned(`{"features":["mesh_hold","mesh_external_bridge"],`+networks+`}`))
+	require.True(t, warned(`{"features":["mesh_hold","mesh"],`+networks+`}`))
+
+	require.Equal(t, map[string]bool{"mesh": true}, reportedKernelFeatures(`{"features":["mesh_external_bridge"],"kernel_features":["mesh"]}`))
+	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_external_bridge"],"kernel_features":[]}`))
 }
