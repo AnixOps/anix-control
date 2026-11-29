@@ -300,7 +300,7 @@ func (h *MeshHandler) RemoveMeshLocalLegacy(c *gin.Context) {
 // @Security BearerAuth
 // @Param legacy_id path int true "legacy network id"
 // @Success 200 {array} meshregion.LegacyMemberView
-// @Router /api/v4/kernel/mesh/legacy/{legacy_id}/members [get]
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members [get]
 func (h *MeshHandler) ListMeshLegacyMembers(c *gin.Context) {
 	db, ok := h.database(c)
 	if !ok {
@@ -328,7 +328,7 @@ func (h *MeshHandler) ListMeshLegacyMembers(c *gin.Context) {
 // @Param legacy_id path int true "legacy network id"
 // @Param request body meshregion.LegacyMembersRequest true "node_ref and address, or members"
 // @Success 201 {array} model.MeshLegacyMember
-// @Router /api/v4/kernel/mesh/legacy/{legacy_id}/members [post]
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members [post]
 func (h *MeshHandler) AddMeshLegacyMembers(c *gin.Context) {
 	db, ok := h.database(c)
 	if !ok {
@@ -365,7 +365,7 @@ func (h *MeshHandler) AddMeshLegacyMembers(c *gin.Context) {
 // @Param legacy_id path int true "legacy network id"
 // @Param request body meshregion.LegacyMembersRequest true "node_ref, or node_refs"
 // @Success 200 {array} meshregion.LegacyMigrateResult
-// @Router /api/v4/kernel/mesh/legacy/{legacy_id}/members/migrate-out [post]
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out [post]
 func (h *MeshHandler) MigrateOutMeshLegacyMembers(c *gin.Context) {
 	db, ok := h.database(c)
 	if !ok {

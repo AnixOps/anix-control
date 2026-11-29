@@ -7147,7 +7147,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v4/kernel/mesh/legacy/{legacy_id}/members": {
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members": {
             "get": {
                 "security": [
                     {
@@ -7231,7 +7231,7 @@ const docTemplate = `{
                 }
             }
         },
-        "/api/v4/kernel/mesh/legacy/{legacy_id}/members/migrate-out": {
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out": {
             "post": {
                 "security": [
                     {
