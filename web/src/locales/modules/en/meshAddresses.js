@@ -149,6 +149,8 @@ export default {
       deleteMessage: 'The device names of the host group are deleted with it.',
       gatewayInstanceShared: 'Gateway instance ID shared with {nodes}',
       standbyInstanceShared: 'Standby instance ID shared with {nodes}',
+      gatewayWindows: 'The gateway or backup gateway runs Windows and does not advertise this range. Choose a node on another platform.',
+      windowsTag: 'Windows (not available)',
       instanceSharedHelp: 'A shared instance ID usually comes from a copied data directory. Remove the data directory on one of the nodes and rejoin. While the standby reports the gateway\'s instance ID, the standby is not used.',
       advertisingGateway: 'Advertised by the gateway {node}',
       advertisingBackup: 'Advertised by the backup gateway {node}',
@@ -205,6 +207,7 @@ export default {
       problems: { required: 'Enter a network name.', length: 'The name has at most 64 bytes.', control: 'The name has no control characters.' }
     },
     errors: {
+      mesh_host_group_gateway_windows: 'A Windows node cannot be a host group gateway or backup gateway.',
       mesh_route_prefixes_exceeded: 'A node carries at most 256 route prefixes in one network: its advertised ranges plus its external bridge routes plus the host groups it is gateway or backup gateway of. Remove some of them first.',
       legacy_bridge_cannot_migrate: 'A bridge node cannot be migrated out on its own; it leaves when the legacy network is decommissioned.',
       legacy_migrate_region_not_running: 'The region network of the node is not reported running by a report from the last 3 minutes. Wait for a fresh report and try again.',

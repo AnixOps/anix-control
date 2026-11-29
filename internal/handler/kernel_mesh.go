@@ -78,6 +78,9 @@ func (h *MeshHandler) audit(c *gin.Context, db *gorm.DB, action string, targetID
 
 func meshError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, meshregion.ErrGatewayWindows):
+		// Before ErrInvalid, which it wraps.
+		kernelError(c, http.StatusBadRequest, "mesh_host_group_gateway_windows", err.Error())
 	case errors.Is(err, meshregion.ErrInvalid):
 		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, meshregion.ErrNotFound):

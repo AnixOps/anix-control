@@ -39,8 +39,18 @@ type HostGroupView struct {
 	// 100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is
 	// not empty; WarningStandbyInstanceShared when StandbySharedWith is not
 	// empty, in this order.
+	// WarningGatewayWindows follows them when the gateway or the standby
+	// runs Windows.
 	Warnings []string `json:"warnings"`
 }
+
+// ErrGatewayWindows: a Windows node cannot be a host group's gateway or
+// standby; it cannot carry the group's range and yields it.
+var ErrGatewayWindows = fmt.Errorf("%w: a Windows node cannot be a host group gateway or backup gateway", ErrInvalid)
+
+// WarningGatewayWindows: a stored host group's gateway or standby runs
+// Windows, so the range is not advertised. The data is left as it is.
+const WarningGatewayWindows = "gateway_windows"
 
 // WarningGatewayInstanceShared: a host group names its gateways by
 // instance id, and another node with a membership in the gateway's region
@@ -94,6 +104,9 @@ func checkGateways(tx *gorm.DB, gateway, standby string) (model.MeshMember, *str
 	if err != nil {
 		return home, nil, err
 	}
+	if err := refuseWindows(tx, home.NodeRef); err != nil {
+		return home, nil, err
+	}
 	standby = strings.TrimSpace(standby)
 	if standby == "" {
 		return home, nil, nil
@@ -108,7 +121,24 @@ func checkGateways(tx *gorm.DB, gateway, standby string) (model.MeshMember, *str
 	if other.RegionID != home.RegionID {
 		return home, nil, invalid("standby: a node of the gateway's region")
 	}
+	if err := refuseWindows(tx, other.NodeRef); err != nil {
+		return home, nil, err
+	}
 	return home, &other.NodeRef, nil
+}
+
+// refuseWindows answers ErrGatewayWindows when nodeRef runs Windows: by its
+// last reported platform, else the system recorded when it joined. A node
+// whose platform is unknown stays allowed.
+func refuseWindows(tx *gorm.DB, nodeRef string) error {
+	platforms, err := nodePlatforms(tx, []string{nodeRef}, nil)
+	if err != nil {
+		return err
+	}
+	if platforms[nodeRef] == "windows" {
+		return fmt.Errorf("%w: %s", ErrGatewayWindows, nodeRef)
+	}
+	return nil
 }
 
 // pickSegment answers the segment of a new host group: raw, checked, or
@@ -312,9 +342,11 @@ func HostGroups(ctx context.Context, db *gorm.DB) ([]HostGroupView, error) {
 	if err := db.Select("node_ref", "payload").Find(&statuses).Error; err != nil {
 		return nil, err
 	}
+	payloads := map[string]string{}
 	ids := map[string]string{}
 	holders := map[instanceHolder]map[string]struct{}{}
 	for _, status := range statuses {
+		payloads[status.NodeRef] = status.Payload
 		id := statusInstanceID(status.Payload)
 		if id == "" {
 			continue
@@ -327,6 +359,14 @@ func HostGroups(ctx context.Context, db *gorm.DB) ([]HostGroupView, error) {
 			}
 			holders[key][status.NodeRef] = struct{}{}
 		}
+	}
+	var gatewayRefs []string
+	for _, row := range rows {
+		gatewayRefs = append(gatewayRefs, groupNodes(row)...)
+	}
+	platforms, err := nodePlatforms(db, gatewayRefs, payloads)
+	if err != nil {
+		return nil, err
 	}
 	views := make([]HostGroupView, 0, len(rows))
 	for _, row := range rows {
@@ -345,6 +385,12 @@ func HostGroups(ctx context.Context, db *gorm.DB) ([]HostGroupView, error) {
 		}
 		if len(view.StandbySharedWith) > 0 {
 			view.Warnings = append(view.Warnings, WarningStandbyInstanceShared)
+		}
+		for _, ref := range groupNodes(row) {
+			if platforms[ref] == "windows" {
+				view.Warnings = append(view.Warnings, WarningGatewayWindows)
+				break
+			}
 		}
 		views = append(views, view)
 	}

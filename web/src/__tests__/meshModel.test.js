@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, hostGroupAdvertiser, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, hostGroupAdvertiser, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isWindowsMember, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -194,5 +194,17 @@ describe('inSharedAddressSpace', () => {
       .toEqual({ advertiser: '', role: '', withheld: false })
     // A lost node's report is not used.
     expect(hostGroupAdvertiser([node('a', [{ cidr, role: 'gateway', advertising: true }], stale)], cidr, now)).toBeNull()
+  })
+})
+
+describe('isWindowsMember', () => {
+  it('is true only for a status that reports Windows', () => {
+    expect(isWindowsMember({ status: { platform: 'windows' } })).toBe(true)
+    expect(isWindowsMember({ status: { platform: ' Windows ' } })).toBe(true)
+    expect(isWindowsMember({ status: { platform: 'linux' } })).toBe(false)
+    expect(isWindowsMember({ status: { platform: 'darwin' } })).toBe(false)
+    expect(isWindowsMember({ status: {} })).toBe(false)
+    expect(isWindowsMember({})).toBe(false)
+    expect(isWindowsMember(null)).toBe(false)
   })
 })

@@ -543,6 +543,24 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
+  it('warns of a host group whose gateway runs Windows', async () => {
+    const members = [
+      { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0], status: { platform: 'windows' } },
+      { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0], status: { platform: 'linux' } }
+    ]
+    api.listKernelMeshHostGroups.mockResolvedValue([
+      { id: 6, name: 'vms', segment: '10.127.0.0/24', gateway_ref: 'proxy-1', region_id: 1, warnings: ['gateway_windows'], gateway_shared_with: [], standby_shared_with: [] },
+      { id: 7, name: 'lab', segment: '10.127.1.0/24', gateway_ref: 'proxy-2', region_id: 1, warnings: [], gateway_shared_with: [], standby_shared_with: [] }
+    ])
+    api.listKernelMeshDeviceNames.mockResolvedValue([])
+    const wrapper = mount(MeshHostGroups, { props: { regions: REGIONS, members }, attachTo: document.body })
+    await flushPromises()
+    const rows = wrapper.get('[data-testid="mesh-host-group-table"]').findAll('tbody tr')
+    expect(rows[0].text()).toContain('网关或备用网关为 Windows 节点，不通告该网段。请改选其他平台的节点。')
+    expect(rows[1].text()).not.toContain('Windows')
+    wrapper.unmount()
+  })
+
   it('lists the custom paths with their state and warnings', async () => {
     const members = [
       { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },

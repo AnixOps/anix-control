@@ -210,6 +210,13 @@ export function enrollmentState(enrollment, now = Date.now()) {
   return Date.parse(enrollment.expires_at) <= now ? 'expired' : 'valid'
 }
 
+// isWindowsMember tells whether the node's last status reports Windows: a
+// Windows node cannot be a host group gateway or backup gateway. A node with
+// no report is not claimed to be Windows; the panel refuses by what it records.
+export function isWindowsMember(member) {
+  return String(member?.status?.platform || '').trim().toLowerCase() === 'windows'
+}
+
 // hostGroupAdvertiser answers what the last statuses say about a host group
 // (cidr is its segment): null when no fresh status lists the group (an older
 // kernel does not report hostGroups, so nothing is claimed); otherwise

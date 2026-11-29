@@ -148,6 +148,8 @@ export default {
       deleteMessage: '该宿主组的设备命名一并删除。',
       gatewayInstanceShared: '网关实例 ID 与 {nodes} 重复',
       standbyInstanceShared: '备用网关实例 ID 与 {nodes} 重复',
+      gatewayWindows: '网关或备用网关为 Windows 节点，不通告该网段。请改选其他平台的节点。',
+      windowsTag: 'Windows（不可选）',
       instanceSharedHelp: '实例 ID 重复通常因复制了节点的数据目录。请在其中一台节点上删除数据目录后重新加入。备用网关与网关实例 ID 相同时，备用网关暂不生效。',
       advertisingGateway: '当前由网关 {node} 通告',
       advertisingBackup: '当前由备用网关 {node} 通告',
@@ -204,6 +206,7 @@ export default {
       problems: { required: '请输入网络名称。', length: '名称不超过 64 字节。', control: '名称不含控制字符。' }
     },
     errors: {
+      mesh_host_group_gateway_windows: 'Windows 节点不能担任宿主组网关或备用网关。',
       mesh_route_prefixes_exceeded: '节点在同一网络中最多携带 256 个路由前缀：通告网段加上外部网络桥的路由，再加上它作为网关或备用网关的宿主组网段。请先减少一部分。',
       legacy_bridge_cannot_migrate: '桥接节点不能单独迁出，下线该旧网络时一并处理。',
       legacy_migrate_region_not_running: '最近 3 分钟内的上报没有显示该节点的地区网络在运行。请等待新的上报后重试。',
