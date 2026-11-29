@@ -5,7 +5,4 @@
 - Mesh: business subnets of a legacy network are checked against full node subnets, external bridge routes and the other legacy networks, and the range against their subnets, in both orders.
 - Mesh: creating or changing a legacy network answers the same view as the list. Region and legacy network codes starting with `legacy-local` are refused. The list zeroes the opened key bytes at once. `bridge_address_conflict` warns when a report shows another peer on a bridge address. The page asks before the designated bridges of a region stay or drop below two.
 - Mesh: the ids the panel delivers to a node (`delivered_ids`) skip disabled regions and the legacy networks bridged from them; the page treats a reported network as a kept local one only outside them. A delivered network held back by the name of a kept local network warns with `local_legacy_name_taken`, the Agent's text is a hint, each kept network shows whether it runs and whether the kernel refused it, and the takeover and registration hints are corrected.
-
-### Known limitations
-
-- Bridge nodes are not yet checked to be Linux nodes: the panel has no node platform source.
+- Known limitation: bridge nodes are not yet checked to be Linux nodes: the panel has no node platform source.
