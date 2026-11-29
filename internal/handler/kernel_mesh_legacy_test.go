@@ -445,7 +445,7 @@ func TestMeshLegacyDecommissionAPI(t *testing.T) {
 	response = serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":"forward-6","address":"10.126.0.20"}`)
 	assert.Equal(t, http.StatusConflict, response.Code)
 	assert.Equal(t, "legacy_member_address_mismatch", errorCode(t, response))
-	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, base+"/members/cancel-replace", `{"node_ref":"forward-6"}`)), "no member")
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodPost, base+"/members/cancel-replace", `{"node_ref":"forward-6"}`)), "no member")
 	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/members/cancel-replace", `{}`)))
 
 	// A bridge whose node has the network item is not removed.

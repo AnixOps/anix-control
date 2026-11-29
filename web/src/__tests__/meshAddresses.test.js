@@ -818,7 +818,7 @@ describe('mesh addresses', () => {
       ready_at: null,
       ready: false,
       decommission_requested_at: null,
-      secret_deleted_at: null,
+      key_deleted_at: null,
       recent_members: [{ address: '10.126.0.7', node_ref: 'proxy-2', node_name: 'home', source: 'report', first_seen_at: '2026-11-29T08:00:00Z', last_seen_at: '2026-11-29T08:00:00Z' }],
       offline_nodes: [{ node_ref: 'proxy-3', node_name: 'far', role: 'member', last_report_at: null }],
       pending_nodes: [],
@@ -910,7 +910,7 @@ describe('mesh addresses', () => {
     })
 
     it('says when the network is decommissioned, and allows the deletion only then', async () => {
-      const wrapper = await openProgress(progressBody(), decommissionBody({ decommission_state: 'done', conditions: [], secret_deleted_at: '2026-11-29T09:00:00Z' }), { decommission_state: 'done', can_delete: true })
+      const wrapper = await openProgress(progressBody(), decommissionBody({ decommission_state: 'done', conditions: [], key_deleted_at: '2026-11-29T09:00:00Z' }), { decommission_state: 'done', can_delete: true })
       expect(text('mesh-legacy-decommission-done')).toContain('密钥已于')
       const table = wrapper.findComponent(UiDataTable)
       expect(table.props('rowActions')(table.props('rows')[0]).find(item => item.key === 'delete').disabled).toBe(false)

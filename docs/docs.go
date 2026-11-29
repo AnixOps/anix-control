@@ -12324,6 +12324,9 @@ const docTemplate = `{
                     "description": "State is empty, withdrawing or done.",
                     "type": "string"
                 },
+                "key_deleted_at": {
+                    "type": "string"
+                },
                 "met": {
                     "description": "Met: every condition holds now.",
                     "type": "boolean"
@@ -12358,9 +12361,6 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/meshregion.LegacySeenView"
                     }
-                },
-                "secret_deleted_at": {
-                    "type": "string"
                 }
             }
         },
@@ -12550,6 +12550,9 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "key_deleted_at": {
+                    "type": "string"
+                },
                 "listen_port": {
                     "description": "ListenPort is the port of the legacy item at the bridge nodes\n(0060_mesh_legacy_listen_port): 1024 to 65535, not the region network\nport, unique among the legacy networks.",
                     "type": "integer"
@@ -12579,9 +12582,6 @@ const docTemplate = `{
                 },
                 "ready_since": {
                     "description": "ReadySince is when the decommission conditions began to hold without a\nbreak and ReadyCheckedAt when they were last evaluated\n(0066_mesh_legacy_progress); a gap longer than a report's freshness\nbetween two evaluations counts as a missed report and clears ReadySince.",
-                    "type": "string"
-                },
-                "secret_deleted_at": {
                     "type": "string"
                 },
                 "secure_mode": {

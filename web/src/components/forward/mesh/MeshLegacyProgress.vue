@@ -62,7 +62,7 @@
             <UiButton :icon="Undo2" :disabled="busy" data-testid="mesh-legacy-decommission-cancel" @click="cancelDecommission">{{ t('meshAddr.legacy.decommission.cancel') }}</UiButton>
           </div>
         </template>
-        <p v-else data-testid="mesh-legacy-decommission-done">{{ t('meshAddr.legacy.decommission.done', { time: decommission.secret_deleted_at ? format.dateTime(decommission.secret_deleted_at) : '' }) }}</p>
+        <p v-else data-testid="mesh-legacy-decommission-done">{{ t('meshAddr.legacy.decommission.done', { time: decommission.key_deleted_at ? format.dateTime(decommission.key_deleted_at) : '' }) }}</p>
         <template v-if="(decommission.offline_nodes || []).length">
           <h4 class="mesh-subtitle">{{ t('meshAddr.legacy.decommission.offlineTitle') }}</h4>
           <ul class="mesh-conditions" data-testid="mesh-legacy-decommission-offline">

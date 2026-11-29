@@ -305,7 +305,7 @@ type LegacyDecommissionView struct {
 	State string `json:"decommission_state"`
 	LegacyReadiness
 	RequestedAt     *time.Time `json:"decommission_requested_at"`
-	SecretDeletedAt *time.Time `json:"secret_deleted_at"`
+	SecretDeletedAt *time.Time `json:"key_deleted_at"`
 	// RecentMembers: the addresses seen in the last 30 days.
 	RecentMembers []LegacySeenView `json:"recent_members"`
 	// OfflineNodes: the nodes of the delivery set (bridges and delivered

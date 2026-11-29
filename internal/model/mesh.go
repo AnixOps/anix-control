@@ -371,7 +371,7 @@ type MeshLegacyNetwork struct {
 	// were delivered then; later changes of the delivery set do not change it.
 	DecommissionState       string     `gorm:"size:16;not null;default:''" json:"decommission_state"`
 	DecommissionRequestedAt *time.Time `json:"decommission_requested_at"`
-	SecretDeletedAt         *time.Time `json:"secret_deleted_at"`
+	SecretDeletedAt         *time.Time `json:"key_deleted_at"`
 	DecommissionNodes       string     `gorm:"type:text;not null;default:''" json:"-"`
 }
 
