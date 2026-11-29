@@ -71,7 +71,7 @@ func TestAutoNodeIsPlacedByItsLatencies(t *testing.T) {
 		require.NoError(t, RecordStatus(ctx, db, proxy(2), probeStatus(regions), now, now), regions)
 	}
 	require.NoError(t, RecordStatus(ctx, db, proxy(2), []byte(`{"networks":[]}`), now, now))
-	var marks int64
+	marks = 0
 	require.NoError(t, db.Model(&model.MeshAutoNode{}).Count(&marks).Error)
 	require.EqualValues(t, 1, marks)
 	var stored model.MeshStatus
