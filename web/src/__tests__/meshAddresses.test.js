@@ -714,6 +714,8 @@ describe('mesh addresses', () => {
       ]) {
         api.migrateOutKernelMeshLegacyMembers.mockRejectedValue(refusal(code))
         sheet.vm.selected = ['proxy-1']
+        // The migrate button stays disabled until the selection has rendered.
+        await flushPromises()
         document.querySelector('[data-testid="mesh-legacy-members-migrate"]').click()
         await flushPromises()
         expect(confirms.errors.at(-1).message).toContain(part)
