@@ -280,7 +280,7 @@ describe('mesh addresses', () => {
         bridges: [{ id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true }],
         bridges_by_region: [{ region_id: 1, region_code: 'cn', total: 1, online: 1 }, { region_id: 2, region_code: 'eu', total: 0, online: 0 }],
         bridge_alerts: [{ code: 'legacy_bridge_insufficient', region_id: 1, region_code: 'cn', online: 1, total: 1 }],
-        warnings: ['bridge_address_conflict']
+        warnings: ['bridge_address_conflict', 'legacy_bridge_platform_unsupported']
       }),
       { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11012, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
     ])
@@ -296,6 +296,7 @@ describe('mesh addresses', () => {
     expect(text).toContain('中国大陆：在线 1 / 1')
     expect(text).toContain('cn：在线桥接节点不足 2 台（在线 1 / 指定 1）')
     expect(text).toContain('桥接地址与其他节点冲突')
+    expect(text).toContain('桥接节点须为 Linux')
     expect(text).toContain('未指定桥接节点')
 
     const table = wrapper.findComponent(UiDataTable)
@@ -343,6 +344,21 @@ describe('mesh addresses', () => {
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
     expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11013')
     wrapper.unmount()
+  })
+
+  it('shows the refusal of a bridge node that does not run Linux', async () => {
+    api.addKernelMeshLegacyBridge.mockRejectedValue({ response: { status: 400, data: { error: { code: 'invalid_request', message: 'legacy bridge nodes must run Linux (node reports windows)' } } } })
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork({ bridges: [] })])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    const table = wrapper.findComponent(UiDataTable)
+    await table.props('rowActions')(table.props('rows')[0]).find(item => item.key === 'bridge').onSelect()
+    await flushPromises()
+    wrapper.vm.bridgeForm.node = 'proxy-3'
+    wrapper.vm.bridgeForm.address = '10.126.0.9'
+    document.querySelector('[data-testid="mesh-legacy-bridge-save"]').click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('legacy bridge nodes must run Linux (node reports windows)')
   })
 
   it('asks before the designated bridges of a region stay or drop below 2', async () => {

@@ -223,7 +223,8 @@ export default {
       ok: '正常',
       warnings: {
         secret_unavailable: '密钥不可用',
-        bridge_address_conflict: '桥接地址与其他节点冲突'
+        bridge_address_conflict: '桥接地址与其他节点冲突',
+        legacy_bridge_platform_unsupported: '桥接节点须为 Linux'
       },
       alerts: {
         legacy_bridge_missing: '{region}：无在线桥接节点（在线 {online} / 指定 {total}）',

@@ -759,3 +759,54 @@ func TestLegacyRunningReportSample(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyBridgePlatform(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	cases := []struct {
+		name    string
+		status  *string
+		refused bool
+	}{
+		{"linux", ptr(`{"platform":"linux","networks":[]}`), false},
+		{"windows", ptr(`{"platform":"windows","networks":[]}`), true},
+		{"darwin", ptr(`{"platform":"darwin","networks":[]}`), true},
+		{"no platform", ptr(`{"networks":[]}`), false},
+		{"no status", nil, false},
+	}
+	for i, tc := range cases {
+		node := proxy(uint32(i + 1))
+		_, err := AddNode(ctx, db, cn.ID, node, false, now)
+		require.NoError(t, err, tc.name)
+		if tc.status != nil {
+			require.NoError(t, db.Save(&model.MeshStatus{NodeRef: node.String(), Payload: *tc.status, ObservedAt: now, ReceivedAt: now}).Error)
+		}
+		_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: node.String(), Address: fmt.Sprintf("10.126.0.%d", i+5)}, now)
+		if tc.refused {
+			require.ErrorIs(t, err, ErrInvalid, tc.name)
+			require.Contains(t, err.Error(), "legacy bridge nodes must run Linux", tc.name)
+		} else {
+			require.NoError(t, err, tc.name)
+		}
+	}
+}
+
+func TestLegacyBridgePlatformWarning(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-1", Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	views, err := LegacyNetworks(ctx, db, now)
+	require.NoError(t, err)
+	require.NotContains(t, views[0].Warnings, WarningLegacyBridgePlatformUnsupported)
+	require.NoError(t, db.Save(&model.MeshStatus{NodeRef: "proxy-1", Payload: `{"platform":"windows","networks":[]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	views, err = LegacyNetworks(ctx, db, now)
+	require.NoError(t, err)
+	require.Contains(t, views[0].Warnings, WarningLegacyBridgePlatformUnsupported)
+}
+
+func ptr(s string) *string { return &s }

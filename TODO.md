@@ -33,7 +33,7 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   that are not in a region yet, removing it from a node automatically when it
   joins a region, the migration progress (counting the kept local legacy
   networks by address as still on the old network, a follow-up to the
-  panel support for them), the Linux-only check of bridge nodes (the panel has no node platform source yet; the Agent is to hold `kind=legacy` items on other platforms and report an alert), removing the legacy network from the bridges before its key is deleted (PR-B), sealing the keys the desired configuration holds and a format version for the sealed keys (PR-C), and the prompt to decommission the
+  panel support for them), removing the legacy network from the bridges before its key is deleted (PR-B), sealing the keys the desired configuration holds and a format version for the sealed keys (PR-C), and the prompt to decommission the
   legacy network after 24 hours without members other than the bridges
   (core spec 15.11.3, under revision); the result of a node's own region
   request back to the node (a refused `mesh.region_request` is only in the
@@ -97,9 +97,8 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   of #647 left for the next minor: every mesh change takes the global
   bridge lock and expands every allow list twice (skip both when there is
   no bridge, or when the change touches no address, key, host group or
-  bridge); members' IPv6 /128 entries with IPv6 addresses; the Linux limit
-  rests on the kernel capability (check the node's system if the panel
-  learns it); tests for host group segment holds and concurrent changes
+  bridge); members' IPv6 /128 entries with IPv6 addresses;
+  tests for host group segment holds and concurrent changes
   on PostgreSQL.
   A report with `external_bridge_unsupported` counts as no bridge and
   releases holds (#650): a kernel downgraded from a version that bridged

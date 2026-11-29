@@ -3,6 +3,7 @@ package meshregion
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -71,6 +72,9 @@ const (
 	// usable key-encryption key, or it changed), so the network is not
 	// delivered.
 	WarningLegacySecretUnavailable = "secret_unavailable"
+	// WarningLegacyBridgePlatformUnsupported: a bridge node's latest report
+	// says it does not run Linux. Legacy bridge nodes must be Linux.
+	WarningLegacyBridgePlatformUnsupported = "legacy_bridge_platform_unsupported"
 )
 
 // legacyCiphers are the encryption modes a legacy network may use.
@@ -554,6 +558,18 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 		if _, err := homeOf(forUpdate(tx), node.String()); err != nil {
 			return err
 		}
+		// Legacy bridge nodes must run Linux (code legacy_bridge_linux_only).
+		// No status, or a report without "platform" (an older Agent, Linux
+		// only), is allowed.
+		var status model.MeshStatus
+		switch err := tx.Select("node_ref", "payload").Where("node_ref = ?", node.String()).Take(&status).Error; {
+		case err == nil:
+			if platform := reportedPlatform(status.Payload); platform != "linux" {
+				return invalid("legacy_bridge_linux_only: legacy bridge nodes must run Linux (node reports %s)", platform)
+			}
+		case !errors.Is(err, gorm.ErrRecordNotFound):
+			return err
+		}
 		var count int64
 		if err := tx.Model(&model.MeshLegacyBridge{}).Where("legacy_network_id = ? AND node_ref = ?", id, node.String()).Count(&count).Error; err != nil {
 			return err
@@ -589,6 +605,23 @@ func isLegacyBridge(tx *gorm.DB, nodeRef string) (bool, error) {
 	var count int64
 	err := tx.Model(&model.MeshLegacyBridge{}).Where("node_ref = ?", nodeRef).Count(&count).Error
 	return count > 0, err
+}
+
+// reportedPlatform reads the top-level "platform" (runtime.GOOS of the Agent)
+// of a "mesh.status" payload, lowercased. A missing or empty field, or a
+// payload that cannot be read, is "linux": older Agents are Linux-only
+// builds.
+func reportedPlatform(payload string) string {
+	var shape struct {
+		Platform string `json:"platform"`
+	}
+	if json.Unmarshal([]byte(payload), &shape) != nil {
+		return "linux"
+	}
+	if platform := strings.ToLower(strings.TrimSpace(shape.Platform)); platform != "" {
+		return platform
+	}
+	return "linux"
 }
 
 // legacyRunning tells whether a "mesh.status" payload reports the network
@@ -796,6 +829,12 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 		}
 		if err := checkLegacySecret(row.Code, row.SecretSealed); err != nil {
 			view.Warnings = append(view.Warnings, WarningLegacySecretUnavailable)
+		}
+		for _, bridge := range view.Bridges {
+			if status, ok := statusOf[bridge.NodeRef]; ok && reportedPlatform(status.Payload) != "linux" {
+				view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnsupported)
+				break
+			}
 		}
 		if legacyAddressConflict(row, view.Bridges, statusOf, now) {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgeAddressConflict)

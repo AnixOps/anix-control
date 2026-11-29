@@ -224,7 +224,8 @@ export default {
       ok: 'Normal',
       warnings: {
         secret_unavailable: 'Key unavailable',
-        bridge_address_conflict: 'A bridge address conflicts with another node'
+        bridge_address_conflict: 'A bridge address conflicts with another node',
+        legacy_bridge_platform_unsupported: 'Bridge nodes must run Linux'
       },
       alerts: {
         legacy_bridge_missing: '{region}: no bridge node online ({online} of {total} designated)',

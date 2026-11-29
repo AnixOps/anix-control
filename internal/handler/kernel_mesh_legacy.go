@@ -24,7 +24,7 @@ func legacyAudit(row model.MeshLegacyNetwork) string {
 
 // ListMeshLegacyNetworks godoc
 // @Summary The mesh's legacy networks
-// @Description Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges). The network key is never answered.
+// @Description Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node's latest mesh.status reports a platform other than linux). The network key is never answered.
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth
@@ -145,7 +145,7 @@ func (h *MeshHandler) DeleteMeshLegacyNetwork(c *gin.Context) {
 
 // AddMeshLegacyBridge godoc
 // @Summary Make a node a bridge of a legacy network
-// @Description node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh or the address is outside the range, 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).
+// @Description node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node's latest mesh.status reports a platform other than linux (legacy_bridge_linux_only; a missing platform or no status is allowed), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).
 // @Tags Kernel
 // @Accept json
 // @Produce json
