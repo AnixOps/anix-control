@@ -144,7 +144,8 @@ export default {
       editTitle: 'Edit {name}',
       edit: 'Edit…',
       deleteTitle: 'Delete host group {name}',
-      deleteMessage: 'The device names of the host group are deleted with it.'
+      deleteMessage: 'The device names of the host group are deleted with it.',
+      gatewayInstanceShared: 'Gateway instance ID shared by another node'
     },
     bridges: {
       title: 'External network bridges',

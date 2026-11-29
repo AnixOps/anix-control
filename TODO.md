@@ -30,9 +30,8 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   by this platform's nodes; the admission list `native_keys` keeps a
   node holding the region key out), the 「未启用前向保密」 display and the
   migration progress (R30); the result of a node's own region request back
-  to the node (a refused `mesh.region_request` is only in the panel); a
-  warning when two gateways report the same instance id; IPv6 (fc00::/7)
-  subnets for full nodes and listing the subnets a full node discovers
+  to the node (a refused `mesh.region_request` is only in the panel); IPv6
+  (fc00::/7) subnets for full nodes and listing the subnets a full node discovers
   for confirmation. The members', devices' and full node credentials'
   addresses are kept unique by the region lock, not by the database: one
   address table with a (region_id, address) unique index across the

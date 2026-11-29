@@ -11453,7 +11453,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10.",
+                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when another node of the\nregion reports the gateway's or the standby's instance id.",
                     "type": "array",
                     "items": {
                         "type": "string"
