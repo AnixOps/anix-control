@@ -12177,6 +12177,10 @@ const docTemplate = `{
                 },
                 "node_ref": {
                     "type": "string"
+                },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: the node is a member and something else known\nlistens on the transition port there (the registration is kept, the\nregion network of the node would clash); empty otherwise.",
+                    "type": "string"
                 }
             }
         },
@@ -12264,6 +12268,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status_received_at": {
+                    "type": "string"
+                },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: with OnTransitionPort, what else listens on\nthe transition port at the node (a phrase naming the use); empty when\nnothing known does.",
                     "type": "string"
                 },
                 "warnings": {
