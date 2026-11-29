@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 5.0.17 - 2026-11-29
+
+### Changed
+
+- Control installs Agent v5.0.14 on nodes (was v5.0.13).
+- Migration 0062 is one-way: upgrading from a release before 5.0.16 runs it, it seals the mesh network keys in the new form and converts the stored configuration hashes to `h1:` MACs, and a program from before it opens neither. Restore a backup instead of running an older release on a migrated database; see `docs/manual-intervention.md`. It needs the root key when a value must be converted.
+
 ## 5.0.16 - 2026-11-29
 
 ### Added
