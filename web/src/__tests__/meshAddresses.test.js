@@ -204,6 +204,7 @@ describe('mesh addresses', () => {
       expect(declined.confirms.last().message).toContain('过渡端口')
       expect(api.saveKernelMeshSettings).not.toHaveBeenCalled()
       declined.wrapper.unmount()
+      declined.confirms.stop()
 
       api.saveKernelMeshSettings.mockReset()
       const accepted = await submitWith('transitionPort', 12000, true)

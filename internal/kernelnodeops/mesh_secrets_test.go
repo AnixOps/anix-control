@@ -476,7 +476,8 @@ func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "windows/amd64").Error)
 		again, err := BuildDesiredConfig(db, env.node)
 		require.NoError(t, err)
-		assert.Equal(t, string(meshNetworkItems(t, cfg.JSON)["old"]), string(meshNetworkItems(t, again.JSON)["old"]))
+		assert.Equal(t, withoutAdvertise(t, string(meshNetworkItems(t, cfg.JSON)["old"])), withoutAdvertise(t, string(meshNetworkItems(t, again.JSON)["old"])))
+		assert.Contains(t, string(meshNetworkItems(t, again.JSON)["old"]), `"advertise":[]`, "it forwards nothing, so it advertises nothing")
 		assert.NotContains(t, string(meshNetworkItems(t, again.JSON)["cn"]), `"10.126.0.0/16"`)
 		next, changed, err := StoreDesiredConfig(context.Background(), db, again, env.now)
 		require.NoError(t, err)
@@ -658,4 +659,19 @@ func TestDesiredConfigOfAHeldNodeThatNeverHadMesh(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, built.JSON))
 	})
+}
+
+// withoutAdvertise answers a network item with its subnets.advertise empty,
+// re-encoded: a bridge node that does not forward keeps its legacy item
+// with nothing else changed but no range advertised.
+func withoutAdvertise(t *testing.T, item string) string {
+	t.Helper()
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
+	if subnets, ok := parsed["subnets"].(map[string]any); ok {
+		subnets["advertise"] = []any{}
+	}
+	encoded, err := json.Marshal(parsed)
+	require.NoError(t, err)
+	return string(encoded)
 }

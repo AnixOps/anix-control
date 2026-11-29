@@ -1049,9 +1049,11 @@ func TestLegacyDeliveryByPlatform(t *testing.T) {
 	// but its region network no longer advertises the legacy ranges, as the
 	// node does not forward.
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(2))
-	require.Equal(t, itemBefore[2], itemOf(2))
+	require.Equal(t, withoutAdvertise(t, itemBefore[2]), withoutAdvertise(t, itemOf(2)))
+	require.Contains(t, itemOf(2), `"advertise":[]`)
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(4))
-	require.Equal(t, itemBefore[4], itemOf(4))
+	require.Equal(t, withoutAdvertise(t, itemBefore[4]), withoutAdvertise(t, itemOf(4)))
+	require.Contains(t, itemOf(4), `"advertise":[]`)
 	for _, node := range []uint32{2, 4} {
 		member, err := NodeMember(db, proxy(node))
 		require.NoError(t, err)
@@ -1311,4 +1313,19 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, AlertLegacyBridgeInsufficient, views[0].BridgeAlerts[0].Code, "only one Linux bridge counts")
 	require.Equal(t, []bool{true, false, false}, []bool{views[0].Bridges[0].Forwards, views[0].Bridges[1].Forwards, views[0].Bridges[2].Forwards})
+}
+
+// withoutAdvertise answers a network item with its subnets.advertise empty,
+// re-encoded: a bridge node that does not forward keeps its legacy item
+// with nothing else changed but no range advertised.
+func withoutAdvertise(t *testing.T, item string) string {
+	t.Helper()
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
+	if subnets, ok := parsed["subnets"].(map[string]any); ok {
+		subnets["advertise"] = []any{}
+	}
+	encoded, err := json.Marshal(parsed)
+	require.NoError(t, err)
+	return string(encoded)
 }
