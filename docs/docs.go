@@ -11600,7 +11600,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "description": "Source is node, device, host_group or local; Ref is the node, the\ndevice id or the device name id.",
+                    "description": "Source is node, device, host_group, local or external; Ref is the node, the\ndevice id or the device name id.",
                     "type": "string"
                 }
             }

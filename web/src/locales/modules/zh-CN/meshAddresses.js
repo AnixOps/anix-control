@@ -255,7 +255,8 @@ export default {
         node: '节点',
         device: '设备',
         host_group: '宿主组',
-        local: '局域网设备'
+        local: '局域网设备',
+        external: '外部网络设备'
       }
     },
     changes: {

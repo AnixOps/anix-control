@@ -542,3 +542,33 @@ func TestBridgeLockHeldAlert(t *testing.T) {
 	report(`{"networks":[{"id":"cn","running":true,"externalBridge":null}]}`)
 	require.Empty(t, bridgeView(t, db, "proxy-1").Held)
 }
+
+// A name the bridge node publishes for one of its external addresses is
+// listed as an external device's and delivered like the others (spec
+// section 15.12 item 5); another name of the same gateway stays local.
+func TestExternalDeviceNames(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/24")
+	for _, i := range []uint32{1, 2} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(i), false, now)
+		require.NoError(t, err)
+	}
+	_, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{"192.168.50.0/24"}, Allow: []string{"node:proxy-2"}}, now)
+	require.NoError(t, err)
+	_, err = CreateDeviceName(ctx, db, DeviceNameInput{Gateway: "proxy-1", Name: "nas", Address: "192.168.50.7"}, now)
+	require.NoError(t, err)
+	_, err = CreateDeviceName(ctx, db, DeviceNameInput{Gateway: "proxy-1", Name: "printer", Address: "192.168.60.1"}, now)
+	require.NoError(t, err)
+	list, err := Names(ctx, db)
+	require.NoError(t, err)
+	sources := map[string]string{}
+	for _, entry := range list.Entries {
+		sources[entry.Name] = entry.Source
+	}
+	require.Equal(t, NameExternal, sources["nas"])
+	require.Equal(t, NameLocal, sources["printer"])
+	dns, err := dnsSection(db.WithContext(ctx))
+	require.NoError(t, err)
+	require.Contains(t, dns["names"], map[string]any{"name": "nas.cn", "address": "192.168.50.7"})
+}

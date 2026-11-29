@@ -31,6 +31,9 @@ const (
 	NameDevice    = "device"
 	NameHostGroup = "host_group"
 	NameLocal     = "local"
+	// NameExternal: a device of an external network, named by the bridge
+	// node that advertises its address (spec section 15.12 item 5).
+	NameExternal = "external"
 )
 
 // NameEntry is one intranet name.
@@ -39,7 +42,7 @@ type NameEntry struct {
 	Name       string `json:"name"`
 	RegionCode string `json:"region_code"`
 	Address    string `json:"address"`
-	// Source is node, device, host_group or local; Ref is the node, the
+	// Source is node, device, host_group, local or external; Ref is the node, the
 	// device id or the device name id.
 	Source string `json:"source"`
 	Ref    string `json:"ref"`
@@ -227,6 +230,20 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 	if err := db.Order("id ASC").Find(&names).Error; err != nil {
 		return NameList{}, err
 	}
+	// The external addresses each bridge node advertises: a name its
+	// gateway publishes for one of them is an external device's.
+	var bridges []model.MeshExternalBridge
+	if err := db.Find(&bridges).Error; err != nil {
+		return NameList{}, err
+	}
+	external := map[string][]netip.Prefix{}
+	for _, bridge := range bridges {
+		for _, raw := range splitSubnets(bridge.Routes) {
+			if prefix, err := netip.ParsePrefix(raw); err == nil {
+				external[bridge.NodeRef] = append(external[bridge.NodeRef], prefix)
+			}
+		}
+	}
 	for _, name := range names {
 		region, ok := homeRegion[name.GatewayRef]
 		if !ok {
@@ -235,6 +252,13 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 		source := NameLocal
 		if name.HostGroupID != nil {
 			source = NameHostGroup
+		} else if address, err := netip.ParseAddr(name.Address); err == nil {
+			for _, prefix := range external[name.GatewayRef] {
+				if prefix.Contains(address) {
+					source = NameExternal
+					break
+				}
+			}
 		}
 		add(name.Name, region, name.Address, source, strconv.FormatUint(uint64(name.ID), 10))
 	}
