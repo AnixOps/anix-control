@@ -95,7 +95,7 @@
           <span class="mesh-badges">
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
-            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" :tone="code === 'local_legacy_name_taken' ? 'danger' : 'warning'" :label="alertLabel(code)" :title="warningHint(row, code)" />
+            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" :tone="DANGER_WARNINGS.has(code) ? 'danger' : 'warning'" :label="warningLabel(row, code)" :title="warningHint(row, code)" />
             <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
             <UiBadge v-if="localLegacy(row).length" tone="warning" :label="t('mesh.page.localLegacy.badge')" data-testid="mesh-local-legacy" />
           </span>
@@ -150,7 +150,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
@@ -221,9 +221,12 @@ const freeNodes = computed(() => {
 const homeCount = region => region.members.filter(member => member.home).length
 const summary = member => statusSummary(member)
 const STATE_TONES = { none: 'neutral', running: 'success', pending: 'warning', stopped: 'warning', lost: 'danger' }
-// The Agent's text of legacy_network_unmanaged, a hint on the two warnings it makes.
-const warningHint = (row, code) => (code === 'local_legacy_config_unreadable' || code === 'local_legacy_name_taken' ? unmanagedDetail(row) : '')
+// The Agent's text of legacy_network_unmanaged, a hint on the warnings it makes, except the port conflict, whose detail is the port in its label.
+const HINTED_WARNINGS = new Set(['local_legacy_config_unreadable', 'local_legacy_name_taken', 'local_legacy_unmanaged'])
+const DANGER_WARNINGS = new Set(['local_legacy_name_taken', 'local_legacy_port_conflict'])
+const warningHint = (row, code) => (HINTED_WARNINGS.has(code) ? unmanagedDetail(row) : '')
 const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
+const warningLabel = (row, code) => (code === 'local_legacy_port_conflict' ? t('mesh.page.alerts.local_legacy_port_conflict', { port: portConflictDetail(row) || '-' }) : alertLabel(code))
 
 const regionColumns = computed(() => [
   { key: 'region', label: t('mesh.page.columns.region'), primary: true },

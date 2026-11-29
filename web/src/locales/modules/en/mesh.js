@@ -68,6 +68,8 @@ export default {
       },
       alerts: {
         local_legacy_config_unreadable: 'Local legacy configuration unreadable',
+        local_legacy_unmanaged: 'Local legacy network not managed (reason unknown)',
+        local_legacy_port_conflict: 'Conflicts with the port of a kept local legacy network (port {port}); the panel network is on hold. Use a transition port for this node, or change the conflicting port.',
         local_legacy_name_taken: 'Has the name of a kept local legacy network; the panel network is not applied',
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',

@@ -1075,9 +1075,40 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
 }
 
+// memberlessPayload keeps of a report of a node that has no mesh member only
+// "platform" and "features" (at most MaxFeatures names), with no networks:
+// the report is not a member's status and nothing else of it is stored.
+func memberlessPayload(payload []byte) ([]byte, error) {
+	var shape struct {
+		Platform string   `json:"platform"`
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(payload, &shape); err != nil {
+		return nil, invalid("payload: a JSON object with a networks array")
+	}
+	kept := map[string]any{"networks": []any{}}
+	if platform := strings.TrimSpace(shape.Platform); platform != "" && len(platform) <= 32 {
+		kept["platform"] = platform
+	}
+	if len(shape.Features) > 0 {
+		names := make([]string, 0, len(shape.Features))
+		for i, name := range shape.Features {
+			if i == MaxFeatures {
+				break
+			}
+			names = append(names, name)
+		}
+		kept["features"] = names
+	}
+	return json.Marshal(kept)
+}
+
 // RecordStatus keeps payload, a "mesh.status" report of node, as the
 // node's latest status. payload must be a JSON object with a "networks"
 // array; its "instance_id", when valid, names the node in the host groups.
+// A node that is in no region and not waiting for one is taken only with an
+// empty array, and only its "platform" and "features" are kept
+// (memberlessPayload): no member view, region row or error comes of it.
 func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, payload []byte, observedAt, receivedAt time.Time) error {
 	var shape struct {
 		Networks []json.RawMessage `json:"networks"`
@@ -1090,6 +1121,9 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	if err := db.Model(&model.MeshMember{}).Where("node_ref = ?", node.String()).Count(&members).Error; err != nil {
 		return err
 	}
+	// memberless: a report of a node that is in no region and is not waiting
+	// for one, with no networks. It carries only platform and features.
+	memberless := false
 	if members == 0 {
 		// A node waiting for its region reports the latencies it measured.
 		wait, err := waiting(db, node.String())
@@ -1097,7 +1131,13 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 			return err
 		}
 		if !wait {
-			return ErrNotMember
+			if len(shape.Networks) > 0 {
+				return ErrNotMember
+			}
+			memberless = true
+			if payload, err = memberlessPayload(payload); err != nil {
+				return err
+			}
 		}
 	}
 	before, err := instanceIDs(db, []string{node.String()})
@@ -1147,6 +1187,9 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	})
 	if err != nil || dropped {
 		return err
+	}
+	if memberless {
+		return nil
 	}
 	if members == 0 {
 		return placeAutoNode(ctx, db, node, payload, receivedAt)

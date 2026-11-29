@@ -59,6 +59,17 @@ export function unmanagedDetail(member) {
   return ''
 }
 
+// portConflictDetail answers the detail (the port number) of the alert with
+// the reason port_conflict on a network the panel delivered, '' for none. The
+// warning itself comes from the reason, never from the detail.
+export function portConflictDetail(member) {
+  for (const network of panelNetworks(member)) {
+    const alert = (Array.isArray(network?.alerts) ? network.alerts : []).find(entry => entry?.code === 'legacy_network_unmanaged' && entry?.reason === 'port_conflict' && entry?.detail)
+    if (alert) return String(alert.detail)
+  }
+  return ''
+}
+
 // localLegacy answers the local legacy networks the panel reports for a
 // member: [{ id, name, running, address, alerts, refused }].
 export function localLegacy(member) {

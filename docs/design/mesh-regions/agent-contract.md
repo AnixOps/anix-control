@@ -145,7 +145,7 @@
 
 本地保留的旧网（Agent 保留本机安装器配置、面板未下发的网络）：Agent 在 `networks[]` 中以同样的形态上报，`id` 为 `legacy-local`（与面板下发的 id 冲突时依次为 `legacy-local-2`、`legacy-local-3`…），无 `kind`，`running`、`address`、`peers` 为实际状态，`alerts` 含 `legacy_network_unmanaged`。面板识别规则：`id` 不在面板为该节点实际下发的网络之中（已启用地区的代码，以及其归属地区已启用的桥接节点所桥接的旧网络代码；停用地区的不算），且匹配 `^legacy-local(-[0-9]+)?$`；其他未知 `id` 仍按原方式处理。此类条目不触发校验错误，不计入地区统计、旧网络的 `bridges_by_region` 与桥接在线数，也不影响节点状态与告警徽标；成员视图以 `local_legacy: [{id, name, running, address, alerts, refused}]` 列出，并以 `delivered_ids`（面板实际下发给该节点的网络 `id`，已排序）供界面判断（`id` 不在其中且匹配上式才算本地保留项）（只在归属地区成员行，不含密钥，上报中本无密钥）。面板下发同名项后 Agent 改用面板项，`id` 变为面板的 `id`，告警随之消失，面板无需处理。
 
-`legacy_network_unmanaged` 出现在三类条目上，`alerts[].reason` 为可选的机读子码（Agent #222 起上报；面板优先用 `reason`，缺省时才按下列 `detail` 原文精确匹配，`detail` 本身只用于显示）：
+`legacy_network_unmanaged` 出现在三类条目上，`alerts[].reason` 为可选的机读子码（Agent #222 起上报）。面板只按 `reason` 分类，不解析 `detail`（规范 core #473、#474），`detail` 只用于显示；缺少 `reason` 或 `reason` 未知时，面板网络项上的该告警按成员警告 `local_legacy_unmanaged`（本机旧网络未受管，原因未知）处理，不再当作「配置读不出来」：
 
 | 条目 | `reason` | `detail` | 面板的处理 |
 |---|---|---|---|
@@ -153,14 +153,17 @@
 | 面板下发的网络项 | `config_invalid` | `the local legacy configuration is invalid; the legacy network is not kept` | 同上 |
 | 面板下发的网络项 | `config_io` | `the local legacy configuration could not be read; retrying` | 同上 |
 | 被扣下的面板网络项（与本机保留的网络同名，不交给内核） | `name_taken` | `a local legacy network has this name; the panel's network is not applied` | 成员警告 `local_legacy_name_taken`（危险徽标） |
-| 本地保留项 | `kernel_refused` | `the kernel refused the kept local legacy network; it is not applied` | 该项 `refused` 为真，界面显示「内核拒收，未应用」 |
-| 本地保留项 | `kept` | `<name>`（Agent #222 起 `detail` 只是现网网络名；#221 构建无 `reason`，`detail` 为旧长句 `kept from the local installer configuration: legacy network <name> is not delivered by the panel`） | 仅提示；上报项没有 `name` 时依次取：`reason` 为 `kept` 则以 `detail` 为名（若 `detail` 恰为旧长句，取其中的 `<name>`）；否则 `detail` 恰为旧长句时由固定前后缀取出 `<name>` |
+| 被扣下的面板网络项（与本机保留旧网的监听端口冲突，Agent 暂缓，Agent #223） | `port_conflict` | 端口号，如 `11010` | 成员警告 `local_legacy_port_conflict`（危险徽标，文案带端口，不显示 takeover 提示）；告警在面板网络 `id` 上，应改用过渡端口或修改冲突端口 |
+| 面板下发的网络项 | 缺省或未知 | 任意 | 成员警告 `local_legacy_unmanaged` |
+| 本地保留项 | `kernel_refused` | 任意（Agent 为 `the kernel refused the kept local legacy network; it is not applied`） | 该项 `refused` 为真，界面显示「内核拒收，未应用」；缺少 `reason` 时不判为拒收 |
+| 本地保留项 | `kept` | `<name>`（Agent #222 起 `detail` 只是现网网络名） | 仅提示；上报项没有 `name` 时，`reason` 为 `kept` 则以 `detail` 为名 |
 
-本地保留项可带可选的 `name`（现网网络名，运维录入旧网络时必须一致），面板只取这个字段，不解析其他 `detail`。无法识别的 `reason` 或 `detail` 按「无法读取本机配置」处理。面板对面板下发的网络项上的该告警不作为告警徽标，而是成员警告，成员视图的 `delivered_ids` 与 `local_legacy[].{name, refused}` 见上；`detail` 在界面上作为悬停提示。
+本地保留项可带可选的 `name`（现网网络名，运维录入旧网络时必须一致），面板先取这个字段，其次取 `reason` 为 `kept` 的告警的 `detail`，不解析其他 `detail`，也不再识别旧长句。面板对面板下发的网络项上的该告警不作为告警徽标，而是成员警告，成员视图的 `delivered_ids` 与 `local_legacy[].{name, refused}` 见上；`detail` 在界面上作为悬停提示。
 
 - `static_key`：本机内核在该网络的静态公钥（内核 `GET /v1/mesh` 的 `static_keys`，按网络名对应），格式同第 2 节 `native_keys`。Control 只采信 Agent 通道的值：新值或变化的值写入该节点在该地区的成员记录并列入 `native_keys`；格式不合规的值、已属于设备或其他节点的值不采用，地区列表中该节点标出「公钥与其他成员重复」（此前已存在的重复同样标出）。
 - `alerts.code`：`peer_not_native`（拒绝未准入节点，`peer` 为对端节点 ID；内核失败原因同名，Agent 也可原样放在网络的 `failure.code`，界面一并显示）、`native_keys_pending`（等待准入清单：清单为空或不含本机公钥，内核暂缓该网络，`detail` 为 `empty` 或 `self_missing`；同样可放在 `failure.code`。未运行的网络都因此暂缓时，节点状态显示「暂缓」而非「未运行」）、`native_keys_unsupported`（本机内核不支持准入清单，Agent 扣下该网络不交给内核；内核降级重启后也会出现）、`invalid_kind`（网络 `kind` 既不是 `managed` 也不是 `legacy`，区分大小写，Agent 扣下该网络，其他网络照常运行）、`address_conflict`（地址冲突）、`address_unmanaged`（地址未受管，R29）、`unsupported`（内核无组网功能）、`start_refused`（内核按 R12 拒绝启动）、`takeover_pending`（现有组网程序仍在运行，等待接管）、`external_bridge_unsupported`（本机内核不支持外部网络桥接，Agent 扣下 `external_bridge`）、`external_bridge_apply_failed`（桥接配置未能生效）、`external_bridge_ipv6_forwarding_off`（未开启 IPv6 转发）、`external_bridge_lock_held`（本机已有其他进程持有桥接锁，本节点不声明 `mesh_external_bridge`，规范 #359；持锁进程可能是挂起但规则仍生效的旧实例，带此告警时该网络的地址保留一律不释放，同 `external_bridge_downgrade_residue`）、`external_bridge_downgrade_residue`（降级到不支持桥接的内核后旧桥接规则可能残留，须清理后删除记录文件；带此告警时该网络的地址保留一律不释放）、`paths_unsupported`（本机内核未列出 `mesh_paths`，Agent 对该网络下发空的 `routing.paths`，自定义路径未生效）。界面对未知代码原样显示。
 - Control 校验载荷为带 `networks` 数组的 JSON 对象，保存每个节点最新一份（`v5_mesh_status`）。
+- `features`：顶层，字符串数组，Agent 不区分来源，把内核能力名单（内核 `GET /v1/status` 的 `features`，如 `mesh_external_bridge`）与 Agent 自身的功能放在同一数组，没有单独字段。面板维护 Agent 自有功能名单（目前只有 `mesh_legacy_keep`，Agent 保留本机旧网），读取内核能力（桥接 `mesh_external_bridge` 的判断等）时先剔除这些名字；因此只上报 `mesh_legacy_keep` 的 Linux 桥接节点不会被误判为 `bridge_unsupported`。至多读取 64 项。
 - `platform`：顶层，字符串，Agent 的 `runtime.GOOS`（`linux`、`windows`、`darwin` 等，Agent #222 起上报）。缺省或为空视为 `linux`。面板据此拒绝非 Linux 的旧网络桥接节点（400，`legacy_bridge_linux_only`），已是桥接的节点之后上报非 linux 时，旧网络的 `warnings` 带 `legacy_bridge_platform_unsupported`；没有状态的节点允许指定。
 - `region_probe`（D.9.2）：顶层，`null` 或对象，随载荷原样保存。面板读取其中的 `responder.public_key`（边界节点的探测应答器公钥，生成目录）、`regions`（`[{"region": "<代码>", "rtt_ms": <毫秒>}]`，为等待选区的节点选区；`rtt_ms` 须为 0–600000 的有限数，其他项忽略，至多读取 64 项）和 `suggestion`（`null` 或 `{region, current_median_ms, suggested_median_ms, since}`，即迁区建议）。成员列表的 `region_suggestion` 为解析后的 `suggestion`（不合规为 `null`），仅作提示。
 - `instance_id`：内核的节点实例 ID（组网状态快照的 `self.id`，首次启动时生成，重启与升级不变），1–64 个字母、数字或连字符，首字符为字母或数字，不合规时按未上报处理。宿主组网关的实例 ID 新增或变化时，Control 立即推送该地区节点的配置。
@@ -168,7 +171,7 @@
 - `networks[].paths[]`：内核对自定义路径的状态，Agent 原样透传、不解释。条目 `id` 为 `peer:<目标地址>` 或 `subnet:<CIDR>`，`state`（`active`、`first_hop_only`、`fallback`、`pending`）、`reason`、`unreachable` 由管理界面显示。
 - 「控制面失联」由 Control 按最后接收时间判断（超过 3 分钟），Agent 不上报。
 
-- Control 只接受组网成员节点与等待选区的节点的上报；其他不在任何地区的节点的上报按 `not_assigned` 拒绝。
+- Control 接受组网成员节点与等待选区的节点的上报。不在任何地区、也不在等待选区的节点（Agent #223 起，协商了 `mesh.v1` 的节点都会每分钟上报一次）可上报空的 `networks`，顶层带 `platform` 与 `features`：面板接受，只保存这两项（仍在 `v5_mesh_status`，载荷仅 `networks: []`、`platform`、`features`），不当作成员状态，不生成成员视图，不释放桥接地址保留，不记告警日志；该节点此后被指定为旧网络桥接时，按已保存的 `platform` 校验。这类节点上报非空的 `networks` 时仍按 `not_assigned` 拒绝。空 `networks` 或没有成员的快照从不表示任何网络状态：桥接保留的释放要求成员上报中有该网络的桥接摘要，缺少该网络不释放。
 - `peers[].address`：落在某地区设备地址池中的地址视为在用，Control 据此刷新该设备的「最近使用」时间（R29：连续 30 天未使用才可回收）。
 - 地区网段的最后一个可用地址是该地区的固定解析地址（规范 §15.9.2 第 8 条），面板不把它分配给任何成员或设备，并以 `dns.resolver_address` 下发给本地区的节点与设备；节点不自行推算。过渡：该地址仍被保留之前分配的设备占用时，面板暂不下发，地区列表标记 `resolver_address_held`，设备标记 `reserved_address`；设备换址或离开地区后，各节点随配置更新收到该地址。
 

@@ -1044,7 +1044,7 @@ func Bridges(ctx context.Context, db *gorm.DB) ([]BridgeView, error) {
 			// The Agent withholds the section from a kernel without the
 			// capability and reports the alert; a report's features say
 			// so too.
-			if features := reportedFeatures(statuses[0].Payload); (len(features) > 0 && !features[FeatureExternalBridge]) || networkAlert(statuses[0].Payload, view.RegionCode, AlertBridgeUnsupported) || networkAlert(statuses[0].Payload, view.RegionCode, AlertBridgeLockHeld) {
+			if features := reportedKernelFeatures(statuses[0].Payload); (len(features) > 0 && !features[FeatureExternalBridge]) || networkAlert(statuses[0].Payload, view.RegionCode, AlertBridgeUnsupported) || networkAlert(statuses[0].Payload, view.RegionCode, AlertBridgeLockHeld) {
 				view.Warnings = append(view.Warnings, WarningBridgeUnsupported)
 			}
 		}

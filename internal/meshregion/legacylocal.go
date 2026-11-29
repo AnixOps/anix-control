@@ -20,8 +20,7 @@ import (
 
 const (
 	// AlertLegacyNetworkUnmanaged is the alert on a kept local network. On a
-	// network the panel delivered it means the Agent could not read the local
-	// configuration (detail "local configuration unreadable").
+	// network the panel delivered, its reason says what it means.
 	AlertLegacyNetworkUnmanaged = "legacy_network_unmanaged"
 	// WarningLocalLegacyConfigUnreadable: the node's local legacy
 	// configuration could not be read, so nothing of it is kept or reported.
@@ -30,6 +29,12 @@ const (
 	// name of a local network the node keeps, so the Agent does not apply
 	// the panel's.
 	WarningLocalLegacyNameTaken = "local_legacy_name_taken"
+	// WarningLocalLegacyPortConflict: a network the panel delivered clashes
+	// with the port of a kept local network, so the Agent holds it.
+	WarningLocalLegacyPortConflict = "local_legacy_port_conflict"
+	// WarningLocalLegacyUnmanaged: legacy_network_unmanaged on a delivered
+	// network with no reason or one the panel does not know.
+	WarningLocalLegacyUnmanaged = "local_legacy_unmanaged"
 )
 
 var legacyLocalPattern = regexp.MustCompile(`^legacy-local(-[0-9]+)?$`)
@@ -58,8 +63,8 @@ type LocalLegacyAlert struct {
 
 // LocalLegacy is a local legacy network a node keeps, as it reported it.
 // Name is the name of the kept network (the one an administrator registers
-// it under): the reported name, else the one in the "kept" alert detail,
-// empty when neither says.
+// it under): the reported name, else the detail of the alert with the reason
+// "kept", empty when neither says.
 type LocalLegacy struct {
 	ID      string             `json:"id"`
 	Name    string             `json:"name,omitempty"`
@@ -70,73 +75,44 @@ type LocalLegacy struct {
 	Refused bool `json:"refused"`
 }
 
-// Reasons of legacy_network_unmanaged on a delivered network
-// (LocalLegacyAlert.Reason): the local configuration cannot be used, or the
-// delivered network has the name of a kept one and is held back.
+// Reasons of legacy_network_unmanaged (LocalLegacyAlert.Reason). On a
+// network the panel delivered: the local configuration cannot be used
+// (config_*), the delivered network has the name of a kept one and is held
+// back (name_taken), or it clashes with the listening port of a kept one and
+// the Agent holds it (port_conflict; the detail is the port number). On a
+// kept local entry: kernel_refused, or kept (informational; the detail is
+// the name of the kept network).
 const (
 	ReasonConfigPermission = "config_permission"
 	ReasonConfigInvalid    = "config_invalid"
 	ReasonConfigIO         = "config_io"
 	ReasonNameTaken        = "name_taken"
+	ReasonPortConflict     = "port_conflict"
+	ReasonKernelRefused    = "kernel_refused"
+	ReasonKept             = "kept"
 )
 
-// The fixed details the Agent gives legacy_network_unmanaged (and the
-// alerts of a kept local entry); matched exactly, and only when the alert
-// has no Reason. Detail is otherwise for display.
-const (
-	AgentDetailConfigPermission = "the local legacy configuration cannot be read by the Agent; run anix-agent mesh takeover as root"
-	AgentDetailConfigInvalid    = "the local legacy configuration is invalid; the legacy network is not kept"
-	AgentDetailConfigIO         = "the local legacy configuration could not be read; retrying"
-	AgentDetailNameTaken        = "a local legacy network has this name; the panel's network is not applied"
-	AgentDetailKernelRefused    = "the kernel refused the kept local legacy network; it is not applied"
-	agentDetailKeptPrefix       = "kept from the local installer configuration: legacy network "
-	agentDetailKeptSuffix       = " is not delivered by the panel"
-)
-
-// ReasonKernelRefused is the reason of the alert on a kept local entry the
-// kernel refused. The reason "kept" marks a kept entry (informational).
-const (
-	ReasonKernelRefused = "kernel_refused"
-	ReasonKept          = "kept"
-)
-
-// unmanagedKind classifies legacy_network_unmanaged on a delivered network:
-// the reason first, the Agent's fixed detail when there is none. Anything
-// else counts as an unreadable configuration, as before.
+// unmanagedKind classifies legacy_network_unmanaged on a delivered network
+// by its reason alone; the detail is for display and is never read. A
+// missing or unknown reason is WarningLocalLegacyUnmanaged.
 func unmanagedKind(alert LocalLegacyAlert) string {
 	switch alert.Reason {
 	case ReasonConfigPermission, ReasonConfigInvalid, ReasonConfigIO:
 		return WarningLocalLegacyConfigUnreadable
 	case ReasonNameTaken:
 		return WarningLocalLegacyNameTaken
-	case "":
-		if alert.Detail == AgentDetailNameTaken {
-			return WarningLocalLegacyNameTaken
-		}
+	case ReasonPortConflict:
+		return WarningLocalLegacyPortConflict
 	}
-	return WarningLocalLegacyConfigUnreadable
+	return WarningLocalLegacyUnmanaged
 }
 
-// keptName reads the name of a kept network from a kept alert. Agent #222
-// reports only the name as the detail of the reason "kept"; builds of #221
-// (no reason) report the old long form, which is matched exactly, and an
-// old long form under the reason "kept" is unwrapped too.
+// keptName is the name of a kept network when the entry has no name: the
+// detail of an alert with the reason "kept", which Agent #222 sets to the
+// name alone.
 func keptName(alert LocalLegacyAlert) string {
-	if name := keptLongFormName(alert.Detail); name != "" {
-		return name
-	}
 	if alert.Reason == ReasonKept {
 		return strings.TrimSpace(alert.Detail)
-	}
-	return ""
-}
-
-// keptLongFormName extracts the name from the old long detail.
-func keptLongFormName(detail string) string {
-	if rest, ok := strings.CutPrefix(detail, agentDetailKeptPrefix); ok {
-		if name, ok := strings.CutSuffix(rest, agentDetailKeptSuffix); ok {
-			return name
-		}
 	}
 	return ""
 }
@@ -145,8 +121,10 @@ func keptLongFormName(detail string) string {
 // (ids matching isLegacyLocalID and not in delivered, the ids the panel
 // delivers to the node), and the member warnings the delivered networks'
 // legacy_network_unmanaged alerts make: WarningLocalLegacyConfigUnreadable
-// (the local configuration cannot be used) or WarningLocalLegacyNameTaken
-// (a delivered network has the name of a kept one and is held back).
+// (the local configuration cannot be used), WarningLocalLegacyNameTaken (a
+// delivered network has the name of a kept one and is held back),
+// WarningLocalLegacyPortConflict (it clashes with the port of a kept one) or
+// WarningLocalLegacyUnmanaged (no reason, or an unknown one).
 func localLegacy(payload string, delivered map[string]bool) (items []LocalLegacy, warnings []string) {
 	items = []LocalLegacy{}
 	var shape struct {
@@ -181,10 +159,10 @@ func localLegacy(payload string, delivered map[string]bool) (items []LocalLegacy
 			item.Alerts = []LocalLegacyAlert{}
 		}
 		for _, alert := range item.Alerts {
-			if item.Name == "" && (alert.Reason == ReasonKept || alert.Reason == "") {
+			if item.Name == "" {
 				item.Name = keptName(alert)
 			}
-			if alert.Reason == ReasonKernelRefused || (alert.Reason == "" && alert.Detail == AgentDetailKernelRefused) {
+			if alert.Reason == ReasonKernelRefused {
 				item.Refused = true
 			}
 		}
