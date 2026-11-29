@@ -512,6 +512,10 @@ func legacyPrepare(t *testing.T, db *gorm.DB, production bool) {
 	}
 	// 0030_ss2022_user_keys added v4_kernel_agent_transport.protocol_revision.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_agent_transport DROP COLUMN protocol_revision").Error)
+	// 0067_agent_cert_lifetime added the node certificate lifetime columns.
+	for _, table := range []string{"v2_node", "v2_forward_node"} {
+		require.NoError(t, db.Exec("ALTER TABLE "+table+" DROP COLUMN agent_cert_lifetime_days").Error)
+	}
 	// 0043_lease_generation added v4_kernel_lease.generation.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
 	// 0062_mesh_secret_aad widened v4_kernel_node_config_status.reported_hash

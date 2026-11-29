@@ -554,6 +554,12 @@ export async function getKernelAdminNodes(params = {}) {
 // caller keeps it only as long as it shows it and never writes it anywhere.
 // Refusals: 400 invalid_request, 403 super_admin_required, 404 node_not_found,
 // 409 node_disabled / agent_pki_disabled.
+// A node's Agent certificate lifetime in days (7 to 90), for machines that are
+// offline for long periods; it takes effect at the next renewal.
+export async function setKernelAgentCertificateLifetime({ node, days }) {
+  return unwrap(await v4({ url: '/kernel/agents/certificate-lifetime', method: 'put', data: { node, days: Number(days) } }))
+}
+
 export async function rotateKernelAgentCredentials({ node, ttlSeconds, reason = '' }) {
   const data = { node }
   if (ttlSeconds) data.ttl_seconds = ttlSeconds

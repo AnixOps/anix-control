@@ -263,4 +263,8 @@
 //     decommission_state, decommission_requested_at, secret_deleted_at and
 //     decommission_nodes, the node references the confirmation of a
 //     decommissioning waits for), internal/meshregion.
+//   - 0067_agent_cert_lifetime: the Agent certificate lifetime in days an
+//     administrator chose for a node (v5_node.agent_cert_lifetime_days,
+//     v5_forward_node.agent_cert_lifetime_days; 0 is the default of 7 days,
+//     internal/agentpki).
 package migrations
