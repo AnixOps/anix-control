@@ -376,7 +376,9 @@ func TestConfigHashMAC(t *testing.T) {
 	assert.NotContains(t, mac, reported)
 	assert.Equal(t, mac, key.ConfigHashMAC(reported))
 	assert.NotEqual(t, mac, key.ConfigHashMAC(strings.Repeat("cd", 32)))
-	other, err := FromBytes(make([]byte, Size))
+	otherBytes := make([]byte, Size)
+	otherBytes[0] = 1
+	other, err := FromBytes(otherBytes)
 	require.NoError(t, err)
 	assert.NotEqual(t, mac, other.ConfigHashMAC(reported))
 }
