@@ -120,8 +120,8 @@ func TestMeshEnrollmentAPI(t *testing.T) {
 	require.NoError(t, env.db.Model(&model.OperationLog{}).Where("module = ?", "mesh").Order("id").Pluck("action", &actions).Error)
 	assert.Equal(t, []string{"mesh_region_create", "mesh_region_create", "mesh_enrollment_create", "mesh_change_approve", "mesh_device_revoke", "mesh_enrollment_create", "mesh_enrollment_delete"}, actions)
 
-	features.SetVersion("5.0.13")
-	assert.Equal(t, http.StatusNotFound, serveJSON(router, http.MethodPost, "/device/enroll", body).Code)
+	features.SetVersion("5.0.13") // stable: a release build serves it
+	assert.NotContains(t, serveJSON(router, http.MethodPost, "/device/enroll", body).Body.String(), "feature_disabled")
 }
 
 func TestMeshFullNodeAPI(t *testing.T) {

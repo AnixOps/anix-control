@@ -34,12 +34,12 @@ func TestMeshAPI(t *testing.T) {
 	router.PUT("/mesh/members/:member_id", handler.UpdateMember)
 	router.DELETE("/mesh/members/:member_id", handler.RemoveMember)
 
+	// The feature is stable: a release build serves the mesh too.
 	features.SetVersion("5.0.13")
-	response := serveJSON(router, http.MethodGet, "/mesh/regions", "")
-	assert.Equal(t, http.StatusNotFound, response.Code)
-	assert.Equal(t, "feature_disabled", errorCode(t, response))
-	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
+	response := serveJSON(router, http.MethodGet, "/mesh/regions", "")
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), "feature_disabled")
 
 	response = serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())

@@ -669,7 +669,7 @@ func TestSetup_V3CapabilitiesRequireAdminAndAreEmptyWithoutPackages(t *testing.T
 	recorder := httptest.NewRecorder()
 	r.ServeHTTP(recorder, request)
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
-	require.JSONEq(t, `{"data":[]}`, recorder.Body.String())
+	require.JSONEq(t, `{"data":["mesh"]}`, recorder.Body.String(), "no packages: only the stable mesh")
 }
 
 func TestSetupRegistersV4PluginGateway(t *testing.T) {

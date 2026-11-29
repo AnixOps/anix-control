@@ -195,15 +195,17 @@ func TestUpdateAndRemoveMember(t *testing.T) {
 	require.Empty(t, rows)
 }
 
-func TestFeatureOffHasNoMember(t *testing.T) {
+// The feature is stable: a release build gives the member too.
+func TestStableBuildHasMember(t *testing.T) {
 	db := openDB(t)
 	cn := region(t, db, "cn", "10.150.0.0/16")
 	_, err := AddNode(context.Background(), db, cn.ID, proxy(1), false, now)
 	require.NoError(t, err)
 	features.SetVersion("5.0.13")
+	t.Cleanup(func() { features.SetVersion("") })
 	doc, err := NodeMember(db, proxy(1))
 	require.NoError(t, err)
-	require.Nil(t, doc)
+	require.NotNil(t, doc)
 }
 
 func TestRecordStatusAndList(t *testing.T) {

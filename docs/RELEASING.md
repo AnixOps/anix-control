@@ -279,8 +279,8 @@ a schedule, so the Releases page holds real releases (user decision
   release first.
 - **Feature flags.** A feature still being built is registered in
   `internal/features` with the dev stage and checked with
-  `features.Enabled(name)`: it runs in dev builds only, so releases cut from
-  the same `main` keep it off. `GET /api/v4/kernel/features` lists the
+  `features.Enabled(name)`: a dev-stage feature runs in dev builds only, so
+  releases cut from the same `main` keep it off. `GET /api/v4/kernel/features` lists the
   channel and every gated feature. When the feature is done, move it to the
   stable stage; a release later, remove the entry and the checks.
 
