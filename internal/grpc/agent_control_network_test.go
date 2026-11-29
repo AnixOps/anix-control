@@ -101,6 +101,10 @@ func TestAgentControlNetworkPlanAndStatus(t *testing.T) {
 	assert.EqualValues(t, 1, plan.GetGeneration())
 	require.Len(t, plan.GetPaths(), 1)
 	require.NoError(t, network.Check(plan))
+	// The push runs in its own goroutine and counts the snapshot after the
+	// stream has carried it, so the session can read it a moment before the
+	// counter moves: wait for the counter, then check it moved by exactly one.
+	assert.Eventually(t, func() bool { return snapshotsSent(configTriggerNetwork) >= before+1 }, 5*time.Second, 5*time.Millisecond)
 	assert.Equal(t, before+1, snapshotsSent(configTriggerNetwork))
 
 	report, err := network.StatusReport(&networkv1.NetworkStatus{

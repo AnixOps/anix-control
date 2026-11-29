@@ -27,6 +27,10 @@ const (
 	euKey     = "region-plain-key-eu-0003"
 	legacyKey = "legacy-plain-key-old-0002"
 	goneKey   = "gone-plain-key-0004"
+	// protocolSecret is a protocol's "secret", which is not a mesh key. It
+	// must not contain any key above, or the no-plaintext check below would
+	// flag the untouched document.
+	protocolSecret = "protocol-credential-0005"
 )
 
 // oldLegacyForm is a legacy network key as 0059 stored it: AES-256-GCM,
@@ -69,7 +73,7 @@ func meshSecretsBefore(t *testing.T, db *gorm.DB, legacySealed string) (history 
 	}
 	withKeys, err := json.Marshal(map[string]any{"kind": "proxy", "mesh": map[string]any{"networks": networks, "region": map[string]any{"current": "cn"}}})
 	require.NoError(t, err)
-	without := `{"kind":"proxy","protocols":[{"secret":"` + cnKey + `-in-a-protocol"}]}`
+	without := meshSecretsDocumentWithoutKeys(protocolSecret)
 	for id, document := range map[int]string{1: string(withKeys), 2: without} {
 		sum := sha256.Sum256([]byte(document))
 		require.NoError(t, db.Exec(`INSERT INTO v4_kernel_node_desired_config (node_kind, node_id, revision, config_hash, format, config_json, excluded_protocols, built_at, created_at, updated_at)
@@ -181,7 +185,7 @@ func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
 		assert.Equal(t, uint64(8), first.Revision, "the hash changed: the revision grew")
 		// A configuration without network keys is not touched ("secret" of
 		// a protocol is not a mesh key).
-		before := meshSecretsDocumentWithoutKeys(cnKey)
+		before := meshSecretsDocumentWithoutKeys(protocolSecret)
 		assert.Equal(t, before, after.Desired[2].ConfigJSON)
 		assert.Equal(t, uint64(7), after.Desired[2].Revision)
 
@@ -200,7 +204,7 @@ func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
 }
 
 func meshSecretsDocumentWithoutKeys(protocolSecret string) string {
-	return `{"kind":"proxy","protocols":[{"secret":"` + protocolSecret + `-in-a-protocol"}]}`
+	return `{"kind":"proxy","protocols":[{"secret":"` + protocolSecret + `"}]}`
 }
 
 func keyID(t *testing.T) string {
