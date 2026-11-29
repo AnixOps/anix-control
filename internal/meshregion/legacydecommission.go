@@ -2,6 +2,7 @@ package meshregion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -198,10 +200,71 @@ func confirmationSet(network model.MeshLegacyNetwork) []string {
 	return refs
 }
 
+// AppliedHashMatches tells whether stored, an applied_hash of
+// v4_kernel_node_config_status (an "h1:" HMAC), is the stored form of the hash
+// row is delivered with. kernelnodeops sets it to its StoredHashMatches when it
+// is loaded (it imports this package, so it cannot be called from here). While
+// it is unset an applied hash is unknown, and the node is pending.
+var AppliedHashMatches func(row model.KernelNodeDesiredConfig, stored string) bool
+
+// nodeConfirmed tells whether the node ref has confirmed that it withdrew the
+// network. Deleting the network key cannot be undone, so every part must hold:
+//   - its latest report was received after the decommissioning was confirmed,
+//     does not list the network and shows the network of its home region
+//     running (a node that failed to apply, or that just restarted and reports
+//     no network, is not confirmed by an empty list);
+//   - its stored desired configuration has no item of the network, and the
+//     configuration the kernel verified as applied is that configuration
+//     (applied revision and hash; an unknown applied hash is not a match).
+func nodeConfirmed(db *gorm.DB, network model.MeshLegacyNetwork, ref string, status model.MeshStatus, reported bool) (bool, error) {
+	if !reported || network.DecommissionRequestedAt == nil || status.ReceivedAt.Before(*network.DecommissionRequestedAt) || reportLists(status.Payload, network) {
+		return false, nil
+	}
+	var members []model.MeshMember
+	if err := db.Where("node_ref = ? AND home = ?", ref, true).Limit(1).Find(&members).Error; err != nil {
+		return false, err
+	}
+	if len(members) == 0 {
+		return false, nil
+	}
+	var regions []model.MeshRegion
+	if err := db.Select("code").Where("id = ?", members[0].RegionID).Limit(1).Find(&regions).Error; err != nil {
+		return false, err
+	}
+	if len(regions) == 0 || !legacyRunning(status.Payload, regions[0].Code) {
+		return false, nil
+	}
+	if AppliedHashMatches == nil {
+		return false, nil
+	}
+	node, err := agentcontrol.ParseAgentNode(ref)
+	if err != nil {
+		return false, nil
+	}
+	if !db.Migrator().HasTable(&model.KernelNodeDesiredConfig{}) || !db.Migrator().HasTable(&model.KernelNodeConfigStatus{}) {
+		return false, nil
+	}
+	var desired []model.KernelNodeDesiredConfig
+	if err := db.Where("node_kind = ? AND node_id = ?", node.Kind, node.ID).Limit(1).Find(&desired).Error; err != nil || len(desired) == 0 {
+		return false, err
+	}
+	items, err := legacyItemsIn(desired[0].ConfigJSON, ref)
+	if err != nil {
+		return false, err
+	}
+	if items[network.Code] {
+		return false, nil
+	}
+	var applied []model.KernelNodeConfigStatus
+	if err := db.Where("node_kind = ? AND node_id = ?", node.Kind, node.ID).Limit(1).Find(&applied).Error; err != nil || len(applied) == 0 {
+		return false, err
+	}
+	return applied[0].AppliedRevision == desired[0].Revision && AppliedHashMatches(desired[0], applied[0].AppliedHash), nil
+}
+
 // pendingNodes answers the nodes of the confirmation set that have not
-// confirmed: one has when its latest report was received after the
-// decommissioning was confirmed and no longer lists the network. A node that
-// never reported, or reports the network still, is waited for.
+// confirmed (nodeConfirmed). A node that never reported, or reports the network
+// still, is waited for.
 func pendingNodes(db *gorm.DB, network model.MeshLegacyNetwork) ([]string, error) {
 	refs := confirmationSet(network)
 	statuses, err := statusesOf(db, refs)
@@ -210,11 +273,14 @@ func pendingNodes(db *gorm.DB, network model.MeshLegacyNetwork) ([]string, error
 	}
 	var pending []string
 	for _, ref := range refs {
-		status, ok := statuses[ref]
-		if ok && network.DecommissionRequestedAt != nil && !status.ReceivedAt.Before(*network.DecommissionRequestedAt) && !reportLists(status.Payload, network) {
-			continue
+		status, reported := statuses[ref]
+		confirmed, err := nodeConfirmed(db, network, ref, status, reported)
+		if err != nil {
+			return nil, err
 		}
-		pending = append(pending, ref)
+		if !confirmed {
+			pending = append(pending, ref)
+		}
 	}
 	sort.Strings(pending)
 	return pending, nil
@@ -223,8 +289,10 @@ func pendingNodes(db *gorm.DB, network model.MeshLegacyNetwork) ([]string, error
 // settleDecommission finishes the decommissioning of a network that is being
 // withdrawn once no node of its confirmation set is pending: the network key is
 // deleted (secret_sealed is emptied, secret_deleted_at recorded), the state
-// becomes done and the members become migrated. It answers the nodes still
-// pending, none when the network is done.
+// becomes done and the members become migrated, and the system writes the
+// operation log entry mesh_legacy_key_deleted (the legacy id, the code and the
+// nodes that confirmed; never the key). It answers the nodes still pending,
+// none when the network is done.
 func settleDecommission(ctx context.Context, db *gorm.DB, network model.MeshLegacyNetwork, now time.Time) ([]string, error) {
 	if network.DecommissionState != DecommissionWithdrawing {
 		return nil, nil
@@ -234,7 +302,9 @@ func settleDecommission(ctx context.Context, db *gorm.DB, network model.MeshLega
 	if err != nil || len(pending) > 0 {
 		return pending, err
 	}
+	deleted := false
 	err = db.Transaction(func(tx *gorm.DB) error {
+		deleted = false
 		var row model.MeshLegacyNetwork
 		if err := findLegacy(tx, network.ID, &row, true); err != nil {
 			return err
@@ -249,6 +319,18 @@ func settleDecommission(ctx context.Context, db *gorm.DB, network model.MeshLega
 		}).Error; err != nil {
 			return err
 		}
+		deleted = true
+		content, err := json.Marshal(map[string]any{"legacy_id": row.ID, "code": row.Code, "nodes": confirmationSet(row)})
+		if err != nil {
+			return err
+		}
+		legacyID := row.ID
+		if err := tx.Create(&model.OperationLog{
+			Username: "system", Action: "mesh_legacy_key_deleted", Module: "mesh", TargetType: "mesh", TargetID: &legacyID,
+			Content: string(content), Status: 1,
+		}).Error; err != nil {
+			return err
+		}
 		if !tx.Migrator().HasTable(&model.MeshLegacyMember{}) {
 			return nil
 		}
@@ -258,7 +340,9 @@ func settleDecommission(ctx context.Context, db *gorm.DB, network model.MeshLega
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("mesh: a legacy network is decommissioned and its network key is deleted", "code", network.Code)
+	if deleted {
+		slog.Info("mesh: a legacy network is decommissioned and its network key is deleted", "code", network.Code)
+	}
 	return nil, nil
 }
 
@@ -505,6 +589,69 @@ func DecommissionLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, now ti
 		return nil
 	})
 	return row, err
+}
+
+// DropDecommissionNodes removes nodes from the confirmation set of a network
+// that is being withdrawn: an administrator stops waiting for them (a node that
+// is gone for good would hold the decommissioning forever). Every node listed
+// must be pending now (ErrConflict names the first that is not); when no node
+// is left pending the network key is deleted at once, like after a report. The
+// dropped node may still run the network until it next applies a configuration.
+// It answers the nodes dropped.
+func DropDecommissionNodes(ctx context.Context, db *gorm.DB, id uint, refs []string, now time.Time) (model.MeshLegacyNetwork, []string, error) {
+	var row model.MeshLegacyNetwork
+	var dropped []string
+	seen := map[string]bool{}
+	for _, ref := range refs {
+		if ref = strings.TrimSpace(ref); ref != "" && !seen[ref] {
+			seen[ref] = true
+			dropped = append(dropped, ref)
+		}
+	}
+	if len(dropped) == 0 {
+		return row, nil, invalid("node_refs: at least one node is expected")
+	}
+	sort.Strings(dropped)
+	err := change(ctx, db, func(tx *gorm.DB) error {
+		if err := lockAddressPlan(tx); err != nil {
+			return err
+		}
+		if err := findLegacy(tx, id, &row, true); err != nil {
+			return err
+		}
+		switch row.DecommissionState {
+		case DecommissionDone:
+			return fmt.Errorf("%w: the legacy network %q is decommissioned", ErrDecommissionDone, row.Code)
+		case DecommissionWithdrawing:
+		default:
+			return conflict("the legacy network %q is not being decommissioned", row.Code)
+		}
+		pending, err := pendingNodes(tx, row)
+		if err != nil {
+			return err
+		}
+		for _, ref := range dropped {
+			if !contains(pending, ref) {
+				return conflict("%s is not waited for by the decommissioning of the legacy network %q", ref, row.Code)
+			}
+		}
+		var kept []string
+		for _, ref := range confirmationSet(row) {
+			if !seen[ref] {
+				kept = append(kept, ref)
+			}
+		}
+		row.DecommissionNodes = strings.Join(kept, ",")
+		return tx.Model(&model.MeshLegacyNetwork{}).Where("id = ?", id).Updates(map[string]any{"decommission_nodes": row.DecommissionNodes, "updated_at": now}).Error
+	})
+	if err != nil {
+		return row, nil, err
+	}
+	// The remaining nodes may all have confirmed already.
+	if _, err := settleDecommission(ctx, db, row, now); err != nil {
+		return row, dropped, err
+	}
+	return row, dropped, nil
 }
 
 // CancelLegacyDecommission cancels a decommissioning that is being withdrawn:

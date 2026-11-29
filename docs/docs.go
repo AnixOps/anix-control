@@ -7154,7 +7154,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "decommission_state (empty, withdrawing or done), the conditions ([{code, met}]: bridges_present, bridges_reporting, no_members_remaining, statistics_complete) with met, ready_since (when they began to hold without a break; a bridge that misses a report clears it), ready_at (24 hours later) and ready (that time has come: the panel only says so, an administrator confirms), recent_members (the addresses seen in the last 30 days with their node, source and times), offline_nodes (nodes of the delivery set, bridges and delivered members, whose latest report is not fresh) and, while withdrawing, pending_nodes (the nodes of the confirmation set that have not reported without the network yet). Asking evaluates the conditions and applies the reports received so far. 404 not_found for a network that does not exist.",
+                "description": "decommission_state (empty, withdrawing or done), the conditions ([{code, met}]: bridges_present, bridges_reporting, no_members_remaining, statistics_complete) with met, ready_since (when they began to hold without a break; a bridge that misses a report clears it), ready_at (24 hours later) and ready (that time has come: the panel only says so, an administrator confirms), recent_members (the addresses seen in the last 30 days with their node, source and times), offline_nodes (nodes of the delivery set, bridges and delivered members, whose latest report is not fresh) and, while withdrawing, pending_nodes (the nodes of the confirmation set that have not confirmed yet: a node confirms when its latest report, received after the confirmation, does not list the network and shows the network of its home region running, its stored desired configuration has no item of the network, and the configuration it applied is that configuration). Asking evaluates the conditions and applies the reports received so far. 404 not_found for a network that does not exist.",
                 "produces": [
                     "application/json"
                 ],
@@ -7186,7 +7186,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Body {\"confirm\": true}. The conditions must have held for 24 hours (409 legacy_decommission_not_ready; 409 legacy_decommissioning when it is being withdrawn already, 409 legacy_decommission_done when it is done). The state becomes withdrawing: from the next build the network is delivered to nobody (bridges and members) and no region network advertises its ranges; the bridge and member rows stay. Every node leaves the network and its Agent records it as withdrawn, so it does not merge a local item back. The network key is deleted only after every bridge and every member that was delivered at confirmation reports without the network; until then the decommissioning can be cancelled. While it is withdrawing or done, a bridge, a member, a migration out and a new key or port are refused (409 legacy_decommissioning). Audited (module mesh, action mesh_legacy_decommission; never the key).",
+                "description": "Body {\"confirm\": true}. The conditions must have held for 24 hours (409 legacy_decommission_not_ready; 409 legacy_decommissioning when it is being withdrawn already, 409 legacy_decommission_done when it is done). The state becomes withdrawing: from the next build the network is delivered to nobody (bridges and members) and no region network advertises its ranges; the bridge and member rows stay. Every node leaves the network and its Agent records it as withdrawn, so it does not merge a local item back. The network key is deleted only after every bridge and every member that was delivered at confirmation has confirmed (a report without the network that shows its home region network running, and an applied configuration that is its current desired configuration without the network), and the deletion is written to the operation log by the system (action mesh_legacy_key_deleted: legacy id, code and the nodes; never the key); nodes that will never confirm are dropped with the drop-nodes route; until then the decommissioning can be cancelled. While it is withdrawing or done, a bridge, a member, a migration out and a new key or port are refused (409 legacy_decommissioning). Audited (module mesh, action mesh_legacy_decommission; never the key).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7247,6 +7247,52 @@ const docTemplate = `{
                         "name": "legacy_id",
                         "in": "path",
                         "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/drop-nodes": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Body {\"node_refs\": [\"proxy-3\", ...], \"confirm\": true}. Only while the state is withdrawing: the listed nodes leave the confirmation set (decommission_nodes), so the panel no longer waits for them; then the decommissioning is settled at once, and when no node is left pending the network key is deleted and the state becomes done, which cannot be undone. The dropped node may still run the network until it next applies a configuration, and the panel no longer waits for it. 400 invalid_request when confirm is not true or node_refs is empty, 409 legacy_decommission_done when it is done, 409 mesh_conflict when it is not being decommissioned or a listed node is not pending now (the answer names it). Answers the decommissioning as the read does. Audited per node (module mesh, action mesh_legacy_decommission_drop_node; never the key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Stop waiting for nodes of a decommissioning",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_refs, confirm",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.LegacyDropNodesRequest"
+                        }
                     }
                 ],
                 "responses": {
@@ -11079,6 +11125,20 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.LegacyDropNodesRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                },
+                "node_refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "handler.abortAgentUpgradeRequest": {
             "type": "object",
             "properties": {
@@ -12459,6 +12519,10 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "state": {
+                    "type": "string"
+                },
+                "unmanaged_reason": {
+                    "description": "UnmanagedReason: while the member is replacing, why the Agent does not\nend it (the reason of the legacy_network_unmanaged alert on the network's\nitem: name_taken, port_conflict, kept, config_permission, config_invalid\nor config_io); empty otherwise.",
                     "type": "string"
                 }
             }

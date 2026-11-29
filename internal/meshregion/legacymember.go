@@ -118,6 +118,11 @@ type LegacyMemberView struct {
 	// Reported: the node's latest report still lists the network (an item
 	// with the network's code, or a local one with its name).
 	Reported bool `json:"reported"`
+	// UnmanagedReason: while the member is replacing, why the Agent does not
+	// end it (the reason of the legacy_network_unmanaged alert on the network's
+	// item: name_taken, port_conflict, kept, config_permission, config_invalid
+	// or config_io); empty otherwise.
+	UnmanagedReason string `json:"unmanaged_reason"`
 }
 
 // LegacyMigrateResult is the outcome for one node of a migration out.
@@ -161,6 +166,32 @@ type reportedNet struct {
 	Peers   []struct {
 		Address string `json:"address"`
 	} `json:"peers"`
+	Alerts []struct {
+		Code   string `json:"code"`
+		Reason string `json:"reason"`
+	} `json:"alerts"`
+}
+
+// unmanagedReason answers the reason of the legacy_network_unmanaged alert the
+// node's report carries on the item of the network (the one the panel
+// delivers), when it is one the panel knows: why a replacement does not end
+// (name_taken, port_conflict, kept, config_*). Empty when there is none.
+func unmanagedReason(payload string, network model.MeshLegacyNetwork) string {
+	for _, item := range reportedNets(payload) {
+		if item.ID != network.Code {
+			continue
+		}
+		for _, alert := range item.Alerts {
+			if alert.Code != AlertLegacyNetworkUnmanaged {
+				continue
+			}
+			switch alert.Reason {
+			case ReasonConfigPermission, ReasonConfigInvalid, ReasonConfigIO, ReasonNameTaken, ReasonPortConflict, ReasonKept:
+				return alert.Reason
+			}
+		}
+	}
+	return ""
 }
 
 func reportedNets(payload string) []reportedNet {
@@ -675,6 +706,9 @@ func ListLegacyMembers(ctx context.Context, db *gorm.DB, id uint) ([]LegacyMembe
 		}
 		view := LegacyMemberView{MeshLegacyMember: row, NodeName: info.name, RegionID: homes[row.NodeRef], RegionCode: codes[homes[row.NodeRef]],
 			Platform: platforms[row.NodeRef], Reported: reportLists(payloads[row.NodeRef], network)}
+		if row.State == MemberMigratingOut && row.Phase != nil && *row.Phase == PhaseReplacing {
+			view.UnmanagedReason = unmanagedReason(payloads[row.NodeRef], network)
+		}
 		answer = append(answer, view)
 	}
 	return answer, nil

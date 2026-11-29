@@ -752,6 +752,7 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		v4.GET("/kernel/mesh/legacy-networks/:legacy_id/decommission", mesh.GetMeshLegacyDecommission)
 		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission", mesh.DecommissionMeshLegacyNetwork)
 		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission/cancel", mesh.CancelMeshLegacyDecommission)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission/drop-nodes", mesh.DropMeshLegacyDecommissionNodes)
 		v4.GET("/kernel/mesh/nodes/:node_ref/local-legacy", mesh.ListMeshLocalLegacy)
 		v4.POST("/kernel/mesh/nodes/:node_ref/local-legacy", mesh.AddMeshLocalLegacy)
 		v4.DELETE("/kernel/mesh/nodes/:node_ref/local-legacy/:local_legacy_id", mesh.RemoveMeshLocalLegacy)

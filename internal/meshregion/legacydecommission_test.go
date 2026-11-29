@@ -2,6 +2,7 @@ package meshregion
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -360,7 +361,9 @@ func TestLegacyDecommissionFlow(t *testing.T) {
 	require.ErrorIs(t, err, ErrDecommissioning)
 
 	// A report received before the confirmation does not confirm; one that still
-	// lists the network does not; one that does not, after it, does.
+	// lists the network does not; one that does not, after it, confirms only
+	// with the applied configuration (below).
+	ldProof(t)
 	lmReport(t, db, "proxy-3", lmRegionOnly, t0.Add(-time.Second))
 	view, err := LegacyDecommissionOf(ctx, db, row.ID, t0.Add(time.Second))
 	require.NoError(t, err)
@@ -368,20 +371,35 @@ func TestLegacyDecommissionFlow(t *testing.T) {
 	require.Len(t, view.PendingNodes, 2)
 	ldRecord(t, db, 1, lmRunning, t0.Add(time.Minute))
 	require.Equal(t, DecommissionWithdrawing, ldNet(t, db, row.ID).DecommissionState)
+	// A report without the network is not enough: proxy-1 has not applied the
+	// configuration without the network (nothing is known of what it applied).
 	ldRecord(t, db, 1, lmRegionOnly, t0.Add(2*time.Minute))
 	view, err = LegacyDecommissionOf(ctx, db, row.ID, t0.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.Len(t, view.PendingNodes, 2)
+	ldApplied(t, db, 1, 4, false)
+	ldRecord(t, db, 1, lmRegionOnly, t0.Add(2*time.Minute+30*time.Second))
+	view, err = LegacyDecommissionOf(ctx, db, row.ID, t0.Add(3*time.Minute))
 	require.NoError(t, err)
 	require.Len(t, view.PendingNodes, 1)
 	require.Equal(t, "proxy-3", view.PendingNodes[0].NodeRef)
 	require.Equal(t, "bridge", view.PendingNodes[0].Role)
 	require.NotEmpty(t, ldNet(t, db, row.ID).SecretSealed, "one node has not confirmed")
 
+	ldApplied(t, db, 3, 4, false)
 	ldRecord(t, db, 3, lmRegionOnly, t0.Add(3*time.Minute))
 	done := ldNet(t, db, row.ID)
 	require.Equal(t, DecommissionDone, done.DecommissionState)
 	require.Empty(t, done.SecretSealed, "the key is deleted")
 	require.NotNil(t, done.SecretDeletedAt)
 	require.True(t, done.SecretDeletedAt.Equal(t0.Add(3*time.Minute)))
+	logs := ldKeyLogs(t, db)
+	require.Len(t, logs, 1)
+	require.Equal(t, "system", logs[0].Username)
+	require.Nil(t, logs[0].UserID)
+	require.Contains(t, logs[0].Content, `"code":"old"`)
+	require.Contains(t, logs[0].Content, `"nodes":["proxy-1","proxy-3"]`)
+	require.NotContains(t, logs[0].Content, legacySecret)
 
 	// Done: no cancel, no key or port, no hold or warning for the deleted key,
 	// the nodes still build.
@@ -404,6 +422,218 @@ func TestLegacyDecommissionFlow(t *testing.T) {
 	require.Zero(t, count)
 	require.NoError(t, db.Model(&model.MeshLegacySeen{}).Count(&count).Error)
 	require.Zero(t, count)
+}
+
+// ldProof makes the stored form of an applied hash "h1:" and the stored hash of
+// the desired configuration (kernelnodeops compares the HMAC of the wire hash;
+// this package cannot import it, so the test stands in for it).
+func ldProof(t *testing.T) {
+	t.Helper()
+	previous := AppliedHashMatches
+	AppliedHashMatches = func(row model.KernelNodeDesiredConfig, stored string) bool { return stored == "h1:"+row.ConfigHash }
+	t.Cleanup(func() { AppliedHashMatches = previous })
+}
+
+// ldDesired stores the desired configuration of proxy node, revision rev, with
+// or without the legacy item "old".
+func ldDesired(t *testing.T, db *gorm.DB, node uint32, rev uint64, withItem bool) model.KernelNodeDesiredConfig {
+	t.Helper()
+	networks := []any{map[string]any{"id": "cn", "kind": KindManaged}}
+	if withItem {
+		networks = append(networks, map[string]any{"id": "old", "kind": KindLegacy})
+	}
+	encoded, err := json.Marshal(map[string]any{"kind": "proxy", "mesh": map[string]any{"networks": networks}})
+	require.NoError(t, err)
+	require.NoError(t, db.Where("node_kind = ? AND node_id = ?", "proxy", node).Delete(&model.KernelNodeDesiredConfig{}).Error)
+	row := model.KernelNodeDesiredConfig{NodeKind: "proxy", NodeID: uint64(node), Revision: rev, ConfigHash: fmt.Sprintf("hash-%d-%d-%t", node, rev, withItem),
+		Format: "f", ConfigJSON: string(encoded), BuiltAt: now, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, db.Create(&row).Error)
+	return row
+}
+
+// ldApplied stores the desired configuration of the node (revision rev, with or
+// without the item) and an applied status that names it.
+func ldApplied(t *testing.T, db *gorm.DB, node uint32, rev uint64, withItem bool) {
+	t.Helper()
+	row := ldDesired(t, db, node, rev, withItem)
+	ldStatus(t, db, node, row.Revision, "h1:"+row.ConfigHash)
+}
+
+// ldStatus stores the configuration status of the node: what the kernel
+// verified as applied.
+func ldStatus(t *testing.T, db *gorm.DB, node uint32, rev uint64, hash string) {
+	t.Helper()
+	require.NoError(t, db.Where("node_kind = ? AND node_id = ?", "proxy", node).Delete(&model.KernelNodeConfigStatus{}).Error)
+	require.NoError(t, db.Create(&model.KernelNodeConfigStatus{NodeKind: "proxy", NodeID: uint64(node), SessionID: "s", Verdict: "applied",
+		ReportedAt: now, AppliedRevision: rev, AppliedHash: hash, CreatedAt: now, UpdatedAt: now}).Error)
+}
+
+func ldKeyLogs(t *testing.T, db *gorm.DB) []model.OperationLog {
+	t.Helper()
+	var logs []model.OperationLog
+	require.NoError(t, db.Where("action = ?", "mesh_legacy_key_deleted").Order("id").Find(&logs).Error)
+	return logs
+}
+
+// M1 of the audit of PR-B2: deleting the key cannot be undone, so a report
+// without the network is not enough. The node must show its home region network
+// running, have a desired configuration without the item, and have applied that
+// very configuration.
+func TestLegacyDecommissionNeedsAppliedProof(t *testing.T) {
+	ctx := context.Background()
+	// begin confirms the decommissioning of the network (one bridge, proxy-1) at
+	// now and answers it.
+	begin := func(t *testing.T) (*gorm.DB, model.MeshLegacyNetwork) {
+		db, row, _ := lmEnv(t)
+		ldProof(t)
+		ldReady(t, db, row.ID, now, "proxy-1")
+		_, err := DecommissionLegacyNetwork(ctx, db, row.ID, now)
+		require.NoError(t, err)
+		return db, row
+	}
+	kept := func(t *testing.T, db *gorm.DB, row model.MeshLegacyNetwork) {
+		t.Helper()
+		stored := ldNet(t, db, row.ID)
+		require.Equal(t, DecommissionWithdrawing, stored.DecommissionState)
+		require.NotEmpty(t, stored.SecretSealed, "the key is kept")
+		require.Empty(t, ldKeyLogs(t, db))
+		view, err := LegacyDecommissionOf(ctx, db, row.ID, now.Add(2*time.Minute))
+		require.NoError(t, err)
+		require.Len(t, view.PendingNodes, 1)
+	}
+	after := now.Add(time.Minute)
+
+	t.Run("region network not running", func(t *testing.T) {
+		db, row := begin(t)
+		ldApplied(t, db, 1, 4, false)
+		ldRecord(t, db, 1, `{"networks":[{"id":"cn","running":false}]}`, after)
+		kept(t, db, row)
+		ldRecord(t, db, 1, `{"networks":[{"id":"eu","running":true}]}`, after.Add(time.Second))
+		kept(t, db, row)
+	})
+	t.Run("fresh restart reports no networks", func(t *testing.T) {
+		db, row := begin(t)
+		ldApplied(t, db, 1, 4, false)
+		ldRecord(t, db, 1, `{"networks":[]}`, after)
+		kept(t, db, row)
+		ldRecord(t, db, 1, `{}`, after.Add(time.Second))
+		kept(t, db, row)
+	})
+	t.Run("applied hash differs from the desired one", func(t *testing.T) {
+		db, row := begin(t)
+		desired := ldDesired(t, db, 1, 4, false)
+		ldStatus(t, db, 1, desired.Revision, "h1:another")
+		ldRecord(t, db, 1, lmRegionOnly, after)
+		kept(t, db, row)
+		ldStatus(t, db, 1, desired.Revision, desired.ConfigHash) // not a stored (h1:) hash
+		ldRecord(t, db, 1, lmRegionOnly, after.Add(time.Second))
+		kept(t, db, row)
+		ldStatus(t, db, 1, desired.Revision-1, "h1:"+desired.ConfigHash) // an older revision
+		ldRecord(t, db, 1, lmRegionOnly, after.Add(2*time.Second))
+		kept(t, db, row)
+	})
+	t.Run("desired configuration still has the item", func(t *testing.T) {
+		db, row := begin(t)
+		ldApplied(t, db, 1, 4, true)
+		ldRecord(t, db, 1, lmRegionOnly, after)
+		kept(t, db, row)
+	})
+	t.Run("unknown applied configuration", func(t *testing.T) {
+		db, row := begin(t)
+		ldRecord(t, db, 1, lmRegionOnly, after)
+		kept(t, db, row) // no desired configuration, no status
+		ldDesired(t, db, 1, 4, false)
+		ldRecord(t, db, 1, lmRegionOnly, after.Add(time.Second))
+		kept(t, db, row) // no status
+		ldApplied(t, db, 1, 4, false)
+		AppliedHashMatches = nil
+		ldRecord(t, db, 1, lmRegionOnly, after.Add(2*time.Second))
+		kept(t, db, row) // nothing to compare the hash with
+	})
+	t.Run("everything holds", func(t *testing.T) {
+		db, row := begin(t)
+		ldApplied(t, db, 1, 4, false)
+		ldRecord(t, db, 1, lmRegionOnly, after)
+		stored := ldNet(t, db, row.ID)
+		require.Equal(t, DecommissionDone, stored.DecommissionState)
+		require.Empty(t, stored.SecretSealed)
+		logs := ldKeyLogs(t, db)
+		require.Len(t, logs, 1)
+		require.Equal(t, row.ID, *logs[0].TargetID)
+		require.Equal(t, "mesh", logs[0].Module)
+		require.JSONEq(t, fmt.Sprintf(`{"legacy_id":%d,"code":"old","nodes":["proxy-1"]}`, row.ID), logs[0].Content)
+		// A later report does not write it again.
+		ldRecord(t, db, 1, lmRegionOnly, after.Add(time.Minute))
+		require.Len(t, ldKeyLogs(t, db), 1)
+	})
+}
+
+// M2 of the audit of PR-B2: an administrator stops waiting for nodes that never
+// confirm.
+func TestLegacyDropDecommissionNodes(t *testing.T) {
+	db, row, _ := lmEnv(t)
+	ctx := context.Background()
+	ldProof(t)
+	_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-3", Address: "10.126.0.6"}, now)
+	require.NoError(t, err)
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-3"}, now)
+	require.ErrorIs(t, err, ErrConflict, "not being decommissioned")
+	ldReady(t, db, row.ID, now, "proxy-1", "proxy-3")
+	_, err = DecommissionLegacyNetwork(ctx, db, row.ID, now)
+	require.NoError(t, err)
+
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, nil, now)
+	require.ErrorIs(t, err, ErrInvalid)
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-2"}, now)
+	require.ErrorIs(t, err, ErrConflict, "not in the confirmation set")
+	require.Contains(t, err.Error(), "proxy-2")
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-3", "proxy-2"}, now)
+	require.ErrorIs(t, err, ErrConflict)
+	require.Equal(t, "proxy-1,proxy-3", ldNet(t, db, row.ID).DecommissionNodes, "all or none")
+	_, _, err = DropDecommissionNodes(ctx, db, 999, []string{"proxy-3"}, now)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	// proxy-1 confirms; proxy-3 is gone. Dropping proxy-3 settles at once.
+	ldApplied(t, db, 1, 4, false)
+	ldRecord(t, db, 1, lmRegionOnly, now.Add(time.Minute))
+	require.Equal(t, DecommissionWithdrawing, ldNet(t, db, row.ID).DecommissionState)
+	// A node that has confirmed is not pending, so it is not dropped.
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-1"}, now.Add(time.Minute))
+	require.ErrorIs(t, err, ErrConflict)
+	updated, dropped, err := DropDecommissionNodes(ctx, db, row.ID, []string{" proxy-3", "proxy-3"}, now.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, []string{"proxy-3"}, dropped)
+	require.Equal(t, "proxy-1", updated.DecommissionNodes)
+	stored := ldNet(t, db, row.ID)
+	require.Equal(t, DecommissionDone, stored.DecommissionState)
+	require.Empty(t, stored.SecretSealed)
+	require.Len(t, ldKeyLogs(t, db), 1)
+	_, _, err = DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-1"}, now)
+	require.ErrorIs(t, err, ErrDecommissionDone)
+}
+
+// Dropping a node while another is still pending keeps the key.
+func TestLegacyDropKeepsTheKeyWhileANodeIsPending(t *testing.T) {
+	db, row, _ := lmEnv(t)
+	ctx := context.Background()
+	ldProof(t)
+	_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-3", Address: "10.126.0.6"}, now)
+	require.NoError(t, err)
+	ldReady(t, db, row.ID, now, "proxy-1", "proxy-3")
+	_, err = DecommissionLegacyNetwork(ctx, db, row.ID, now)
+	require.NoError(t, err)
+	_, dropped, err := DropDecommissionNodes(ctx, db, row.ID, []string{"proxy-3"}, now.Add(time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, []string{"proxy-3"}, dropped)
+	stored := ldNet(t, db, row.ID)
+	require.Equal(t, DecommissionWithdrawing, stored.DecommissionState)
+	require.Equal(t, "proxy-1", stored.DecommissionNodes)
+	require.NotEmpty(t, stored.SecretSealed)
+	require.Empty(t, ldKeyLogs(t, db))
+	view, err := LegacyDecommissionOf(ctx, db, row.ID, now.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.Len(t, view.PendingNodes, 1)
+	require.Equal(t, "proxy-1", view.PendingNodes[0].NodeRef)
 }
 
 func ldBridgeIDs(t *testing.T, db *gorm.DB, id uint) []uint {
@@ -646,6 +876,36 @@ func TestLegacyCancelReplace(t *testing.T) {
 	_, err := MigrateOutLegacyMembers(ctx, db, row.ID, []LegacyMemberInput{{NodeRef: "proxy-2"}, {NodeRef: "proxy-3"}}, now)
 	require.NoError(t, err)
 	require.Equal(t, PhaseReplacing, *lmRow(t, db, row.ID, "proxy-2").Phase)
+
+	// L1 of the audit of PR-B2: a replacing member shows why the Agent does not end
+	// the replacement (the reason of the alert on the panel item); another reason
+	// and a member that does not replace show none.
+	reasonOf := func(ref string) string {
+		members, err := ListLegacyMembers(ctx, db, row.ID)
+		require.NoError(t, err)
+		for _, member := range members {
+			if member.NodeRef == ref {
+				return member.UnmanagedReason
+			}
+		}
+		t.Fatalf("%s is no member", ref)
+		return ""
+	}
+	require.Empty(t, reasonOf("proxy-2"))
+	withAlert := func(reason string) string {
+		return `{` + keepFeature + `,"networks":[{"id":"cn","running":true},{"id":"old","running":true,"alerts":[{"code":"legacy_network_unmanaged","reason":"` + reason + `"}]},` +
+			`{"id":"legacy-local","name":"Old Net ","running":true,"address":"10.126.0.12/16"}]}`
+	}
+	lmReport(t, db, "proxy-2", withAlert("name_taken"), now)
+	require.Equal(t, "name_taken", reasonOf("proxy-2"))
+	lmReport(t, db, "proxy-2", withAlert("port_conflict"), now)
+	require.Equal(t, "port_conflict", reasonOf("proxy-2"))
+	lmReport(t, db, "proxy-2", withAlert("something_new"), now)
+	require.Empty(t, reasonOf("proxy-2"), "an unknown reason is not passed on")
+	lmReport(t, db, "proxy-3", withAlert("name_taken"), now)
+	require.Empty(t, reasonOf("proxy-3"), "a member that does not replace shows none")
+	lmReport(t, db, "proxy-2", lmKept, now)
+	lmReport(t, db, "proxy-3", lmRunning, now)
 
 	// A member that is migrating out in the ordinary way is not cancelled, and
 	// nothing of a failed batch is kept.

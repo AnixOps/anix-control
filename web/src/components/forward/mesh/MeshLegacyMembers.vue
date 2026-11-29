@@ -40,6 +40,7 @@
           <span class="mesh-cell">
             <UiBadge :tone="stateTone(row)" :label="stateLabel(row)" :data-testid="`mesh-legacy-member-state-${row.node_ref}`" />
             <span v-if="row.phase === 'replacing'" class="mesh-muted">{{ t('meshAddr.legacy.members.replacing') }}</span>
+            <span v-if="replaceReason(row)" class="mesh-error" data-testid="mesh-legacy-member-reason">{{ replaceReason(row) }}</span>
             <UiButton v-if="canCancelReplace(row)" size="sm" :disabled="busy" :data-testid="`mesh-legacy-member-cancel-replace-${row.node_ref}`" @click="cancelReplace(row)">{{ t('meshAddr.legacy.members.cancelReplace') }}</UiButton>
           </span>
         </template>
@@ -264,6 +265,9 @@ async function replaceStart() {
   }
   await confirmMigrateOut([replaceNode.value], replaceAddress.value.trim())
 }
+
+// Why the Agent does not end a replacement: the reason of its alert on the panel item.
+const replaceReason = row => (row.phase === 'replacing' && row.unmanaged_reason && te(`meshAddr.legacy.members.replaceReasons.${row.unmanaged_reason}`) ? t(`meshAddr.legacy.members.replaceReasons.${row.unmanaged_reason}`) : '')
 
 // Only a member that is migrating out in the replacing phase can be taken back;
 // the item is delivered the whole time, so nothing is withdrawn.

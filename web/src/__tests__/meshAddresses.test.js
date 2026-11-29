@@ -32,6 +32,7 @@ const api = vi.hoisted(() => ({
   getKernelMeshLegacyDecommission: vi.fn(),
   decommissionKernelMeshLegacyNetwork: vi.fn(),
   cancelKernelMeshLegacyDecommission: vi.fn(),
+  dropKernelMeshLegacyDecommissionNodes: vi.fn(),
   listKernelMeshPaths: vi.fn(),
   saveKernelMeshPath: vi.fn(),
   deleteKernelMeshPath: vi.fn()
@@ -765,6 +766,18 @@ describe('mesh addresses', () => {
       wrapper.unmount()
     })
 
+    it('says why a replacement does not end, from the reason of the Agent alert', async () => {
+      const { wrapper } = await openMembers([
+        memberRow({ id: 2, node_ref: 'proxy-2', node_name: 'home', address: '10.126.0.8', state: 'migrating_out', phase: 'replacing', unmanaged_reason: 'name_taken' }),
+        memberRow({ id: 3, node_ref: 'proxy-4', node_name: 'extra', address: '10.126.0.9', state: 'migrating_out', phase: 'replacing', unmanaged_reason: 'something_new' }),
+        memberRow({ id: 4, node_ref: 'proxy-5', node_name: 'plain', address: '10.126.0.10', state: 'active', unmanaged_reason: 'name_taken' })
+      ])
+      const reasons = [...document.querySelectorAll('[data-testid="mesh-legacy-member-reason"]')].map(node => node.textContent)
+      expect(reasons).toHaveLength(1)
+      expect(reasons[0]).toContain('同名网络')
+      wrapper.unmount()
+    })
+
     it('offers no member change while the network is being decommissioned', async () => {
       api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork({ decommission_state: 'withdrawing' })])
       api.listKernelMeshLegacyMembers.mockResolvedValue([])
@@ -909,6 +922,71 @@ describe('mesh addresses', () => {
       expect(confirms.last().message).toContain('24 小时重新计时')
       expect(api.cancelKernelMeshLegacyDecommission).toHaveBeenCalledWith(1)
       wrapper.unmount()
+    })
+
+    describe('stopping to wait for nodes', () => {
+      const withdrawing = () => decommissionBody({
+        decommission_state: 'withdrawing',
+        conditions: [],
+        pending_nodes: [
+          { node_ref: 'proxy-1', node_name: 'edge', role: 'bridge', last_report_at: null },
+          { node_ref: 'proxy-3', node_name: 'far', role: 'member', last_report_at: null }
+        ]
+      })
+      const drop = testid => document.querySelector(`[data-testid="${testid}"]`)
+
+      it('drops one node after a dangerous confirmation that states what follows', async () => {
+        const confirms = answerConfirms(false)
+        api.dropKernelMeshLegacyDecommissionNodes.mockResolvedValue({})
+        const wrapper = await openProgress(progressBody(), withdrawing(), { decommission_state: 'withdrawing' })
+        expect(drop('mesh-legacy-pending-drop-selected').disabled).toBe(true)
+        drop('mesh-legacy-pending-drop-proxy-3').click()
+        await flushPromises()
+        expect(confirms.last().tone).toBe('danger')
+        for (const part of ['不再等待', 'far', '密钥会立即删除', '无法再恢复', '下次应用新配置']) expect(confirms.last().message).toContain(part)
+        expect(api.dropKernelMeshLegacyDecommissionNodes).not.toHaveBeenCalled()
+        confirms.answer(true)
+        drop('mesh-legacy-pending-drop-proxy-3').click()
+        await flushPromises()
+        expect(api.dropKernelMeshLegacyDecommissionNodes).toHaveBeenCalledWith(1, ['proxy-3'])
+        expect(wrapper.emitted().changed).toBeTruthy()
+        wrapper.unmount()
+      })
+
+      it('drops the selected nodes together', async () => {
+        const confirms = answerConfirms(true)
+        api.dropKernelMeshLegacyDecommissionNodes.mockResolvedValue({})
+        const wrapper = await openProgress(progressBody(), withdrawing(), { decommission_state: 'withdrawing' })
+        for (const ref of ['proxy-1', 'proxy-3']) {
+          drop(`mesh-legacy-pending-select-${ref}`).click()
+          await flushPromises()
+        }
+        const selected = drop('mesh-legacy-pending-drop-selected')
+        expect(selected.disabled).toBe(false)
+        expect(selected.textContent).toContain('2')
+        selected.click()
+        await flushPromises()
+        expect(confirms.last().title).toContain('2')
+        expect(api.dropKernelMeshLegacyDecommissionNodes).toHaveBeenCalledWith(1, ['proxy-1', 'proxy-3'])
+        wrapper.unmount()
+      })
+
+      it('words a refusal and shows the real state again', async () => {
+        const confirms = answerConfirms(true)
+        api.dropKernelMeshLegacyDecommissionNodes.mockRejectedValue({ response: { status: 409, data: { error: { code: 'mesh_conflict', message: 'proxy-3 is not waited for' } } } })
+        const wrapper = await openProgress(progressBody(), withdrawing(), { decommission_state: 'withdrawing' })
+        const loads = api.getKernelMeshLegacyDecommission.mock.calls.length
+        drop('mesh-legacy-pending-drop-proxy-3').click()
+        await flushPromises()
+        expect(confirms.errors.at(-1).message).toContain('列表已刷新')
+        expect(confirms.errors.at(-1).message).toContain('proxy-3 is not waited for')
+        expect(api.getKernelMeshLegacyDecommission.mock.calls.length).toBeGreaterThan(loads)
+        api.dropKernelMeshLegacyDecommissionNodes.mockRejectedValue({ response: { status: 409, data: { error: { code: 'legacy_decommission_done', message: 'server text' } } } })
+        drop('mesh-legacy-pending-drop-proxy-1').click()
+        await flushPromises()
+        expect(confirms.errors.at(-1).message).toBe('该旧网络已下线且密钥已删除，无法回退。')
+        wrapper.unmount()
+      })
     })
 
     it('says when the network is decommissioned, and allows the deletion only then', async () => {

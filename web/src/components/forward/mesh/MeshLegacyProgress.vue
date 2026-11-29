@@ -56,8 +56,20 @@
           <h4 class="mesh-subtitle">{{ t('meshAddr.legacy.decommission.pending') }}</h4>
           <p v-if="!(decommission.pending_nodes || []).length" class="mesh-muted">{{ t('meshAddr.legacy.decommission.pendingEmpty') }}</p>
           <ul v-else class="mesh-conditions" data-testid="mesh-legacy-decommission-pending">
-            <li v-for="node in decommission.pending_nodes" :key="node.node_ref">{{ node.node_name || node.node_ref }} <span class="mesh-muted mesh-mono">{{ node.node_ref }} · {{ t(`meshAddr.legacy.decommission.role.${node.role}`) }}</span></li>
+            <li v-for="node in decommission.pending_nodes" :key="node.node_ref">
+              <UiCheckbox
+                :model-value="dropSelected.includes(node.node_ref)"
+                :aria-label="t('meshAddr.legacy.decommission.selectNode', { name: node.node_name || node.node_ref })"
+                :data-testid="`mesh-legacy-pending-select-${node.node_ref}`"
+                @update:model-value="checked => toggleDrop(node.node_ref, checked)"
+              />
+              {{ node.node_name || node.node_ref }} <span class="mesh-muted mesh-mono">{{ node.node_ref }} · {{ t(`meshAddr.legacy.decommission.role.${node.role}`) }}</span>
+              <UiButton size="sm" :disabled="busy" :data-testid="`mesh-legacy-pending-drop-${node.node_ref}`" @click="dropNodes([node])">{{ t('meshAddr.legacy.decommission.drop') }}</UiButton>
+            </li>
           </ul>
+          <div v-if="(decommission.pending_nodes || []).length">
+            <UiButton :disabled="!dropSelected.length || busy" data-testid="mesh-legacy-pending-drop-selected" @click="dropNodes(selectedPending)">{{ t('meshAddr.legacy.decommission.dropSelected', { count: dropSelected.length }) }}</UiButton>
+          </div>
           <div>
             <UiButton :icon="Undo2" :disabled="busy" data-testid="mesh-legacy-decommission-cancel" @click="cancelDecommission">{{ t('meshAddr.legacy.decommission.cancel') }}</UiButton>
           </div>
@@ -82,9 +94,9 @@
 // shows it; confirming is the administrator's, and says what follows.
 import { computed, ref, watch } from 'vue'
 import { PowerOff, Undo2 } from '@lucide/vue'
-import { UiBadge, UiButton, UiDataTable, UiSheet, useConfirm, useFormat, useToast } from '@/ui'
+import { UiBadge, UiButton, UiCheckbox, UiDataTable, UiSheet, useConfirm, useFormat, useToast } from '@/ui'
 import { useAppI18n } from '@/composables/useAppI18n'
-import { cancelKernelMeshLegacyDecommission, decommissionKernelMeshLegacyNetwork, getKernelMeshLegacyDecommission, getKernelMeshLegacyProgress } from '@/api/kernel'
+import { cancelKernelMeshLegacyDecommission, decommissionKernelMeshLegacyNetwork, dropKernelMeshLegacyDecommissionNodes, getKernelMeshLegacyDecommission, getKernelMeshLegacyProgress } from '@/api/kernel'
 import { meshErrorMessage, meshErrorText } from '../meshModel'
 
 const props = defineProps({
@@ -102,6 +114,8 @@ const decommission = ref(null)
 const loadError = ref('')
 const error = ref('')
 const busy = ref(false)
+// The pending nodes ticked to stop waiting for.
+const dropSelected = ref([])
 
 const itemColumns = computed(() => [
   { key: 'address', label: t('meshAddr.legacy.progress.address'), primary: true },
@@ -126,6 +140,8 @@ async function load() {
     const [counted, state] = await Promise.all([getKernelMeshLegacyProgress(props.network.id), getKernelMeshLegacyDecommission(props.network.id)])
     progress.value = counted
     decommission.value = state
+    const pending = (state?.pending_nodes || []).map(node => node.node_ref)
+    dropSelected.value = dropSelected.value.filter(ref => pending.includes(ref))
   } catch (e) {
     loadError.value = meshErrorMessage(e)
   }
@@ -136,6 +152,7 @@ watch(() => props.network?.id, id => {
   decommission.value = null
   loadError.value = ''
   error.value = ''
+  dropSelected.value = []
   if (id) load()
 }, { immediate: true })
 
@@ -167,6 +184,41 @@ async function startDecommission() {
         busy.value = false
       }
       toast.success(t('meshAddr.legacy.decommission.requested'))
+      await load()
+      emit('changed')
+    }
+  })
+}
+
+const selectedPending = computed(() => (decommission.value?.pending_nodes || []).filter(node => dropSelected.value.includes(node.node_ref)))
+
+const toggleDrop = (ref, checked) => {
+  dropSelected.value = checked ? [...new Set([...dropSelected.value, ref])] : dropSelected.value.filter(item => item !== ref)
+}
+
+// The panel stops waiting for the nodes: if no node is left pending the key is
+// deleted and the network cannot be restored, so the dialog says so.
+async function dropNodes(nodes) {
+  if (busy.value || !nodes.length) return
+  const refs = nodes.map(node => node.node_ref)
+  await confirm({
+    title: t('meshAddr.legacy.decommission.dropTitle', { count: refs.length }),
+    message: t('meshAddr.legacy.decommission.dropMessage', { nodes: nodes.map(node => node.node_name || node.node_ref).join(', ') }),
+    confirmLabel: t('meshAddr.legacy.decommission.dropConfirm'),
+    tone: 'danger',
+    onConfirm: async () => {
+      busy.value = true
+      try {
+        await dropKernelMeshLegacyDecommissionNodes(props.network.id, refs)
+      } catch (e) {
+        // A node that is not pending any more, or a decommissioning that is done: show the real state.
+        await load()
+        const code = e?.response?.data?.error?.code
+        throw new Error(code === 'mesh_conflict' ? t('meshAddr.legacy.decommission.dropConflict', { message: meshErrorMessage(e) }) : meshErrorText(e, t, te))
+      } finally {
+        busy.value = false
+      }
+      toast.success(t('meshAddr.legacy.decommission.dropped'))
       await load()
       emit('changed')
     }

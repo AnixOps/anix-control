@@ -1298,6 +1298,13 @@ func storedLegacyItems(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 	if len(rows) == 0 {
 		return found, nil
 	}
+	return legacyItemsIn(rows[0].ConfigJSON, nodeRef)
+}
+
+// legacyItemsIn answers the ids of the legacy network items in the mesh member
+// of a stored desired configuration document.
+func legacyItemsIn(configJSON, nodeRef string) (map[string]bool, error) {
+	found := map[string]bool{}
 	var document struct {
 		Mesh struct {
 			Networks []struct {
@@ -1306,7 +1313,7 @@ func storedLegacyItems(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 			} `json:"networks"`
 		} `json:"mesh"`
 	}
-	if err := json.Unmarshal([]byte(rows[0].ConfigJSON), &document); err != nil {
+	if err := json.Unmarshal([]byte(configJSON), &document); err != nil {
 		return nil, fmt.Errorf("the stored desired configuration of %s cannot be read: %w", nodeRef, err)
 	}
 	for _, network := range document.Mesh.Networks {

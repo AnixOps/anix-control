@@ -362,7 +362,7 @@ func TestMeshLegacyDecommissionAPI(t *testing.T) {
 		}
 	})
 	env := newDiagnosticsEnv(t)
-	require.NoError(t, env.db.AutoMigrate(append(model.MeshModels(), &model.KernelNodeDesiredConfig{})...))
+	require.NoError(t, env.db.AutoMigrate(append(model.MeshModels(), &model.KernelNodeDesiredConfig{}, &model.KernelNodeConfigStatus{})...))
 	require.NoError(t, env.db.Create(&[]model.ForwardNode{
 		{ID: 6, Name: "relay-6", Host: "192.0.2.6", Port: 22, Enabled: true},
 	}).Error)
@@ -383,6 +383,7 @@ func TestMeshLegacyDecommissionAPI(t *testing.T) {
 	router.GET("/mesh/legacy-networks/:legacy_id/decommission", handler.GetMeshLegacyDecommission)
 	router.POST("/mesh/legacy-networks/:legacy_id/decommission", handler.DecommissionMeshLegacyNetwork)
 	router.POST("/mesh/legacy-networks/:legacy_id/decommission/cancel", handler.CancelMeshLegacyDecommission)
+	router.POST("/mesh/legacy-networks/:legacy_id/decommission/drop-nodes", handler.DropMeshLegacyDecommissionNodes)
 
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
@@ -474,14 +475,34 @@ func TestMeshLegacyDecommissionAPI(t *testing.T) {
 		assert.Equal(t, http.StatusConflict, response.Code, request.path)
 		assert.Equal(t, "legacy_decommissioning", errorCode(t, response), request.path)
 	}
+	// Stopping to wait for a node: confirm is required, the node must be pending.
+	drop := base + "/decommission/drop-nodes"
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-5"]}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-5"],"confirm":false}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, drop, `{"node_refs":[],"confirm":true}`)))
+	response = serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-6"],"confirm":true}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "mesh_conflict", errorCode(t, response), "a node that is not waited for")
+	assert.Contains(t, response.Body.String(), "forward-6")
 	response = serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &view))
 	assert.Empty(t, view.State)
+	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-5"],"confirm":true}`)), "not withdrawing")
+	require.NoError(t, env.db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", network.ID).UpdateColumns(map[string]any{
+		"ready_since": now.Add(-25 * time.Hour), "ready_checked_at": now.Add(-time.Minute)}).Error)
+	response = serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":true}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	response = serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-5"],"confirm":true}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), "secret")
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &view))
+	assert.Equal(t, meshregion.DecommissionDone, view.State, "no node is left to wait for: the key is deleted")
+	assert.Empty(t, view.PendingNodes)
+	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, drop, `{"node_refs":["forward-5"],"confirm":true}`)))
+	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")))
 
 	// Done: no cancel, no second decommissioning.
-	require.NoError(t, env.db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", network.ID).Update("decommission_state", meshregion.DecommissionDone).Error)
-	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")))
 	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":true}`)))
 
 	var logs []model.OperationLog
@@ -492,5 +513,10 @@ func TestMeshLegacyDecommissionAPI(t *testing.T) {
 		assert.NotContains(t, entry.Content, secret)
 		assert.NotContains(t, entry.Content, "secret")
 	}
-	assert.Equal(t, []string{"mesh_legacy_decommission", "mesh_legacy_decommission_cancel"}, actions)
+	assert.Equal(t, []string{"mesh_legacy_decommission", "mesh_legacy_decommission_cancel", "mesh_legacy_decommission", "mesh_legacy_decommission_drop_node"}, actions)
+	var system model.OperationLog
+	require.NoError(t, env.db.Where("action = ?", "mesh_legacy_key_deleted").First(&system).Error, "the system wrote the key deletion")
+	assert.Nil(t, system.UserID)
+	assert.NotContains(t, system.Content, secret)
+	assert.NotContains(t, system.Content, "secret")
 }

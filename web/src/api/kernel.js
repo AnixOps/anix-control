@@ -1033,6 +1033,12 @@ export async function cancelKernelMeshLegacyDecommission(id) {
   return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission', 'cancel'), method: 'post' }))
 }
 
+// Stops waiting for nodes of the confirmation set (the key is deleted when none
+// is left pending; the nodes may still run the network).
+export async function dropKernelMeshLegacyDecommissionNodes(id, nodeRefs) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission', 'drop-nodes'), method: 'post', data: { node_refs: nodeRefs, confirm: true } }))
+}
+
 // Custom paths: for one source member (node:<node>, device:<id> of a full
 // node), the path to a peer (node:<node>, device:<id>) or to a subnet
 // (CIDR) through 1 to 6 waypoints in order. The source never changes.
