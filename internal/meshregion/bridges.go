@@ -934,9 +934,17 @@ func saveBridge(tx *gorm.DB, id uint, input BridgeInput, now time.Time) (model.M
 	}
 	row.Interface, row.Routes, row.Allow, row.UpdatedAt = iface, strings.Join(list, ","), strings.Join(allow, ","), now
 	if id == 0 {
-		return row, tx.Create(&row).Error
+		err = tx.Create(&row).Error
+	} else {
+		err = saveExisting(tx, &row, "bridge")
 	}
-	return row, saveExisting(tx, &row, "bridge")
+	if err != nil {
+		return row, err
+	}
+	// The routes count against the node's prefixes in its home network
+	// (the kernel refuses more than maxRoutePrefixes): counted after the
+	// write, in the same transaction.
+	return row, checkRoutePrefixes(tx, row.NodeRef)
 }
 
 // CreateBridge makes a node of the mesh an external network bridge of its

@@ -85,7 +85,7 @@ import { Pencil, Plus, Trash2 } from '@lucide/vue'
 import { UiBadge, UiButton, UiCheckbox, UiDataTable, UiSection, UiSelect, UiSheet, UiTextarea, UiTextField, useConfirm, useToast } from '@/ui'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { deleteKernelMeshBridge, listKernelMeshBridges, listKernelMeshDevices, listKernelMeshHostGroups, saveKernelMeshBridge } from '@/api/kernel'
-import { meshErrorMessage } from '../meshModel'
+import { meshErrorMessage, meshErrorText } from '../meshModel'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
@@ -94,7 +94,7 @@ const props = defineProps({
   members: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['changed'])
-const { t } = useAppI18n()
+const { t, te } = useAppI18n()
 const toast = useToast()
 const confirm = useConfirm()
 
@@ -184,7 +184,7 @@ async function save() {
     await load()
     emit('changed')
   } catch (e) {
-    saveError.value = meshErrorMessage(e)
+    saveError.value = meshErrorText(e, t, te)
   } finally {
     saving.value = false
   }

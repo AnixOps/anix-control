@@ -5926,7 +5926,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:\u003cnode\u003e, device:\u003cid\u003e or host_group:\u003cid\u003e). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create).",
+                "description": "node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:\u003cnode\u003e, device:\u003cid\u003e or host_group:\u003cid\u003e). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5965,7 +5965,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update).",
+                "description": "Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6113,7 +6113,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of).",
+                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6816,7 +6816,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6855,7 +6855,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6995,7 +6995,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7070,7 +7070,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7528,7 +7528,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7913,7 +7913,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7952,7 +7952,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -8073,7 +8073,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],

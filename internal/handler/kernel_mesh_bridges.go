@@ -44,7 +44,7 @@ func (h *MeshHandler) ListMeshBridges(c *gin.Context) {
 
 // CreateMeshBridge godoc
 // @Summary Make a node an external network bridge
-// @Description node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:<node>, device:<id> or host_group:<id>). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create).
+// @Description node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:<node>, device:<id> or host_group:<id>). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -73,7 +73,7 @@ func (h *MeshHandler) CreateMeshBridge(c *gin.Context) {
 
 // UpdateMeshBridge godoc
 // @Summary Change an external network bridge
-// @Description Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update).
+// @Description Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
