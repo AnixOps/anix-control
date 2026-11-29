@@ -94,8 +94,11 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 		document[network.NodeConfigMember] = member
 	}
 	// The intranet mesh networks of the node's regions
-	// (internal/meshregion), only when it is in an enabled one.
-	mesh, err := meshregion.NodeMember(db, node)
+	// (internal/meshregion), only when it is in an enabled one. A node held
+	// for a local legacy network keeps the member of its stored configuration
+	// byte for byte (the other members are built as usual); it is never given
+	// an empty "networks" or a document without a member it had.
+	mesh, err := meshregion.DesiredMesh(db, node)
 	if err != nil {
 		return nil, err
 	}

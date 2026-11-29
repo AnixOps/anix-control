@@ -43,8 +43,12 @@ type Settings struct {
 	PreferredRegionID uint `json:"preferred_region_id"`
 	// ResponderPort is the UDP port of the border nodes' probe responders
 	// (appendix D.9.3), DefaultResponderPort until saved.
-	ResponderPort int        `json:"responder_port"`
-	UpdatedAt     *time.Time `json:"updated_at"`
+	ResponderPort int `json:"responder_port"`
+	// TransitionPort is the port of the region network at a node that keeps
+	// a local legacy network on the region port, and of the peers that point
+	// to it (R3), DefaultTransitionPort until saved.
+	TransitionPort int        `json:"transition_port"`
+	UpdatedAt      *time.Time `json:"updated_at"`
 	// Warnings: WarningSharedAddressSpace when the host group supernet
 	// lies in 100.64.0.0/10; WarningNameSuffixInvalid when the saved
 	// suffix breaks the rule of checkSuffix.
@@ -145,7 +149,7 @@ func isPrivate(prefix netip.Prefix) bool {
 }
 
 func defaultSettings() Settings {
-	return Settings{NameSuffix: DefaultNameSuffix, HostGroupSupernet: DefaultHostGroupSupernet, HostGroupPrefix: DefaultHostGroupPrefix, ReservedRanges: []string{}, ResponderPort: DefaultResponderPort}
+	return Settings{NameSuffix: DefaultNameSuffix, HostGroupSupernet: DefaultHostGroupSupernet, HostGroupPrefix: DefaultHostGroupPrefix, ReservedRanges: []string{}, ResponderPort: DefaultResponderPort, TransitionPort: DefaultTransitionPort}
 }
 
 // loadSettings answers the saved settings, or the defaults.
@@ -158,9 +162,12 @@ func loadSettings(tx *gorm.DB) (Settings, error) {
 		return withWarnings(defaultSettings()), nil
 	}
 	row := rows[0]
-	settings := Settings{NameSuffix: row.NameSuffix, HostGroupSupernet: row.HostGroupSupernet, HostGroupPrefix: row.HostGroupPrefix, ReservedRanges: []string{}, ResponderPort: DefaultResponderPort, UpdatedAt: &row.UpdatedAt}
+	settings := Settings{NameSuffix: row.NameSuffix, HostGroupSupernet: row.HostGroupSupernet, HostGroupPrefix: row.HostGroupPrefix, ReservedRanges: []string{}, ResponderPort: DefaultResponderPort, TransitionPort: DefaultTransitionPort, UpdatedAt: &row.UpdatedAt}
 	if row.ResponderPort != nil && *row.ResponderPort > 0 && *row.ResponderPort <= 65535 {
 		settings.ResponderPort = *row.ResponderPort
+	}
+	if row.TransitionPort != nil && *row.TransitionPort >= minLegacyListenPort && *row.TransitionPort <= maxLegacyListenPort {
+		settings.TransitionPort = *row.TransitionPort
 	}
 	for _, raw := range strings.Split(row.ReservedRanges, ",") {
 		if raw = strings.TrimSpace(raw); raw != "" {
@@ -197,6 +204,11 @@ type SettingsInput struct {
 	// responders, 1 to 65535 other than the network port; 0 for the
 	// default.
 	ResponderPort int `json:"responder_port"`
+	// TransitionPort is the port of the region network at a node that keeps
+	// a local legacy network on the region port: 1024 to 65535, not the
+	// network port, the responder port or the port of a legacy network; 0
+	// for the default.
+	TransitionPort int `json:"transition_port"`
 }
 
 // SaveSettings changes the global settings. The supernet and the segment
@@ -244,6 +256,20 @@ func SaveSettings(ctx context.Context, db *gorm.DB, input SettingsInput, now tim
 	var savedPort *int
 	if port != DefaultResponderPort {
 		savedPort = &port
+	}
+	transition := input.TransitionPort
+	if transition == 0 {
+		transition = DefaultTransitionPort
+	}
+	if transition < minLegacyListenPort || transition > maxLegacyListenPort || transition == Port {
+		return Settings{}, invalid("transition_port: %d to %d, not %d (the network port); 0 for %d", minLegacyListenPort, maxLegacyListenPort, Port, DefaultTransitionPort)
+	}
+	if transition == port {
+		return Settings{}, invalid("transition_port: not %d (the responder port)", port)
+	}
+	var savedTransition *int
+	if transition != DefaultTransitionPort {
+		savedTransition = &transition
 	}
 	var answer Settings
 	err = change(ctx, db, func(tx *gorm.DB) error {
@@ -311,15 +337,26 @@ func SaveSettings(ctx context.Context, db *gorm.DB, input SettingsInput, now tim
 		if listening > 0 {
 			return conflict("responder_port: a legacy network listens on %d", port)
 		}
+		if transition != current.TransitionPort {
+			if err := checkTransitionPortOnNodes(tx, transition); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&model.MeshLegacyNetwork{}).Where("listen_port = ?", transition).Count(&listening).Error; err != nil {
+			return err
+		}
+		if listening > 0 {
+			return conflict("transition_port: a legacy network listens on %d", transition)
+		}
 		for _, raw := range reserved {
 			if err := checkFullNodeSubnets(tx, "reserved_ranges", netip.MustParsePrefix(raw)); err != nil {
 				return err
 			}
 		}
-		row := model.MeshSettings{ID: settingsID, NameSuffix: suffix, HostGroupSupernet: supernet.String(), HostGroupPrefix: input.HostGroupPrefix, ReservedRanges: strings.Join(reserved, ","), PreferredRegionID: preferred, ResponderPort: savedPort, UpdatedAt: now}
+		row := model.MeshSettings{ID: settingsID, NameSuffix: suffix, HostGroupSupernet: supernet.String(), HostGroupPrefix: input.HostGroupPrefix, ReservedRanges: strings.Join(reserved, ","), PreferredRegionID: preferred, ResponderPort: savedPort, TransitionPort: savedTransition, UpdatedAt: now}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"name_suffix", "host_group_supernet", "host_group_prefix", "reserved_ranges", "preferred_region_id", "responder_port", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"name_suffix", "host_group_supernet", "host_group_prefix", "reserved_ranges", "preferred_region_id", "responder_port", "transition_port", "updated_at"}),
 		}).Create(&row).Error; err != nil {
 			return err
 		}

@@ -116,7 +116,7 @@ func TestLegacyNetworkValidation(t *testing.T) {
 		"legacy cidr": func(in *LegacyInput) { in.Code = "other"; in.Name = "Another"; in.CIDR = "10.126.0.0/16" },
 	} {
 		input := legacyInput()
-		input.ListenPort = 11012
+		input.ListenPort = 11022
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -395,7 +395,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 	input.Code, input.Name, input.CIDR, input.Subnets = "foo", "x", "10.140.0.0/16", nil
 	input.Name = "mesh-ap"
 	input.Code = "bar"
-	input.ListenPort = 11012
+	input.ListenPort = 11022
 	_, err = CreateLegacyNetwork(ctx, db, input, now)
 	require.NoError(t, err)
 	_, err = CreateRegion(ctx, db, RegionInput{Code: "ap", Name: "x", CIDR: "10.141.0.0/16"}, now)
@@ -420,7 +420,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 		},
 	} {
 		input := legacyInput()
-		input.ListenPort = 11012
+		input.ListenPort = 11022
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -673,7 +673,7 @@ func TestLegacyReservedCodes(t *testing.T) {
 		_, err := CreateRegion(ctx, db, RegionInput{Code: code, Name: "x", CIDR: "10.160.0.0/16"}, now)
 		require.ErrorIs(t, err, ErrInvalid, "region "+code)
 		input := legacyInput()
-		input.Code, input.Name, input.CIDR, input.ListenPort = code, "Other", "10.131.0.0/16", 11012
+		input.Code, input.Name, input.CIDR, input.ListenPort = code, "Other", "10.131.0.0/16", 11022
 		_, err = CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrInvalid, "legacy "+code)
 		// Updates are checked too: the legacy code never changes, so a
@@ -716,7 +716,7 @@ func TestLegacySubnetOverlapBothOrders(t *testing.T) {
 	require.NoError(t, err)
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24"}, now)
 	require.NoError(t, err)
-	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11012, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
+	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11022, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
 	require.NoError(t, create("a2", "10.130.0.0/16", 11023, "172.20.0.0/16"))
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24", "172.20.5.0/24"}, now)
 	require.ErrorIs(t, err, ErrConflict, "subnets first, F inside them")
@@ -1174,20 +1174,50 @@ func TestLegacyListenPortAgainstTheNodesPorts(t *testing.T) {
 }
 
 func TestSuggestLegacyListenPort(t *testing.T) {
-	require.Equal(t, 11011, SuggestLegacyListenPort(nil, DefaultResponderPort))
-	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011}, DefaultResponderPort), "11012 transition, 11013 responder")
-	require.Equal(t, 11015, SuggestLegacyListenPort([]int{11011, 11014}, DefaultResponderPort))
-	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011, 11012}, DefaultResponderPort))
-	require.Equal(t, 11011, SuggestLegacyListenPort([]int{11010}, DefaultResponderPort), "11010 is skipped whether used or not")
-	// A saved responder port is skipped as well as the default one.
-	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011, 11014}, 11015))
+	const responder, transition = DefaultResponderPort, DefaultTransitionPort
+	require.Equal(t, 11011, SuggestLegacyListenPort(nil, responder, transition, nil))
+	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011}, responder, transition, nil), "11012 transition, 11013 responder")
+	require.Equal(t, 11015, SuggestLegacyListenPort([]int{11011, 11014}, responder, transition, nil))
+	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011, 11012}, responder, transition, nil))
+	require.Equal(t, 11011, SuggestLegacyListenPort([]int{11010}, responder, transition, nil), "11010 is skipped whether used or not")
+	// Saved responder and transition ports are skipped as well as the default ones.
+	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011, 11014}, 11015, transition, nil))
+	require.Equal(t, 11017, SuggestLegacyListenPort([]int{11011, 11014}, 11015, 11016, nil))
+	// So is every other port the bridge nodes listen on.
+	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011}, responder, transition, []int{11014, 11015}))
 	require.Equal(t, 0, SuggestLegacyListenPort(func() []int {
 		all := make([]int, 0, 65535-11011+1)
 		for port := 11011; port <= 65535; port++ {
 			all = append(all, port)
 		}
 		return all
-	}(), DefaultResponderPort))
+	}(), responder, transition, nil))
+}
+
+// The suggestion of the database: the saved legacy ports, the saved responder
+// and transition ports and what the bridge nodes listen on.
+func TestSuggestListenPortOfTheDatabase(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	port, err := SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11011, port)
+	row := newLegacy(t, db)
+	_, err = AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-1", Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.NodeProtocol{NodeID: 1, Name: "vless-in", Type: model.ProtocolVLESS, Port: 11014, Enable: 1}).Error)
+	port, err = SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11015, port, "11011 and 11012 to 11014 are taken: 11011 by the network, 11012 and 11013 reserved, 11014 by the node")
+	save := baseSettings()
+	save.TransitionPort, save.ResponderPort = 11015, 11016
+	_, err = SaveSettings(ctx, db, save, now)
+	require.NoError(t, err)
+	port, err = SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11017, port)
 }
 
 func ptr(s string) *string { return &s }

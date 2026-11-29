@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/networkmodel"
 	"gorm.io/gorm"
@@ -578,6 +579,15 @@ func freePort(tx *gorm.DB, exitNodeID uint) (int, error) {
 	}
 	for _, p := range ports {
 		used[p] = true
+	}
+	// The ports the mesh uses on the node: a legacy network it bridges and
+	// the transition port.
+	meshPorts, err := meshregion.MeshPorts(tx, fmt.Sprintf("proxy-%d", exitNodeID))
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range meshPorts {
+		used[p.Port] = true
 	}
 	for port := PortFirst; port <= PortLast; port++ {
 		if !used[port] {

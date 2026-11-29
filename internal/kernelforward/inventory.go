@@ -15,6 +15,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	forwardv1 "github.com/AnixOps/anix-control/sdk/api/forward/v1"
 	"github.com/AnixOps/anix-control/sdk/forward/validate"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
@@ -311,6 +312,15 @@ func loadInventory(tx *gorm.DB) (inventory, error) {
 			own = append(own, protocolPorts[row.NodeID]...)
 		default:
 			continue
+		}
+		// The ports the mesh uses on the node (a legacy network it bridges,
+		// the transition port): hops are not planned on them.
+		meshPorts, err := meshregion.MeshPorts(tx, row.NodeRef)
+		if err != nil {
+			return inventory{}, fmt.Errorf("kernel forward: load mesh ports: %w", err)
+		}
+		for _, port := range meshPorts {
+			own = append(own, portOf(port.Port)...)
 		}
 		info, extra := nodeInfo(row, host)
 		inv.nodes = append(inv.nodes, info)

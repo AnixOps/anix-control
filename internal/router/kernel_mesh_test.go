@@ -29,6 +29,9 @@ func TestKernelMeshRoutesAreAdminOnly(t *testing.T) {
 		{http.MethodPost, "/api/v4/kernel/mesh/enrollments"},
 		{http.MethodPost, "/api/v4/kernel/mesh/regions/1/rotate-secret"},
 		{http.MethodPost, "/api/v4/kernel/mesh/devices/1/revoke"},
+		{http.MethodGet, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy"},
+		{http.MethodPost, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy"},
+		{http.MethodDelete, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy/1"},
 	} {
 		for token, want := range map[string]int{"": http.StatusUnauthorized, user: http.StatusForbidden} {
 			request := httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))

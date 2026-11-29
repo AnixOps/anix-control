@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -166,6 +167,15 @@ func Open(ctx context.Context, db *gorm.DB, nodeID uint, request Request, now ti
 		}
 		if protocols > 0 {
 			return fmt.Errorf("%w: a protocol of the node listens on %d", ErrPortTaken, row.Port)
+		}
+		// The mesh's ports on the node: a legacy network it bridges listens
+		// on its port, and the transition port is the mesh's.
+		use, err := meshregion.MeshPortUse(tx, fmt.Sprintf("proxy-%d", nodeID), row.Port)
+		if err != nil {
+			return err
+		}
+		if use != "" {
+			return fmt.Errorf("%w: %s listens on %d", ErrPortTaken, use, row.Port)
 		}
 		if err := tx.Create(&row).Error; err != nil {
 			return err

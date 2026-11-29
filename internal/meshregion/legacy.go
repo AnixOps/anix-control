@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -45,10 +44,9 @@ const (
 	minLegacyListenPort     = 1024
 	maxLegacyListenPort     = 65535
 	DefaultLegacyListenPort = 11011
-	// DefaultTransitionPort is the port of the region network while a node
-	// still keeps a local network of the previous implementation on the
-	// region port. It is a constant until the setting exists; a suggested
-	// legacy port keeps off it.
+	// DefaultTransitionPort is the default of the transition port setting:
+	// the port of the region network while a node still keeps a local
+	// network of the previous implementation on the region port (R3).
 	DefaultTransitionPort = 11012
 	// minBridgesPerRegion is the number of online bridge nodes a legacy
 	// network needs in each region.
@@ -85,6 +83,12 @@ const (
 	// node nor the system recorded when it joined says what it runs. The
 	// network item is delivered all the same.
 	WarningLegacyBridgePlatformUnknown = "legacy_bridge_platform_unknown"
+	// WarningLegacyPortConflict: the network's listen port is also used on
+	// a bridge node by something else the panel knows (port_conflicts says
+	// what and where). It covers a port the migration of the first release
+	// assigned, and a port another feature took after the bridge was
+	// designated. The item is delivered all the same.
+	WarningLegacyPortConflict = "legacy_port_conflict"
 )
 
 // legacyCiphers are the encryption modes a legacy network may use.
@@ -105,8 +109,8 @@ type LegacyInput struct {
 	Peers      []string `json:"peers"`
 	// ListenPort is the port of the legacy item at the bridge nodes and of
 	// the peers that point to the network's other bridge nodes: 1024 to
-	// 65535, not the region network port or the responder port, unique among
-	// the legacy networks. Required.
+	// 65535, not the region network port, the transition port or the
+	// responder port, unique among the legacy networks. Required.
 	ListenPort int `json:"listen_port"`
 }
 
@@ -160,6 +164,15 @@ type LegacyBridgeAlert struct {
 	Total      int    `json:"total"`
 }
 
+// LegacyPortConflict is a use of the legacy network's listen port by
+// something else on one of its bridge nodes.
+type LegacyPortConflict struct {
+	NodeRef string `json:"node_ref"`
+	Port    int    `json:"port"`
+	// Use names what else listens on the port.
+	Use string `json:"use"`
+}
+
 // LegacyNetworkView is a legacy network with its bridges. The network key
 // is never part of it.
 type LegacyNetworkView struct {
@@ -172,8 +185,12 @@ type LegacyNetworkView struct {
 	// than two online, or the one without a region when there is no bridge.
 	BridgeAlerts []LegacyBridgeAlert `json:"bridge_alerts"`
 	// Warnings (network level): WarningLegacySecretUnavailable,
-	// WarningLegacyBridgeAddressConflict.
+	// WarningLegacyBridgeAddressConflict, WarningLegacyPortConflict, the
+	// platform warnings.
 	Warnings []string `json:"warnings"`
+	// PortConflicts: the stored listen_port against the other known
+	// listening ports of each bridge node (see nodeListenPorts).
+	PortConflicts []LegacyPortConflict `json:"port_conflicts"`
 }
 
 // parsePeer reads a legacy peer, host:port with a domain name or an IP
@@ -223,11 +240,8 @@ func normalizeLegacy(input *LegacyInput, create bool) (netip.Prefix, []string, [
 	if input.ListenPort == Port {
 		return none, nil, nil, invalid("listen_port: not %d (the region network port)", Port)
 	}
-	if n := len(input.Name); n == 0 || n > 64 {
-		return none, nil, nil, invalid("name: 1 to 64 bytes")
-	}
-	if strings.IndexFunc(input.Name, unicode.IsControl) >= 0 {
-		return none, nil, nil, invalid("name: no control characters")
+	if err := checkLegacyName(input.Name); err != nil {
+		return none, nil, nil, err
 	}
 	if create && input.Secret == "" {
 		return none, nil, nil, invalid("secret: the network key is required")
@@ -343,7 +357,8 @@ func checkLegacyOverlap(tx *gorm.DB, field string, ranges ...netip.Prefix) error
 	return nil
 }
 
-// checkLegacyPort refuses a listen port that is the responder port, or that
+// checkLegacyPort refuses a listen port that is the responder port or the
+// transition port, or that
 // another legacy network (not id) has: one node may bridge several legacy
 // networks, so the ports differ across all of them.
 func checkLegacyPort(tx *gorm.DB, id uint, port int) error {
@@ -353,6 +368,9 @@ func checkLegacyPort(tx *gorm.DB, id uint, port int) error {
 	}
 	if port == settings.ResponderPort {
 		return invalid("listen_port: not %d (the responder port)", port)
+	}
+	if port == settings.TransitionPort {
+		return invalid("listen_port: not %d (the transition port)", port)
 	}
 	var count int64
 	if err := tx.Model(&model.MeshLegacyNetwork{}).Where("id <> ? AND listen_port = ?", id, port).Count(&count).Error; err != nil {
@@ -916,7 +934,7 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 	answer := make([]LegacyNetworkView, 0, len(rows))
 	for _, row := range rows {
 		view := LegacyNetworkView{MeshLegacyNetwork: row, Subnets: splitSubnets(row.Subnets), Peers: splitSubnets(row.Peers),
-			Bridges: []LegacyBridgeView{}, BridgesByRegion: []LegacyRegionBridges{}, BridgeAlerts: []LegacyBridgeAlert{}, Warnings: []string{}}
+			Bridges: []LegacyBridgeView{}, BridgesByRegion: []LegacyRegionBridges{}, BridgeAlerts: []LegacyBridgeAlert{}, Warnings: []string{}, PortConflicts: []LegacyPortConflict{}}
 		perRegion := map[uint]*LegacyRegionBridges{}
 		for _, bridge := range bridges {
 			if bridge.LegacyNetworkID != row.ID {
@@ -1001,6 +1019,20 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 		}
 		if unknown {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnknown)
+		}
+		for _, bridge := range view.Bridges {
+			uses, err := nodeListenPorts(db, bridge.NodeRef)
+			if err != nil {
+				return nil, err
+			}
+			for _, use := range uses {
+				if use.Port == row.ListenPort {
+					view.PortConflicts = append(view.PortConflicts, LegacyPortConflict{NodeRef: bridge.NodeRef, Port: use.Port, Use: use.Use})
+				}
+			}
+		}
+		if len(view.PortConflicts) > 0 {
+			view.Warnings = append(view.Warnings, WarningLegacyPortConflict)
 		}
 		if legacyAddressConflict(row, view.Bridges, statusOf, now) {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgeAddressConflict)

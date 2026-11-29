@@ -695,6 +695,14 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	if err := db.Where("region_id = ? AND (home = ? OR boundary = ?)", region.ID, false, true).Order("id ASC").Find(&boundaries).Error; err != nil {
 		return nil, nil, err
 	}
+	peerRefs := make([]string, 0, len(boundaries))
+	for _, peer := range boundaries {
+		peerRefs = append(peerRefs, peer.NodeRef)
+	}
+	ports, err := regionPorts(db, peerRefs)
+	if err != nil {
+		return nil, nil, err
+	}
 	peers := []map[string]any{}
 	for _, peer := range boundaries {
 		info, err := lookupNode(db, peer.NodeRef)
@@ -702,7 +710,7 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 			return nil, nil, err
 		}
 		if info.host != "" {
-			peers = append(peers, map[string]any{"server": info.host, "port": Port, "transport": "tcp"})
+			peers = append(peers, map[string]any{"server": info.host, "port": ports[peer.NodeRef], "transport": "tcp"})
 		}
 	}
 	dns, err := dnsSection(db)

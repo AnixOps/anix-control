@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,19 +130,19 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 	assert.Equal(t, 0, alert.Online)
 	assert.Equal(t, 1, alert.Total)
 
-	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","secure_mode":true,"cipher":"aes-256-gcm","listen_port":11012,"cidr":"10.126.0.0/16","subnets":["192.168.50.0/24"]}`)
+	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","secure_mode":true,"cipher":"aes-256-gcm","listen_port":11022,"cidr":"10.126.0.0/16","subnets":["192.168.50.0/24"]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 	assert.NotContains(t, response.Body.String(), secret)
 	assert.NotContains(t, response.Body.String(), "secret")
 	var updated meshregion.LegacyNetworkView
 	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &updated))
-	assert.Equal(t, 11012, updated.ListenPort)
+	assert.Equal(t, 11022, updated.ListenPort)
 	assert.Equal(t, []string{"192.168.50.0/24"}, updated.Subnets)
 	require.Len(t, updated.Bridges, 1, "the answer has the bridges")
 	assert.True(t, updated.SecureMode)
 	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","cipher":"aes-gcm","listen_port":11010,"cidr":"10.126.0.0/16"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
-	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Renamed","secret":"","cipher":"aes-gcm","listen_port":11012,"cidr":"10.126.0.0/16"}`)
+	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Renamed","secret":"","cipher":"aes-gcm","listen_port":11022,"cidr":"10.126.0.0/16"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
 	assert.Contains(t, response.Body.String(), "never changes")
 	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"legacy-local","name":"Other","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11013,"cidr":"10.131.0.0/16"}`)
@@ -167,4 +168,68 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 		assert.NotContains(t, entry.Content, "secret")
 	}
 	assert.Equal(t, []string{"mesh_legacy_create", "mesh_legacy_bridge_add", "mesh_legacy_update", "mesh_legacy_bridge_remove", "mesh_legacy_delete"}, actions)
+}
+
+// The local legacy registrations of a node: names only, the name rules, the
+// node must exist, and every change is in the operation log.
+func TestMeshLocalLegacyAPI(t *testing.T) {
+	env := newDiagnosticsEnv(t)
+	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(7)); c.Set("email", "root@example.com") })
+	router.GET("/mesh/nodes/:node_ref/local-legacy", handler.ListMeshLocalLegacy)
+	router.POST("/mesh/nodes/:node_ref/local-legacy", handler.AddMeshLocalLegacy)
+	router.DELETE("/mesh/nodes/:node_ref/local-legacy/:local_legacy_id", handler.RemoveMeshLocalLegacy)
+
+	features.SetVersion("5.0.13")
+	assert.Equal(t, "feature_disabled", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/nodes/forward-5/local-legacy", "")))
+	features.SetVersion("5.0.13.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+
+	base := "/mesh/nodes/forward-5/local-legacy"
+	response := serveJSON(router, http.MethodPost, base, `{"name":" Old Net "}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var created meshregion.LocalLegacyRegistration
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &created))
+	assert.Equal(t, " Old Net ", created.Name, "kept as given")
+	assert.Equal(t, "forward-5", created.NodeRef)
+	assert.False(t, created.Entered)
+
+	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, base, `{"name":" Old Net "}`)))
+	for name, body := range map[string]string{
+		"empty": `{"name":""}`, "missing": `{}`, "too long": `{"name":"` + strings.Repeat("n", 65) + `"}`,
+		"control": `{"name":"a\u0000b"}`, "not json": `{"name":`,
+	} {
+		assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base, body)), name)
+	}
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodPost, "/mesh/nodes/forward-99/local-legacy", `{"name":"x"}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, "/mesh/nodes/other-1/local-legacy", `{"name":"x"}`)))
+
+	response = serveJSON(router, http.MethodGet, base, "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var listed []meshregion.LocalLegacyRegistration
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &listed))
+	require.Len(t, listed, 1)
+	assert.Equal(t, created.ID, listed[0].ID)
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/nodes/forward-99/local-legacy", "")))
+
+	path := base + "/" + strconv.FormatUint(uint64(created.ID), 10)
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodDelete, base+"/0", "")))
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodDelete, "/mesh/nodes/proxy-1/local-legacy/"+strconv.FormatUint(uint64(created.ID), 10), "")), "another node's registration")
+	assert.Equal(t, http.StatusNoContent, serveJSON(router, http.MethodDelete, path, "").Code)
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodDelete, path, "")))
+
+	var logs []model.OperationLog
+	require.NoError(t, env.db.Where("module = ? AND action LIKE ?", "mesh", "mesh_local_legacy_%").Order("id").Find(&logs).Error)
+	require.Len(t, logs, 2)
+	assert.Equal(t, "mesh_local_legacy_add", logs[0].Action)
+	assert.Equal(t, "mesh_local_legacy_remove", logs[1].Action)
+	for _, entry := range logs {
+		require.NotNil(t, entry.UserID)
+		assert.Equal(t, uint(7), *entry.UserID)
+		assert.Contains(t, entry.Content, "forward-5")
+		assert.Contains(t, entry.Content, "Old Net")
+	}
 }
