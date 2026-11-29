@@ -149,7 +149,11 @@ export default {
       deleteMessage: 'The device names of the host group are deleted with it.',
       gatewayInstanceShared: 'Gateway instance ID shared with {nodes}',
       standbyInstanceShared: 'Standby instance ID shared with {nodes}',
-      instanceSharedHelp: 'A shared instance ID usually comes from a copied data directory. Remove the data directory on one of the nodes and rejoin. While the standby reports the gateway\'s instance ID, the standby is not used.'
+      instanceSharedHelp: 'A shared instance ID usually comes from a copied data directory. Remove the data directory on one of the nodes and rejoin. While the standby reports the gateway\'s instance ID, the standby is not used.',
+      advertisingGateway: 'Advertised by the gateway {node}',
+      advertisingBackup: 'Advertised by the backup gateway {node}',
+      advertisingNone: 'Not advertised by any node',
+      withheld: 'The gateway withholds this range because its host cannot carry it'
     },
     bridges: {
       title: 'External network bridges',

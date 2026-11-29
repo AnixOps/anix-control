@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, hostGroupAdvertiser, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -174,5 +174,25 @@ describe('inSharedAddressSpace', () => {
     for (const cidr of ['10.150.0.0/16', '10.127.0.0/16', '100.63.255.0/24', '100.128.0.0/16', '100.64.0.0', '300.64.0.0/10', '100.64.0.0/33', '', null]) {
       expect(inSharedAddressSpace(cidr), String(cidr)).toBe(false)
     }
+  })
+
+  it('finds the node advertising a host group', () => {
+    const now = Date.parse('2026-11-25T08:00:00Z')
+    const fresh = new Date(now - 30_000).toISOString()
+    const stale = new Date(now - STATUS_STALE_MS - 1000).toISOString()
+    const node = (node_ref, hostGroups, received = fresh) => ({ node_ref, status_received_at: received, status: { networks: [{ running: true, hostGroups }] } })
+    const cidr = '10.127.0.0/24'
+    // An older kernel reports no hostGroups: nothing is claimed.
+    expect(hostGroupAdvertiser([node('a', undefined)], cidr, now)).toBeNull()
+    expect(hostGroupAdvertiser([{ node_ref: 'a' }], cidr, now)).toBeNull()
+    expect(hostGroupAdvertiser([node('a', [{ cidr: '10.127.9.0/24', role: 'gateway', advertising: true }])], cidr, now)).toBeNull()
+    expect(hostGroupAdvertiser([node('a', [{ cidr, role: 'gateway', advertising: true, withheld: false }]), node('b', [{ cidr, role: 'backup', advertising: false }])], cidr, now))
+      .toEqual({ advertiser: 'a', role: 'gateway', withheld: false })
+    expect(hostGroupAdvertiser([node('a', [{ cidr, role: 'gateway', advertising: false, withheld: true }]), node('b', [{ cidr, role: 'backup', advertising: true }])], cidr, now))
+      .toEqual({ advertiser: 'b', role: 'backup', withheld: true })
+    expect(hostGroupAdvertiser([node('a', [{ cidr, role: 'gateway', advertising: false, withheld: false }])], cidr, now))
+      .toEqual({ advertiser: '', role: '', withheld: false })
+    // A lost node's report is not used.
+    expect(hostGroupAdvertiser([node('a', [{ cidr, role: 'gateway', advertising: true }], stale)], cidr, now)).toBeNull()
   })
 })

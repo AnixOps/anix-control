@@ -33,6 +33,10 @@
         <span class="mesh-cell">
           <span>{{ nodeName(row.gateway_ref) }}</span>
           <span v-if="row.standby_ref" class="mesh-muted">{{ t('meshAddr.hostGroups.standby') }} {{ nodeName(row.standby_ref) }}</span>
+          <template v-if="advertising(row)">
+            <span class="mesh-muted" data-testid="mesh-host-group-advertising">{{ advertisingText(advertising(row)) }}</span>
+            <span v-if="advertising(row).withheld" class="mesh-muted" data-testid="mesh-host-group-withheld">{{ t('meshAddr.hostGroups.withheld') }}</span>
+          </template>
         </span>
       </template>
       <template #cell-region="{ row }">{{ regionName(row.region_id) }}</template>
@@ -106,7 +110,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import {
   deleteKernelMeshDeviceName, deleteKernelMeshHostGroup, listKernelMeshDeviceNames, listKernelMeshHostGroups, saveKernelMeshDeviceName, saveKernelMeshHostGroup
 } from '@/api/kernel'
-import { meshErrorMessage, meshErrorText } from '../meshModel'
+import { hostGroupAdvertiser, meshErrorMessage, meshErrorText } from '../meshModel'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
@@ -130,6 +134,10 @@ const saveError = ref('')
 const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared', 'standby_instance_shared']
 const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
 const sharedNodes = refs => (refs || []).map(nodeName).join(t('meshAddr.common.listSeparator'))
+const advertising = group => hostGroupAdvertiser(props.members, group.segment)
+const advertisingText = state => (state.advertiser
+  ? t(state.role === 'backup' ? 'meshAddr.hostGroups.advertisingBackup' : 'meshAddr.hostGroups.advertisingGateway', { node: nodeName(state.advertiser) })
+  : t('meshAddr.hostGroups.advertisingNone'))
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const groupName = id => groups.value?.find(group => group.id === id)?.name || String(id)
 const nodeOptions = computed(() => props.members.map(member => ({ value: member.node_ref, label: `${member.node_name || member.node_ref} · ${member.region?.name || ''}` })))
