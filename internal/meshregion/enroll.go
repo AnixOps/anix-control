@@ -784,10 +784,19 @@ func reportedFeatures(payload string) map[string]bool {
 var agentOnlyFeatures = map[string]bool{
 	// FeatureAgentLegacyKeep: the Agent keeps the local legacy networks.
 	FeatureAgentLegacyKeep: true,
+	// FeatureAgentHold: the Agent honours a member "hold" (the mesh member
+	// {"hold": true} keeps the current network state).
+	FeatureAgentHold: true,
 }
 
 // FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
 const FeatureAgentLegacyKeep = "mesh_legacy_keep"
+
+// FeatureAgentHold is the Agent feature "mesh_hold": the Agent honours a
+// mesh member {"hold": true}. The panel sends that form only to a node whose
+// report lists the feature; an older Agent ignores the flag and applies the
+// rest of the snapshot.
+const FeatureAgentHold = "mesh_hold"
 
 // reportedKernelFeatures answers reportedFeatures without the Agent-only
 // names: what the report says of the kernel.

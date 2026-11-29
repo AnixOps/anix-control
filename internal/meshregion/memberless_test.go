@@ -68,6 +68,8 @@ func TestMemberlessStatusWithNetworksIsStillRefused(t *testing.T) {
 func TestAgentOnlyFeatureIsNotAKernelCapability(t *testing.T) {
 	require.Equal(t, map[string]bool{"mesh_external_bridge": true}, reportedKernelFeatures(`{"features":["mesh_legacy_keep","mesh_external_bridge"]}`))
 	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_legacy_keep"]}`))
+	require.Equal(t, map[string]bool{"mesh_external_bridge": true}, reportedKernelFeatures(`{"features":["mesh_hold","mesh_external_bridge"]}`))
+	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_hold"]}`))
 
 	db := openDB(t)
 	ctx := context.Background()
@@ -82,6 +84,8 @@ func TestAgentOnlyFeatureIsNotAKernelCapability(t *testing.T) {
 	for _, features := range []string{
 		`["mesh_legacy_keep","mesh","mesh_native_keys","mesh_external_bridge"]`,
 		`["mesh_legacy_keep"]`,
+		`["mesh_hold"]`,
+		`["mesh_hold","mesh_external_bridge"]`,
 	} {
 		report := `{"features":` + features + `,"platform":"linux","networks":[{"id":"cn","running":true}]}`
 		require.NoError(t, RecordStatus(ctx, db, proxy(1), []byte(report), now, now))
