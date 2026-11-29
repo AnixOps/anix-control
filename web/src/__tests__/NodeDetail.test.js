@@ -154,6 +154,13 @@ describe('NodeDetail', () => {
       expect(within(group).queryByTestId('node-certificate-overdue')).toBeNull()
     })
 
+    it('shows the Agent version the transport reported, not the stored join version', async () => {
+      kernelApi.getKernelAgentTransports.mockResolvedValue(entry({ agent_version: 'v5.0.12' }))
+      await renderPage()
+      expect(await screen.findByText('v5.0.12')).toBeTruthy()
+      expect(screen.queryByText('v1.4.2')).toBeNull()
+    })
+
     it('shows the kernel the live session reported, with 升级内核', async () => {
       kernelApi.getKernelAgentTransports.mockResolvedValue(entry({ kernel_version: '0.1.0-alpha.9', session: { session_id: 's1' } }))
       await renderPage()

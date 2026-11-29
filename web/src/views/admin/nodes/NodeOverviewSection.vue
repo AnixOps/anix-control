@@ -28,7 +28,7 @@
               <span v-else>{{ t('admin.nodes.overview.never') }}</span>
             </template>
           </UiGroupedListRow>
-          <UiGroupedListRow :label="t('admin.nodes.table.agentVersion')" :value="node.server_version || '—'" />
+          <UiGroupedListRow :label="t('admin.nodes.table.agentVersion')" :value="agentVersion || node.server_version || '—'" />
           <UiGroupedListRow :label="t('admin.nodes.overview.os')" :value="node.server_os || '—'" />
           <UiGroupedListRow :label="t('admin.nodes.overview.serverIp')" :value="node.server_ip || '—'" />
           <UiGroupedListRow :label="t('admin.nodes.overview.uptime')" :value="node.uptime ? format.duration(node.uptime) : '—'" />
@@ -39,7 +39,7 @@
           </UiGroupedListRow>
         </UiGroupedList>
 
-        <NodeAgentConnection :node-id="node.id" />
+        <NodeAgentConnection :node-id="node.id" @agent-version="agentVersion = $event" />
       </div>
 
       <div class="node-overview__column">
@@ -92,7 +92,7 @@
 // 概览 section of the node page: health (status, runtime, heartbeat, the
 // Agent's own report), traffic and the node's settings. Everything comes
 // from GET /admin/nodes/:id; nothing here writes.
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useAddressPrivacy } from '@/composables/useAddressPrivacy'
 import { RouterLink } from 'vue-router'
 import UiBadge from '@/ui/UiBadge.vue'
@@ -107,6 +107,9 @@ import { displayStatus, isOverQuota, monthlyUsed, splitTags, statusName } from '
 
 const { display: showAddress } = useAddressPrivacy()
 
+// The version the connected Agent reported, as the node list shows it;
+// server_version is only the value stored when the node joined.
+const agentVersion = ref('')
 const props = defineProps({
   node: { type: Object, required: true },
   protocolCount: { type: Number, default: 0 },

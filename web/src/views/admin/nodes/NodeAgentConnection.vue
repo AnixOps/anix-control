@@ -78,6 +78,7 @@ import { useNodeTransports } from './useNodeTransports'
 const props = defineProps({
   nodeId: { type: [Number, String], required: true }
 })
+const emit = defineEmits(['agent-version'])
 const { t, te } = useAppI18n()
 const format = useFormat()
 const { entries, status, load: loadTransports } = useNodeTransports()
@@ -95,6 +96,8 @@ const transportLabel = computed(() => {
 // Hello); 升级内核 opens 升级节点 in its kernel mode for this node.
 const kernelVersion = computed(() => entry.value?.kernel_version || '')
 const footer = computed(() => (entry.value ? t('admin.nodes.agent.footer') : ''))
+
+watch(entry, value => emit('agent-version', value?.agent_version || ''))
 
 function load() {
   return loadTransports([props.nodeId])
