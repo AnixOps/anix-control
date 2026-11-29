@@ -2,9 +2,9 @@ package protocolruntimecompat
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +70,12 @@ func (f *agentsFixture) routes() []packagecompat.KernelHostRoute {
 	return hostRoutes
 }
 
+// nextAgentNodeBase counts the fixtures of the process. The Agent Control
+// managers are process-global and never forget a node's desired revision or
+// observed state, so a fixture that reused an id would inherit an earlier
+// test's operation; the counter makes every id unique.
+var nextAgentNodeBase atomic.Uint32
+
 // forEachAgents runs body with a fixture on each backend.
 func forEachAgents(t *testing.T, body func(t *testing.T, f *agentsFixture)) {
 	models := append([]any{&model.Node{}, &model.NodeProtocol{}, &model.ForwardNode{}, &model.AgentDiagnosticTask{}, &model.OperationLog{}},
@@ -78,12 +84,10 @@ func forEachAgents(t *testing.T, body func(t *testing.T, f *agentsFixture)) {
 		cache.InitMemory()
 		require.NoError(t, service.MigrateKernelModelsForTest(db))
 		f := &agentsFixture{t: t, db: db}
-		// The Agent Control managers are the process's: node ids of their
-		// own keep this fixture's revisions and operations apart.
-		var random [2]byte
-		_, err := rand.Read(random[:])
-		require.NoError(t, err)
-		base := uint(20000) + uint(random[0])<<6 + uint(random[1])%64*4
+		// The Agent Control managers are the process's and keep each node's
+		// revisions and observed states for its life: every fixture takes
+		// node ids no earlier fixture used.
+		base := uint(20000) + uint(nextAgentNodeBase.Add(1)-1)*4
 		f.stream, f.config, f.quiet = base, base+1, base+3
 		for _, id := range []uint{f.stream, f.config, f.quiet} {
 			require.NoError(t, db.Create(&model.Node{ID: id, Name: "node-" + strconv.Itoa(int(id)), Host: "198.51.100.1", Port: 443,
