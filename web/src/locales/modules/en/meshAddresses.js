@@ -200,6 +200,7 @@ export default {
       removeMessage: 'Remove the registration of {name}? The node is sent its mesh configuration again once nothing else holds it.',
       problems: { required: 'Enter a network name.', length: 'The name has at most 64 bytes.', control: 'The name has no control characters.' }
     },
+    legacy: {
       title: 'Legacy networks',
       description: 'Register the name, key and ranges of an existing network for a migration, and choose its bridge nodes. The key is stored encrypted and given only to the bridge nodes.',
       add: 'Add legacy network',

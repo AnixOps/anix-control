@@ -199,6 +199,7 @@ export default {
       removeMessage: '确定移除 {name} 的登记吗？其余条件均不再扣下时，将重新向该节点下发组网配置。',
       problems: { required: '请输入网络名称。', length: '名称不超过 64 字节。', control: '名称不含控制字符。' }
     },
+    legacy: {
       title: '旧网络',
       description: '为迁移登记现有网络的名称、密钥与网段，并指定桥接节点。密钥加密保存，仅下发给桥接节点。',
       add: '新建旧网络',
