@@ -25,6 +25,27 @@ export function memberRows(regions) {
   return [...byNode.values()].filter(row => row.region)
 }
 
+// isLegacyLocalId tells whether a reported network id is one of the local
+// legacy networks a node's Agent keeps (not delivered by the panel).
+const LEGACY_LOCAL_ID = /^legacy-local(-[0-9]+)?$/
+export function isLegacyLocalId(id) {
+  return typeof id === 'string' && LEGACY_LOCAL_ID.test(id)
+}
+
+// panelNetworks are the networks of a member's last status that the panel
+// delivered: the kept local legacy networks are shown on their own
+// (localLegacy) and take no part in the member's state or alerts.
+function panelNetworks(member) {
+  const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
+  return networks.filter(network => !isLegacyLocalId(network?.id))
+}
+
+// localLegacy answers the local legacy networks the panel reports for a
+// member: [{ id, running, address, alerts }].
+export function localLegacy(member) {
+  return Array.isArray(member?.local_legacy) ? member.local_legacy : []
+}
+
 // statusSummary answers { state, alerts } of a member: state is none,
 // lost, running, pending (a network the kernel holds until the admission
 // list names its key, failure native_keys_pending) or stopped; alerts the
@@ -32,9 +53,11 @@ export function memberRows(regions) {
 // peer_not_native).
 export function statusSummary(member, now = Date.now()) {
   if (!member?.status) return { state: 'none', alerts: [] }
-  const networks = Array.isArray(member.status.networks) ? member.status.networks : []
+  const networks = panelNetworks(member)
   const codes = network => [...(Array.isArray(network?.alerts) ? network.alerts : []).map(alert => alert?.code), network?.failure?.code]
-  const alerts = [...new Set(networks.flatMap(codes).filter(code => typeof code === 'string' && code))]
+  // legacy_network_unmanaged on a delivered network is the member warning
+  // local_legacy_config_unreadable, shown by the page.
+  const alerts = [...new Set(networks.flatMap(codes).filter(code => typeof code === 'string' && code && code !== 'legacy_network_unmanaged'))]
   const received = Date.parse(member.status_received_at || '')
   if (Number.isFinite(received) && now - received > STATUS_STALE_MS) return { state: 'lost', alerts }
   const running = networks.length > 0 && networks.every(network => network?.running)
@@ -51,8 +74,7 @@ export function statusSummary(member, now = Date.now()) {
 // (it is not in secure mode). A stopped network always reports false, so it
 // is ignored; a missing or non-boolean field means unknown and gives no code.
 export function securityBadges(member) {
-  const networks = Array.isArray(member?.status?.networks) ? member.status.networks : []
-  return networks.some(network => network?.running === true && network?.forward_secrecy === false)
+  return panelNetworks(member).some(network => network?.running === true && network?.forward_secrecy === false)
     ? ['no_forward_secrecy']
     : []
 }

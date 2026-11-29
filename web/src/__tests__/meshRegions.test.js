@@ -56,6 +56,28 @@ describe('MeshRegions', () => {
     wrapper.unmount()
   })
 
+  it('shows the kept local legacy network and the unreadable configuration warning', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: [],
+          local_legacy: [{ id: 'legacy-local', running: true, address: '10.126.0.7/16', alerts: [{ code: 'legacy_network_unmanaged' }] }],
+          status: { networks: [{ id: 'cn', running: true }, { id: 'legacy-local', running: true, alerts: [{ code: 'legacy_network_unmanaged' }] }] }, status_received_at: fresh() },
+        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false, warnings: ['local_legacy_config_unreadable'], local_legacy: [],
+          status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'local configuration unreadable' }] }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const members = wrapper.get('[data-testid="mesh-member-table"]').text()
+    expect(members).toContain('本地保留的旧网')
+    expect(members).toContain('该节点保留了本机安装器配置的旧网，面板未下发。')
+    expect(members).toContain('10.126.0.7/16')
+    expect(members).toContain('本机旧网配置无法读取')
+    expect(wrapper.findAll('[data-testid="mesh-local-legacy"]')).toHaveLength(1)
+    expect(members).not.toContain('legacy_network_unmanaged')
+    wrapper.unmount()
+  })
+
   it('marks the running networks without forward secrecy', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
       { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [

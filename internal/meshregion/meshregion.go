@@ -137,6 +137,9 @@ type MemberView struct {
 	// RegionSuggestion is the move the node's kernel suggests in its last
 	// status (region_probe.suggestion, appendix D.6): null for none.
 	RegionSuggestion *RegionSuggestion `json:"region_suggestion"`
+	// LocalLegacy: the local legacy networks the node's Agent keeps
+	// (legacylocal.go), on the home row only.
+	LocalLegacy []LocalLegacy `json:"local_legacy"`
 	// ExternalBridge: the node is an external network bridge of its home
 	// region (R36).
 	ExternalBridge bool `json:"external_bridge"`
@@ -191,6 +194,10 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
+	delivered, err := deliveredIDs(db, members, codes)
+	if err != nil {
+		return nil, err
+	}
 	var bridgeRefs []string
 	if err := db.Model(&model.MeshExternalBridge{}).Pluck("node_ref", &bridgeRefs).Error; err != nil {
 		return nil, err
@@ -223,7 +230,15 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		if warnings, ok := keyWarnings[member.ID]; ok {
 			view.Warnings = warnings
 		}
+		view.LocalLegacy = []LocalLegacy{}
 		if status, ok := byNode[member.NodeRef]; ok {
+			if member.Home {
+				var unreadable bool
+				view.LocalLegacy, unreadable = localLegacy(status.Payload, delivered[member.NodeRef])
+				if unreadable {
+					view.Warnings = append(view.Warnings, WarningLocalLegacyConfigUnreadable)
+				}
+			}
 			view.Status = json.RawMessage(status.Payload)
 			view.RegionSuggestion = suggestionOf(status.Payload)
 			view.StatusObservedAt, view.StatusReceivedAt = &status.ObservedAt, &status.ReceivedAt
@@ -940,7 +955,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			return nil, err
 		}
 	}
-	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
+	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder), "takeover": takeoverSection()}, nil
 }
 
 // RecordStatus keeps payload, a "mesh.status" report of node, as the

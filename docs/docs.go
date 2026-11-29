@@ -11912,6 +11912,43 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LocalLegacy": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "alerts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LocalLegacyAlert"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "running": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LocalLegacyAlert": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "peer": {
+                    "type": "string"
+                }
+            }
+        },
         "meshregion.MemberView": {
             "type": "object",
             "properties": {
@@ -11933,6 +11970,13 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "local_legacy": {
+                    "description": "LocalLegacy: the local legacy networks the node's Agent keeps\n(legacylocal.go), on the home row only.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LocalLegacy"
+                    }
                 },
                 "node_host": {
                     "type": "string"

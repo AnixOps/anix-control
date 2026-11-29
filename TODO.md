@@ -30,7 +30,9 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   and shows the 「未启用前向保密」 mark): the records of which nodes belong
   to each legacy network, delivering the legacy network to taken-over nodes
   that are not in a region yet, removing it from a node automatically when it
-  joins a region, the migration progress, and the prompt to decommission the
+  joins a region, the migration progress (counting the kept local legacy
+  networks by address as still on the old network, a follow-up to the
+  panel support for them), and the prompt to decommission the
   legacy network after 24 hours without members other than the bridges
   (core spec 15.11.3, under revision); the result of a node's own region
   request back to the node (a refused `mesh.region_request` is only in the

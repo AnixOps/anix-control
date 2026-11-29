@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, memberRows, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isLegacyLocalId, localLegacy, memberRows, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -90,6 +90,30 @@ describe('mesh model', () => {
     // A missing or non-boolean field is unknown.
     expect(securityBadges({ status: { networks: [{ running: true }, { running: true, forward_secrecy: 'no' }] } })).toEqual([])
     expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }, { running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
+  })
+
+  it('recognizes the local legacy network ids', () => {
+    expect(['legacy-local', 'legacy-local-2', 'legacy-local-13'].every(isLegacyLocalId)).toBe(true)
+    expect(['legacy-local-', 'legacy-local-x', 'legacy-local2', 'cn', '', undefined, null].some(isLegacyLocalId)).toBe(false)
+  })
+
+  it('keeps the local legacy networks out of the member state and alerts', () => {
+    const unmanaged = [{ code: 'legacy_network_unmanaged' }]
+    const member = {
+      status: { networks: [
+        { id: 'cn', running: true, forward_secrecy: true },
+        { id: 'legacy-local', running: false, forward_secrecy: false, alerts: unmanaged },
+        { id: 'legacy-local-2', running: true, forward_secrecy: false, alerts: unmanaged }
+      ] },
+      local_legacy: [{ id: 'legacy-local', running: false, address: '10.126.0.7/16', alerts: [] }]
+    }
+    expect(statusSummary(member, Date.now())).toEqual({ state: 'running', alerts: [] })
+    expect(securityBadges(member)).toEqual([])
+    expect(localLegacy(member)).toHaveLength(1)
+    expect(localLegacy({})).toEqual([])
+    // The same alert on a network the panel delivered is the member warning, not an alert badge.
+    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'local configuration unreadable' }] }] } }).alerts).toEqual([])
+    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'address_conflict' }] }] } }).alerts).toEqual(['address_conflict'])
   })
 
   it('recognizes the disabled feature', () => {

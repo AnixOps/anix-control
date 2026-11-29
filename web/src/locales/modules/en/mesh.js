@@ -54,10 +54,15 @@ export default {
         stopped: 'Not running',
         lost: 'Control link lost'
       },
+      localLegacy: {
+        badge: 'Local legacy network kept',
+        help: 'This node keeps a legacy network configured by its local installer; the panel did not deliver it. Register it under "Legacy networks" and add the node as a bridge or delivery target.'
+      },
       security: {
         no_forward_secrecy: 'Forward secrecy off'
       },
       alerts: {
+        local_legacy_config_unreadable: 'Local legacy configuration unreadable',
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',
         unsupported: 'Kernel without mesh',
