@@ -1244,14 +1244,17 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 		report := `{"platform":"linux","networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`
 		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: proxy(id).String(), Payload: report, ObservedAt: now, ReceivedAt: now}).Error)
 	}
-	advertise := func(node uint32) []string {
+	advertiseOf := func(node uint32, items int) []string {
 		t.Helper()
 		member, err := NodeMember(db, proxy(node))
 		require.NoError(t, err)
 		networks := member["networks"].([]map[string]any)
-		require.Len(t, networks, 2, "the legacy item is delivered")
+		require.Len(t, networks, items)
 		return networks[0]["subnets"].(map[string]any)["advertise"].([]string)
 	}
+	// The legacy item is delivered to a Linux node and to one of which the
+	// platform is unknown.
+	advertise := func(node uint32) []string { t.Helper(); return advertiseOf(node, 2) }
 	online := func() (int, []bool) {
 		t.Helper()
 		views, err := LegacyNetworks(ctx, db, now)
@@ -1277,7 +1280,10 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	require.Equal(t, []bool{true, false, false}, flags)
 	require.Contains(t, advertise(1), "10.126.0.0/16")
 	require.Contains(t, advertise(1), "192.168.50.0/24")
-	require.Equal(t, []string{}, advertise(2))
+	// A known non-Linux node that was never given the legacy item does not
+	// get it (an item it already has is kept: see the desired configuration
+	// tests); either way it advertises no legacy range.
+	require.Equal(t, []string{}, advertiseOf(2, 1))
 	require.Equal(t, []string{}, advertise(3))
 	views, err := LegacyNetworks(ctx, db, now)
 	require.NoError(t, err)

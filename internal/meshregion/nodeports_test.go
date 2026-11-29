@@ -65,7 +65,7 @@ func TestLegacyListenPortAgainstTheFeaturePortsOfANode(t *testing.T) {
 	err = bridge("proxy-4")
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorContains(t, err, "an L2 standby relay (reality)")
-	require.NoError(t, bridge("proxy-2"), "its source node listens on nothing")
+	require.NoError(t, bridge("proxy-1"), "its source node (proxy-1) listens on nothing")
 }
 
 // The other direction: the ports the mesh uses on a node are what other
