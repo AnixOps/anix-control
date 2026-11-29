@@ -171,7 +171,8 @@ export default {
         testflightAsk: '通过 TestFlight 安装，邀请请联系客服获取。',
         verify: '下载链接包含订阅令牌，请勿分享。校验文件：',
         region: '客户端不向中国大陆提供。',
-        unavailable: '当前地区不提供客户端下载。'
+        unavailable: '当前地区不提供客户端下载。',
+        mainland: 'AnixOps Net 客户端不向中国大陆提供。位于中国大陆的，请不要下载、安装或使用。'
       },
       clients: {
         title: '导入到客户端',

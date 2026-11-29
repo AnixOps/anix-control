@@ -9,6 +9,7 @@
       <h2 id="subscribe-anx-title" class="subscribe-section__title">{{ t('portal.subscribe.anx.title') }}</h2>
       <span v-if="release" class="subscribe-section__hint">{{ t('portal.subscribe.anx.hint', { version: release.version }) }}</span>
     </div>
+    <p v-if="mainland" class="anx-downloads__warning" role="note" data-anx-mainland>{{ t('portal.subscribe.anx.mainland') }}</p>
     <p v-if="unavailable" class="anx-downloads__foot" data-anx-unavailable>{{ t('portal.subscribe.anx.unavailable') }}</p>
     <ul v-if="release" class="anx-downloads">
       <li v-for="group in groups" :key="group.os" class="anx-download" :data-anx-os="group.os">
@@ -46,7 +47,7 @@
       {{ t('portal.subscribe.anx.verify') }}
       <a :href="release.sha256sums_url" data-anx-sums>SHA256SUMS</a>
     </p>
-    <p class="anx-downloads__foot" data-anx-region>{{ t('portal.subscribe.anx.region') }}</p>
+    <p v-if="!mainland" class="anx-downloads__foot" data-anx-region>{{ t('portal.subscribe.anx.region') }}</p>
   </section>
 </template>
 
@@ -56,9 +57,10 @@
 // the newest release Control holds, grouped by system, downloaded with the
 // subscription token. Hidden when Control holds none or the request fails,
 // so a panel without client releases looks as before. The client is not
-// offered in mainland China (TERMS.md section 1): the reverse proxy answers
-// such requests with 451, and the section then says so instead of listing
-// files.
+// offered in mainland China (TERMS.md section 1): by default the reverse
+// proxy marks such requests with "X-AnixOps-Region: mainland" and the section
+// shows a warning above the files; in its block mode it answers 451 and the
+// section says so instead of listing files.
 import { computed, ref, watch } from 'vue'
 import { Download } from '@lucide/vue'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -74,6 +76,7 @@ const { t } = useAppI18n()
 const format = useFormat()
 const release = ref(null)
 const unavailable = ref(false)
+const mainland = ref(false)
 
 const OS_ORDER = ['windows', 'macos', 'linux', 'android', 'ios']
 
@@ -92,9 +95,11 @@ const groups = computed(() => {
 async function load(link) {
   release.value = null
   unavailable.value = false
+  mainland.value = false
   if (!link) return
   try {
     const response = await fetch(`${link}/client`, { headers: { Accept: 'application/json' } })
+    mainland.value = response?.headers?.get?.('X-AnixOps-Region') === 'mainland'
     if (response?.status === 451) {
       unavailable.value = true
       return
@@ -132,6 +137,13 @@ watch(() => props.link, load, { immediate: true })
 
 .anx-download__name {
   font-weight: 600;
+}
+
+.anx-downloads__warning {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--label-1);
 }
 
 .anx-download__note,
