@@ -24,23 +24,34 @@ func TestWorkerWritesNothingAfterItsLeaseIsTaken(t *testing.T) {
 	results := make(chan error, 2)
 	elector := &lease.Elector{DB: db, Name: "workers", Holder: "a", TTL: time.Minute}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go elector.Run(ctx, func(ctx context.Context) {
-		leading := campaign
-		results <- worker.update(ctx, &leading, "", func(c *model.AgentUpgradeCampaign) { c.StatusReason = "leader" })
-		// Another process takes the lease over.
-		now := time.Now().UTC()
-		if err := lease.Release(context.Background(), db, "workers", "a", now); err != nil {
-			results <- err
-			return
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("elector did not return after cancel")
 		}
-		if _, _, err := lease.TryAcquire(context.Background(), db, "workers", "b", time.Minute, now); err != nil {
-			results <- err
-			return
-		}
-		results <- worker.update(ctx, &leading, "", func(c *model.AgentUpgradeCampaign) { c.StatusReason = "stale leader" })
-		<-ctx.Done()
-	})
+	}()
+	go func() {
+		defer close(done)
+		elector.Run(ctx, func(ctx context.Context) {
+			leading := campaign
+			results <- worker.update(ctx, &leading, "", func(c *model.AgentUpgradeCampaign) { c.StatusReason = "leader" })
+			// Another process takes the lease over.
+			now := time.Now().UTC()
+			if err := lease.Release(context.Background(), db, "workers", "a", now); err != nil {
+				results <- err
+				return
+			}
+			if _, _, err := lease.TryAcquire(context.Background(), db, "workers", "b", time.Minute, now); err != nil {
+				results <- err
+				return
+			}
+			results <- worker.update(ctx, &leading, "", func(c *model.AgentUpgradeCampaign) { c.StatusReason = "stale leader" })
+			<-ctx.Done()
+		})
+	}()
 	for _, want := range []error{nil, lease.ErrLost} {
 		select {
 		case err := <-results:

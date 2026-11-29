@@ -194,12 +194,23 @@ func TestElectorStopsWorkWhenRenewalsFail(t *testing.T) {
 	started := make(chan time.Time, 1)
 	stopped := make(chan time.Time, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go elector.Run(ctx, func(ctx context.Context) {
-		started <- time.Now()
-		<-ctx.Done()
-		stopped <- time.Now()
-	})
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("elector did not return after cancel")
+		}
+	}()
+	go func() {
+		defer close(done)
+		elector.Run(ctx, func(ctx context.Context) {
+			started <- time.Now()
+			<-ctx.Done()
+			stopped <- time.Now()
+		})
+	}()
 
 	var began time.Time
 	select {
@@ -281,16 +292,27 @@ func TestElectorWorkCarriesItsFence(t *testing.T) {
 	elector := &Elector{DB: db, Name: "workers", Holder: "a", TTL: time.Minute}
 	checked := make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go elector.Run(ctx, func(ctx context.Context) {
-		fenced, ok := ctx.Value(fenceKey{}).(fence)
-		if !ok || fenced.generation != 1 {
-			checked <- assert.AnError
-			return
+	done := make(chan struct{})
+	defer func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("elector did not return after cancel")
 		}
-		checked <- db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return Check(tx) })
-		<-ctx.Done()
-	})
+	}()
+	go func() {
+		defer close(done)
+		elector.Run(ctx, func(ctx context.Context) {
+			fenced, ok := ctx.Value(fenceKey{}).(fence)
+			if !ok || fenced.generation != 1 {
+				checked <- assert.AnError
+				return
+			}
+			checked <- db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return Check(tx) })
+			<-ctx.Done()
+		})
+	}()
 	select {
 	case err := <-checked:
 		assert.NoError(t, err)
