@@ -223,4 +223,8 @@
 //   - 0058_mesh_auto_nodes: the Agent nodes added to the mesh without a
 //     region, which the panel places by their measured latencies
 //     (v5_mesh_auto_node, internal/meshregion).
+//   - 0059_mesh_legacy_networks: the networks of the previous implementation
+//     registered for a migration, with their sealed network key, and the
+//     nodes that bridge them (v5_mesh_legacy_network,
+//     v5_mesh_legacy_bridge, internal/meshregion).
 package migrations

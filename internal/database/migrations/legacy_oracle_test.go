@@ -249,6 +249,8 @@ func laterModels() []any {
 		&model.MeshBridgeHold{},            // 0051_mesh_external_bridges
 		&model.MeshPath{},                  // 0054_mesh_paths
 		&model.MeshAutoNode{},              // 0058_mesh_auto_nodes
+		&model.MeshLegacyNetwork{},         // 0059_mesh_legacy_networks
+		&model.MeshLegacyBridge{},          // 0059_mesh_legacy_networks
 	}
 }
 

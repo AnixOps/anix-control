@@ -72,6 +72,22 @@
 
 接口：`GET/POST /api/v4/kernel/mesh/bridges`、`PUT/DELETE /api/v4/kernel/mesh/bridges/{id}`（`{"node","interface","routes":[…],"allow":[…]}`，记入操作日志 `mesh_bridge_create`、`mesh_bridge_update`、`mesh_bridge_delete`）。
 
+## 旧网络迁移桥接（迁移 0059，规范 §15.11.3）
+
+面板登记现有网络（旧网络）的名称、密钥与网段，并指定组网节点作为桥接节点：桥接节点同时收到旧网络项（`kind` 为 `legacy`）与所在地区的网络项，两个网络之间的互通网段由面板计算。本阶段只覆盖录入、桥接节点下发与告警；未迁移节点的下发、迁入地区时自动移出、下线提示与进度统计见 TODO。
+
+| 项 | 规则 |
+| --- | --- |
+| 旧网络 | 表 `v5_mesh_legacy_network`：`code`（规则同地区代码，与所有地区代码、其他旧网络代码互不相同，创建后不可改，用作下发网络项的 `id` 与密钥封存的附加数据）；`name`（现网网络名，原样保存，1–64 字节、不含控制字符，不得为 `mesh-<任一地区代码>`，各旧网络之间唯一）；`secure_mode`（默认关闭）；`cipher`（`aes-gcm`、`aes-256-gcm`、`chacha20`、`none`，`none` 只在未开启安全模式时允许）；`cidr`（私有 IPv4 网段，前缀长度 8–30，与其他旧网络网段不重叠）；`subnets`（业务网段，至多 64 项，私有 IPv4）；`peers`（旧网络中已有节点的 `host:port`，至多 16 项，可为空）。 |
+| 网络密钥 | 密钥 1–256 字节，用根密钥派生的专用密钥（HKDF-SHA256，标签 `anixops mesh legacy secret v1`）以 AES-256-GCM 封存，随机 12 字节随机数，附加数据 `legacy:<code>`，保存 base64(随机数‖密文)。密钥不进 JSON、不进操作日志、不进错误信息与日志。更新时 `secret` 为空表示不变，非空则重新封存。密钥加密密钥（`module_runtime.ca_kek`，服务启动时取根密钥）未配置或无效时拒绝创建（400 `invalid_request`）；已有旧网络的下发跳过该项，列表带 `secret_unavailable`。 |
+| 重叠检查 | 旧网络 `cidr` 不得与任一地区网段、宿主组地址范围、完整节点通告网段、外部桥接通告重叠，业务网段不得与地区网段、宿主组地址范围重叠；反向同样：保存地区网段、宿主组地址范围、完整节点网段与外部桥接通告时排除与旧网络 `cidr` 及业务网段的重叠。地区代码不得等于旧网络代码，地区网络名 `mesh-<代码>` 不得等于旧网络的网络名（409）。保留网段不参与。 |
+| 桥接节点 | 表 `v5_mesh_legacy_bridge`：`legacy_network_id`、`node_ref`、`address`。须为组网节点（有归属地区），同一节点可桥接多个旧网络，同一旧网络内节点与地址各唯一；`address` 为旧网络 `cidr` 内的主机地址。担任旧网络桥接的节点须先移除桥接才能迁移地区或移出组网（同外部桥接）。 |
+| 下发 | 桥接节点的归属地区网络之外多一个网络项，字段为 `id`（旧网络代码）、`name`、`kind: "legacy"`、`secret`、`secure_mode`、`cipher`、`address`（带 `cidr` 前缀长度）、`role: "full"`、`listen`（同地区项）、`peers`、`subnets`，不含 `native_keys`、`routing`、`dns`、`host_groups`、`external_bridge`、`region_request`（接口约定第 2 节）。`peers` 为登记的接入地址加同一旧网络的其他桥接节点（主机地址取法同地区 `peers`，端口 11010）；`subnets.advertise` 为全部已启用地区的网段与宿主组地址范围。归属地区网络项的 `subnets.advertise` 追加旧网络 `cidr` 与登记的业务网段（去重、按地址排序）。归属地区停用时不下发旧网络项。 |
+| 告警 | 列表每个旧网络按地区给出 `bridges_by_region`（`region_id`、`region_code`、`total`、`online`，含全部已启用地区与有桥接节点的地区）。在线：该节点最近一次状态在 3 分钟内收到（与界面 `STATUS_STALE_MS` 相同），且上报的 `networks[]` 中有 `id` 等于旧网络代码、`running` 为真的项。任一地区在线少于 2 台时 `warnings` 含 `legacy_bridge_insufficient`，配置照常下发。 |
+| 界面 | 组网页「旧网络」分节：代码、网络名、模式（安全模式 / 默认模式（未启用前向保密））、虚拟子网与业务网段、桥接节点与各地区在线数、告警；新建/编辑表单的密钥为密码输入框，编辑时留空表示不变；桥接节点的添加（组网节点加旧网络地址）与移除；删除旧网络的确认说明从各桥接节点删除该旧网络并撤回网段、删除保存的密钥且不可撤销。 |
+
+接口：`GET/POST /api/v4/kernel/mesh/legacy-networks`、`PUT/DELETE /api/v4/kernel/mesh/legacy-networks/{id}`（`{"code","name","secret","secure_mode","cipher","cidr","subnets":[…],"peers":[…]}`）、`POST /api/v4/kernel/mesh/legacy-networks/{id}/bridges`（`{"node","address"}`）、`DELETE /api/v4/kernel/mesh/legacy-networks/{id}/bridges/{bridge_id}`，记入操作日志 `mesh_legacy_create`、`mesh_legacy_update`、`mesh_legacy_delete`、`mesh_legacy_bridge_add`、`mesh_legacy_bridge_remove`（内容不含密钥）。变更后推送受影响节点（与外部桥接相同）；删除旧网络时一并删除其桥接与封存的密钥。
+
 ## 自定义路径（迁移 0054，内核能力 `mesh_paths`）
 
 管理员为地区内的某个成员（起点）指定到另一成员或某个子网（目标）的路径，依次经过 1–6 个途经节点。面板按成员身份保存，下发时再解析为地址，写入起点所在网络的 `routing.paths`（接口约定第 2 节）。

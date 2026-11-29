@@ -322,9 +322,46 @@ type MeshAutoNode struct {
 
 func (MeshAutoNode) TableName() string { return "v5_mesh_auto_node" }
 
+// MeshLegacyNetwork is a network of the previous implementation an
+// administrator registered for a migration (0059_mesh_legacy_networks,
+// spec section 15.11.3). Code names the network item the bridge nodes are
+// given and never changes; Name and the network key are the existing
+// network's, SecretSealed is the key sealed under the root key. Subnets and
+// Peers are comma separated: the business subnets registered by the
+// administrator and the access addresses (host:port) of nodes already in
+// the network. The network key is never in a JSON answer.
+type MeshLegacyNetwork struct {
+	ID           uint      `gorm:"primaryKey" json:"id"`
+	Code         string    `gorm:"size:16;not null;uniqueIndex" json:"code"`
+	Name         string    `gorm:"size:64;not null;uniqueIndex" json:"name"`
+	SecretSealed string    `gorm:"type:text;not null" json:"-"`
+	SecureMode   bool      `gorm:"not null" json:"secure_mode"`
+	Cipher       string    `gorm:"size:16;not null" json:"cipher"`
+	CIDR         string    `gorm:"column:cidr;size:18;not null" json:"cidr"`
+	Subnets      string    `gorm:"type:text;not null" json:"-"`
+	Peers        string    `gorm:"type:text;not null" json:"-"`
+	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
+}
+
+func (MeshLegacyNetwork) TableName() string { return "v5_mesh_legacy_network" }
+
+// MeshLegacyBridge makes the node NodeRef a bridge of the legacy network
+// LegacyNetworkID with the virtual address Address in it
+// (0059_mesh_legacy_networks).
+type MeshLegacyBridge struct {
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	LegacyNetworkID uint      `gorm:"not null;uniqueIndex:idx_v5_mesh_legacy_bridge_node,priority:1;uniqueIndex:idx_v5_mesh_legacy_bridge_address,priority:1" json:"legacy_network_id"`
+	NodeRef         string    `gorm:"size:32;not null;uniqueIndex:idx_v5_mesh_legacy_bridge_node,priority:2" json:"node_ref"`
+	Address         string    `gorm:"size:15;not null;uniqueIndex:idx_v5_mesh_legacy_bridge_address,priority:2" json:"address"`
+	CreatedAt       time.Time `gorm:"not null" json:"created_at"`
+}
+
+func (MeshLegacyBridge) TableName() string { return "v5_mesh_legacy_bridge" }
+
 // MeshModels are the mesh's tables (0045_mesh_regions, 0046_mesh_addresses,
 // 0047_mesh_enrollment, 0048_mesh_full_nodes, 0051_mesh_external_bridges,
-// 0054_mesh_paths, 0058_mesh_auto_nodes).
+// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks).
 func MeshModels() []any {
-	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}}
+	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}}
 }

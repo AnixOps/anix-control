@@ -69,6 +69,9 @@ const (
 	// LabelACMECache derives the key that seals the ACME cache entries
 	// holding a private key (internal/panelcert).
 	LabelACMECache = "anixops acme cache v1"
+	// LabelMeshLegacySecret derives the key that seals the legacy mesh
+	// network secrets (internal/meshregion).
+	LabelMeshLegacySecret = "anixops mesh legacy secret v1" // #nosec G101 -- an HKDF label, not a credential.
 	// LabelLicenseCA derives the Ed25519 seed of the license CA that signs
 	// device licenses (internal/entitlement): the ANX nodes trust its public
 	// key as license_ca.

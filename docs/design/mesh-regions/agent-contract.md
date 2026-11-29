@@ -55,6 +55,36 @@
 | `external_bridge` | 外部网络桥接（R36，规范 §15.12，内核能力 `mesh_external_bridge`）：只在桥接节点所属地区的网络中出现，非桥接节点不带该节。`interface` 为节点在外部网络中的网卡名；`routes` 为管理员配置的外部地址（单个地址写作 `/32`、`/128`）与白名单内子网，面板已按规范校验；`allow` 为允许经桥接访问的来源，由面板按成员身份（节点、持有地址与静态公钥的设备、网关属于本地区的宿主组）展开为当前的虚拟地址 `/32` 与宿主组地址段，按地址排序。成员地址变更、移出地区、撤销或删除时面板立即重新下发 |
 | `takeover` | 部署层数据，由管理员在面板设置（后续阶段），仓库中无默认值；为空时省略 |
 
+旧网络项（迁移 0059，规范 §15.11.3）：担任旧网络桥接的节点，`networks` 在其归属地区的网络项之后多一项旧网络，每个旧网络一项。字段只有 `id`、`name`、`kind`、`secret`、`secure_mode`、`cipher`、`address`、`role`、`listen`、`peers`、`subnets`，不含 `native_keys`、`routing`、`dns`、`host_groups`、`external_bridge`、`region_request`：
+
+```json
+{
+  "id": "old",
+  "name": "<现网网络名>",
+  "kind": "legacy",
+  "secret": "<现网网络密钥>",
+  "secure_mode": false,
+  "cipher": "aes-gcm",
+  "address": "10.126.0.5/16",
+  "role": "full",
+  "listen": [{ "transport": "tcp", "port": 11010 }, { "transport": "udp", "port": 11010 }],
+  "peers": [{ "server": "old.example.com", "port": 11010, "transport": "tcp" }],
+  "subnets": { "accept": [], "advertise": ["10.127.0.0/16", "10.150.0.0/16"] }
+}
+```
+
+| 字段 | Control 的取值 |
+|---|---|
+| `id` / `name` | 旧网络代码（与地区代码互不相同）/ 现网网络名，原样 |
+| `kind` | 固定 `legacy`，不下发 `native_keys` |
+| `secret` / `secure_mode` / `cipher` | 管理员录入的现网值；密钥只在期望配置中出现，面板以封存形式保存 |
+| `address` | 该节点在旧网络中的虚拟地址，带旧网络网段的前缀长度 |
+| `role` / `listen` | 固定 `full`；与地区网络项相同 |
+| `peers` | 管理员登记的接入地址（端口为登记值）加同一旧网络的其他桥接节点（端口 11010） |
+| `subnets.advertise` | 全部已启用地区的网段与宿主组地址范围；`accept` 为空 |
+
+桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。密钥无法解封时该旧网络不下发。
+
 `dns`、`host_groups` 与 `external_bridge` 只在对应内核版本支持后生效（内核拒绝未知字段）：Agent 按本机内核版本省略内核尚不支持的部分（包括 `dns.resolver_address`；`external_bridge` 只交给列出 `mesh_external_bridge` 的内核），面板始终下发。
 
 普通节点 `networks` 只有所属地区一项；边界节点在每个已启用地区各一项。任一地区、成员或边界节点变更时，Control 立即推送受影响节点的配置。

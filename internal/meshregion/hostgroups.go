@@ -363,8 +363,8 @@ func findHostGroup(tx *gorm.DB, id uint, row *model.MeshHostGroup) error {
 }
 
 // checkGatewayStays refuses to move or remove a node that is a host
-// group's gateway or standby, publishes names or is an external network
-// bridge: change those first.
+// group's gateway or standby, publishes names, is an external network
+// bridge or bridges a legacy network: change those first.
 func checkGatewayStays(tx *gorm.DB, nodeRef string) error {
 	var groups int64
 	if err := tx.Model(&model.MeshHostGroup{}).Where("gateway_ref = ? OR standby_ref = ?", nodeRef, nodeRef).Count(&groups).Error; err != nil {
@@ -386,6 +386,13 @@ func checkGatewayStays(tx *gorm.DB, nodeRef string) error {
 	}
 	if bridge {
 		return conflict("the node is an external network bridge; remove the bridge first")
+	}
+	legacy, err := isLegacyBridge(tx, nodeRef)
+	if err != nil {
+		return err
+	}
+	if legacy {
+		return conflict("the node bridges a legacy network; remove the bridge first")
 	}
 	return nil
 }

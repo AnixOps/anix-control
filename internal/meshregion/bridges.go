@@ -862,6 +862,9 @@ func checkRoutesOutside(tx *gorm.DB, routes []netip.Prefix) error {
 	for _, row := range fullNodes {
 		ours = append(ours, splitSubnets(row.Subnets)...)
 	}
+	if err := checkLegacyOverlap(tx, "routes", routes...); err != nil {
+		return err
+	}
 	for _, route := range routes {
 		for _, raw := range ours {
 			if other, err := netip.ParsePrefix(raw); err == nil && other.Overlaps(route) {

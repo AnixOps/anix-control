@@ -299,6 +299,12 @@ func checkRegion(tx *gorm.DB, id uint, input RegionInput, prefix netip.Prefix) e
 	if err := checkBridgeRoutes(tx, "cidr", prefix); err != nil {
 		return err
 	}
+	if err := checkRegionAgainstLegacy(tx, input.Code); err != nil {
+		return err
+	}
+	if err := checkLegacyOverlap(tx, "cidr", prefix); err != nil {
+		return err
+	}
 	return checkFullNodeSubnets(tx, "cidr", prefix)
 }
 
@@ -850,6 +856,22 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				}
 			}
 		}
+		// A legacy network bridged in the node's home region (legacy.go):
+		// the region network also advertises its range and business subnets,
+		// and the node gets the legacy network item after it.
+		var legacyItemList []map[string]any
+		if member.Home {
+			deliveries, err := legacyDeliveries(db, node.String())
+			if err != nil {
+				return nil, err
+			}
+			if len(deliveries) > 0 {
+				advertise = mergeAdvertise(advertise, legacyHomeAdvertise(deliveries))
+				if legacyItemList, err = legacyItems(db, deliveries, regions); err != nil {
+					return nil, err
+				}
+			}
+		}
 		regionPeers := peers[region.ID]
 		if regionPeers == nil {
 			regionPeers = []map[string]any{}
@@ -899,6 +921,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			home, homeMember = &region, member
 		}
 		networks = append(networks, network)
+		networks = append(networks, legacyItemList...)
 	}
 	if len(networks) == 0 {
 		return nil, nil
