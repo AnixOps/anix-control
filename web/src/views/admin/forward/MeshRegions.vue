@@ -96,6 +96,13 @@
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
             <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" tone="warning" :label="alertLabel(code)" />
             <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
+            <UiBadge v-if="localLegacy(row).length" tone="warning" :label="t('mesh.page.localLegacy.badge')" data-testid="mesh-local-legacy" />
+          </span>
+          <span v-if="localLegacy(row).length" class="fwd-muted">
+            {{ t('mesh.page.localLegacy.help') }} {{ localLegacy(row).map(item => item.address || item.id).join(', ') }}
+          </span>
+          <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
+            {{ t('mesh.page.takeoverHelp') }}
           </span>
         </template>
       </UiDataTable>
@@ -141,7 +148,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, securityBadges, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, securityBadges, statusSummary } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
