@@ -62,7 +62,7 @@ const (
 )
 
 func TestLocalLegacyReading(t *testing.T) {
-	delivered := map[string]bool{"cn": true, "old": true}
+	delivered := map[string]bool{"cn": true, "old": true, "eu": true}
 	cases := []struct {
 		name     string
 		payload  string
