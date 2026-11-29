@@ -156,7 +156,9 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 	snapshot, err := kernelnodeops.ConfigSnapshotOf(row)
 	if err != nil {
 		// The stored document cannot be prepared for the node (it is not a
-		// JSON object): nothing is sent, as when it cannot be built.
+		// JSON object, or a mesh network key does not open): nothing is
+		// sent, not even a document without that network, as when it cannot
+		// be built.
 		slog.Warn("agent config: the desired configuration could not be prepared for sending", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
 		return nil
 	}

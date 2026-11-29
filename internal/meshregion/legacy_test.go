@@ -334,14 +334,34 @@ func TestLegacyNodeConfig(t *testing.T) {
 	require.Equal(t, "eu", networks[0]["id"])
 	require.Equal(t, []string{}, networks[0]["subnets"].(map[string]any)["advertise"])
 
-	// A network whose key cannot be opened is skipped (the region's keeps
-	// being delivered).
+	// A legacy network whose key cannot be opened holds the whole mesh
+	// configuration of every bridge node: no member is built, so the region
+	// network is not delivered without the legacy item either (the Agent
+	// would retire the dropped item for good). A node that is no bridge is
+	// not affected. The list says secret_unavailable on the network and
+	// mesh_config_held on the bridges' members.
 	require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", row.ID).Update("secret_sealed", "damaged").Error)
-	member, err = NodeMember(db, proxy(1))
+	for _, node := range []uint32{1, 2} {
+		member, err = NodeMember(db, proxy(node))
+		require.ErrorIs(t, err, ErrConfigHeld)
+		require.Nil(t, member)
+		require.NotContains(t, err.Error(), "damaged")
+	}
+	member, err = NodeMember(db, proxy(3))
 	require.NoError(t, err)
-	networks = member["networks"].([]map[string]any)
-	require.Len(t, networks, 1)
-	require.Equal(t, []string{}, networks[0]["subnets"].(map[string]any)["advertise"])
+	require.Len(t, member["networks"].([]map[string]any), 1)
+	regions, err := List(ctx, db)
+	require.NoError(t, err)
+	held := map[string]bool{}
+	for _, region := range regions {
+		for _, view := range region.Members {
+			held[view.NodeRef] = contains(view.Warnings, WarningMeshConfigHeld)
+		}
+	}
+	require.Equal(t, map[string]bool{"proxy-1": true, "proxy-2": true, "proxy-3": false}, held)
+	views, err := LegacyNetworks(ctx, db, now)
+	require.NoError(t, err)
+	require.Contains(t, views[0].Warnings, WarningLegacySecretUnavailable)
 }
 
 func TestLegacyOverlapBothWays(t *testing.T) {

@@ -128,6 +128,13 @@ const WarningFewBoundaryNodes = "few_boundary_nodes"
 // (dns.resolver_address) until the device takes another address.
 const WarningResolverAddressHeld = "resolver_address_held"
 
+// WarningMeshConfigHeld: a warning of a member row. The node's mesh
+// configuration is held because a network key it should get cannot be
+// unsealed (ErrConfigHeld): the node keeps the configuration it has until
+// the key opens again. The region's (or the legacy network's) own warning is
+// secret_unavailable.
+const WarningMeshConfigHeld = "mesh_config_held"
+
 // WarningSecretUnavailable: an enabled region's network key is missing or
 // cannot be unsealed (no usable root key, or a key sealed under another),
 // so the region network is delivered to no node and no device. The legacy
@@ -209,6 +216,10 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
+	held, err := heldNodes(db, regions, members)
+	if err != nil {
+		return nil, err
+	}
 	delivered, err := deliveredIDs(db, members, regions)
 	if err != nil {
 		return nil, err
@@ -248,6 +259,9 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		view := MemberView{MeshMember: member, NodeName: infos[member.NodeRef].name, NodeHost: infos[member.NodeRef].host, ExternalBridge: member.Home && bridges[member.NodeRef], Warnings: []string{}}
 		if warnings, ok := keyWarnings[member.ID]; ok {
 			view.Warnings = warnings
+		}
+		if held[member.NodeRef] && !contains(view.Warnings, WarningMeshConfigHeld) {
+			view.Warnings = append(view.Warnings, WarningMeshConfigHeld)
 		}
 		view.LocalLegacy = []LocalLegacy{}
 		view.DeliveredIDs = make([]string, 0, len(delivered[member.NodeRef]))
@@ -824,9 +838,52 @@ func lookupNode(tx *gorm.DB, ref string) (nodeInfo, error) {
 	return nodeInfo{name: rows[0].Name, host: rows[0].Host}, nil
 }
 
+// heldNodes answers the nodes (by node ref) whose mesh configuration NodeMember
+// holds: a member of an enabled region whose network key does not open, or
+// the home member of one whose legacy network key does not. Only whether a
+// key opens is asked.
+func heldNodes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMember) (map[string]bool, error) {
+	held := map[string]bool{}
+	enabled := map[uint]model.MeshRegion{}
+	for _, region := range regions {
+		if region.Enabled {
+			enabled[region.ID] = region
+		}
+	}
+	var bridges []model.MeshLegacyBridge
+	if err := db.Order("id ASC").Find(&bridges).Error; err != nil {
+		return nil, err
+	}
+	var networks []model.MeshLegacyNetwork
+	if err := db.Find(&networks).Error; err != nil {
+		return nil, err
+	}
+	broken := map[uint]bool{}
+	for _, network := range networks {
+		broken[network.ID] = checkLegacySecret(network.Code, network.SecretSealed) != nil
+	}
+	bridged := map[string]bool{}
+	for _, bridge := range bridges {
+		bridged[bridge.NodeRef] = bridged[bridge.NodeRef] || broken[bridge.LegacyNetworkID]
+	}
+	for _, member := range members {
+		region, ok := enabled[member.RegionID]
+		if !ok {
+			continue
+		}
+		if checkRegionSecret(region) != nil || (member.Home && bridged[member.NodeRef]) {
+			held[member.NodeRef] = true
+		}
+	}
+	return held, nil
+}
+
 // NodeMember is the member "mesh" of node's desired configuration: the
 // networks of its enabled regions (agent-contract.md section 2), nil when
-// it is in none, when the feature is off, or before the tables exist.
+// it is in none, when the feature is off, or before the tables exist. When
+// a network key the node should get (a region's, or the legacy network's of
+// a bridge it is) cannot be unsealed it answers ErrConfigHeld and no member:
+// the whole configuration is held, no item is dropped.
 func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error) {
 	if !features.Enabled(Feature) || !db.Migrator().HasTable(&model.MeshMember{}) {
 		return nil, nil
@@ -909,13 +966,15 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if !ok {
 			continue
 		}
-		// A region whose network key does not open is not delivered (the
-		// list says secret_unavailable). Only the check is made here: the
-		// item holds a reference, and the key is put in when the document
-		// is sent (kernelnodeops).
+		// A region whose network key does not open holds the node's whole
+		// mesh configuration (ErrConfigHeld; the list says
+		// secret_unavailable and the node mesh_config_held): the item is
+		// not dropped, because the Agent retires a dropped item for good.
+		// Only the check is made here: the item holds a reference, and the
+		// key is put in when the document is sent (kernelnodeops).
 		if err := checkRegionSecret(region); err != nil {
-			slog.Warn("mesh: a region network is not delivered", "region", region.Code, "node", node.String(), "error", err)
-			continue
+			slog.Warn("mesh: the node's mesh configuration is held, a region network key cannot be unsealed", "region", region.Code, "node", node.String(), "error", err)
+			return nil, fmt.Errorf("%w: region %q of %s", ErrConfigHeld, region.Code, node.String())
 		}
 		prefix, err := netip.ParsePrefix(region.CIDR)
 		if err != nil {

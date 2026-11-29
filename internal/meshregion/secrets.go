@@ -69,6 +69,16 @@ func checkRegionSecret(region model.MeshRegion) error {
 	return nil
 }
 
+// ErrConfigHeld reports a node whose mesh configuration is held: a network
+// key the node should get (a region's or a legacy network's) cannot be
+// unsealed. NodeMember answers it instead of a member without that network,
+// because the Agent records a network that is dropped from its
+// configuration as retired and never brings it back (agent-contract.md,
+// "Held configuration"). The builder of the desired configuration passes the
+// error on and stores nothing, so the node keeps the configuration it has.
+// The error names a region or network code and never holds a key.
+var ErrConfigHeld = errors.New("the mesh configuration is held: a network key cannot be unsealed")
+
 // regionSecretReference is what a node's desired configuration holds as the
 // region network's secret.
 func regionSecretReference(region model.MeshRegion) string {

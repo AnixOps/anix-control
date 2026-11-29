@@ -861,9 +861,11 @@ type legacyDelivery struct {
 	bridge  model.MeshLegacyBridge
 }
 
-// legacyDeliveries answers the legacy networks nodeRef bridges whose key
-// can be opened (checked, and nothing kept); a network whose key cannot is
-// skipped.
+// legacyDeliveries answers the legacy networks nodeRef bridges, each with a
+// key that can be opened (checked, and nothing kept). A network whose key
+// cannot be opened holds the node's whole mesh configuration (ErrConfigHeld):
+// it is not skipped, because the Agent retires an item that is dropped and
+// never brings it back.
 func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 	var bridges []model.MeshLegacyBridge
 	if err := db.Where("node_ref = ?", nodeRef).Order("legacy_network_id ASC").Find(&bridges).Error; err != nil {
@@ -876,8 +878,8 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 			return nil, err
 		}
 		if err := checkLegacySecret(network.Code, network.SecretSealed); err != nil {
-			slog.Warn("mesh: a legacy network is not delivered", "code", network.Code, "node", nodeRef, "error", err)
-			continue
+			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
+			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
 		answer = append(answer, legacyDelivery{network: network, bridge: bridge})
 	}

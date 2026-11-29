@@ -65,9 +65,12 @@ func Reseal(ctx context.Context, db *gorm.DB, oldKEK, newKEK string) (Counts, er
 			}
 			blob, ok := blobs[kind+":"+ref]
 			if !ok {
-				// The key no longer exists (a deleted network): the item is
-				// not delivered.
-				return "", false, nil
+				// The key no longer exists (a deleted network). The item is
+				// not dropped (the Agent would retire it for good) and not
+				// given a new sealed value: it keeps its reference, which
+				// does not open under the new root key, so the row is not
+				// delivered until the next rebuild replaces it.
+				return secret, true, nil
 			}
 			return Reference(kind, ref, blob), true, nil
 		})

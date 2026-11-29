@@ -333,7 +333,8 @@ func TestReseal(t *testing.T) {
 	assert.Contains(t, row.ConfigJSON, meshsecret.Reference(meshsecret.KindRegion, "1", region.SecretSealed))
 	assert.Contains(t, row.ConfigJSON, meshsecret.Reference(meshsecret.KindLegacy, "old", legacy.SecretSealed))
 	assert.NotContains(t, row.ConfigJSON, regionSealed)
-	assert.NotContains(t, row.ConfigJSON, `"gone"`, "a network that no longer exists is not kept")
+	assert.Contains(t, row.ConfigJSON, meshsecret.Reference(meshsecret.KindLegacy, "gone", legacySealed),
+		"a network that no longer exists is not dropped (the Agent would retire it for good); it keeps its reference, which no longer opens")
 	assert.NotContains(t, row.ConfigJSON, "region-key")
 	assert.Equal(t, uint64(5), row.Revision)
 	sum := sha256.Sum256([]byte(row.ConfigJSON))

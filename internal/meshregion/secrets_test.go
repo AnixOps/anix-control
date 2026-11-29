@@ -118,9 +118,10 @@ func TestRegionNetworkKeyNeedsTheRootKey(t *testing.T) {
 	}
 }
 
-// A region whose key does not open is delivered to no node and no device,
-// and what is logged holds no key.
-func TestRegionWithoutItsKeyIsNotDelivered(t *testing.T) {
+// A region whose key does not open holds the node's whole mesh configuration
+// (no item is dropped) and is delivered to no device, and what is logged
+// holds no key.
+func TestRegionWithoutItsKeyHoldsTheNodeConfiguration(t *testing.T) {
 	var logged bytes.Buffer
 	before := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
@@ -152,16 +153,19 @@ func TestRegionWithoutItsKeyIsNotDelivered(t *testing.T) {
 	for _, kek := range []string{meshsecrettest.Other, ""} {
 		useTestKEK(t, kek)
 		member, err = NodeMember(db, proxy(1))
-		require.NoError(t, err)
-		assert.Nil(t, member, "no network is delivered to the node")
+		require.ErrorIs(t, err, ErrConfigHeld, "the node's configuration is held, not emptied")
+		assert.Nil(t, member)
+		assert.NotContains(t, err.Error(), plain)
 		config, err = DeviceConfig(ctx, db, device, meshFeatures, now)
 		require.NoError(t, err)
 		assert.Empty(t, config["networks"], "nor to the device")
 		regions, err := List(ctx, db)
 		require.NoError(t, err)
 		assert.Contains(t, regions[0].Warnings, WarningSecretUnavailable)
+		require.Len(t, regions[0].Members, 1)
+		assert.Contains(t, regions[0].Members[0].Warnings, WarningMeshConfigHeld)
 	}
-	assert.Contains(t, logged.String(), "a region network is not delivered")
+	assert.Contains(t, logged.String(), "the node's mesh configuration is held")
 	assert.NotContains(t, logged.String(), plain)
 	assert.NotContains(t, logged.String(), row.SecretSealed)
 }

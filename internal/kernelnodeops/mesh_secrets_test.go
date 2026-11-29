@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,18 +210,38 @@ func TestDesiredConfigHashFollowsTheKeys(t *testing.T) {
 	})
 }
 
-// A network whose key does not open is left out of the document sent, and
-// the log and the error hold no key.
-func TestConfigSnapshotLeavesOutNetworksWithoutKeys(t *testing.T) {
+// A network whose key does not open (another root key, none, a corrupted
+// reference) means no snapshot at all: not one without that network, which
+// the Agent would retire for good. The error and the log hold no key. (This
+// replaces the test that expected the network to be left out.)
+func TestConfigSnapshotIsNotSentWhenAKeyDoesNotOpen(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		env := meshKeys(t, db)
+		regionKey := env.regionKey(t)
 		_, row := env.build(t)
-		meshsecrettest.Use(t, meshsecrettest.Other)
-		snapshot, err := ConfigSnapshotOf(row)
-		require.NoError(t, err)
-		assert.Empty(t, meshSecrets(t, snapshot.GetConfigJson()), "neither network is sent with a wrong key")
-		assert.NotContains(t, string(snapshot.GetConfigJson()), meshsecret.ReferencePrefix)
-		assert.NotContains(t, string(snapshot.GetConfigJson()), `"id":"cn"`)
+		for _, kek := range []string{meshsecrettest.Other, ""} {
+			meshsecrettest.Use(t, kek)
+			snapshot, err := ConfigSnapshotOf(row)
+			require.ErrorIs(t, err, ErrKeyUnavailable, kek)
+			assert.Nil(t, snapshot)
+			assert.NotContains(t, err.Error(), regionKey)
+			assert.NotContains(t, err.Error(), meshLegacyKey)
+			assert.NotContains(t, err.Error(), env.legacy.SecretSealed)
+			_, err = WireHash(row)
+			require.ErrorIs(t, err, ErrKeyUnavailable, "a document that cannot be prepared has no wire hash")
+		}
+
+		// One corrupted reference among openable ones is enough.
+		meshsecrettest.Use(t)
+		corrupted := row
+		corrupted.ConfigJSON = strings.Replace(row.ConfigJSON, env.legacy.SecretSealed, "damaged", 1)
+		require.NotEqual(t, row.ConfigJSON, corrupted.ConfigJSON)
+		snapshot, err := ConfigSnapshotOf(corrupted)
+		require.ErrorIs(t, err, ErrKeyUnavailable)
+		assert.Nil(t, snapshot)
+		assert.NotContains(t, err.Error(), "damaged")
+		status := &agentv1pb.ConfigStatus{ConfigRevision: corrupted.Revision, ConfigHash: row.ConfigHash, Applied: true}
+		assert.Equal(t, model.ConfigVerdictMismatch, ConfigVerdict(corrupted, true, status), "not applied")
 
 		// A document that is not JSON is not sent, and the error says so
 		// without quoting it.
@@ -228,5 +249,65 @@ func TestConfigSnapshotLeavesOutNetworksWithoutKeys(t *testing.T) {
 		_, err = ConfigSnapshotOf(row)
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "not json")
+	})
+}
+
+// A network key that cannot be unsealed holds the node's mesh configuration:
+// no new desired row is stored and the old row stays as it was (revision,
+// hash, document), whether the key is a legacy network's or a region's, for
+// the refresh the stream uses and for node.sync.
+func TestHeldMeshConfigurationKeepsTheStoredRow(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		env.build(t)
+		before, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		for name, damage := range map[string]func(){
+			"legacy": func() {
+				require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", env.legacy.ID).Update("secret_sealed", "damaged").Error)
+			},
+			"region": func() {
+				require.NoError(t, db.Model(&model.MeshRegion{}).Where("id = ?", env.region.ID).Update("secret_sealed", "damaged").Error)
+			},
+		} {
+			t.Run(name, func(t *testing.T) {
+				var legacySealed, regionSealed string
+				require.NoError(t, db.Raw("SELECT secret_sealed FROM v5_mesh_legacy_network WHERE id = ?", env.legacy.ID).Scan(&legacySealed).Error)
+				require.NoError(t, db.Raw("SELECT secret_sealed FROM v5_mesh_region WHERE id = ?", env.region.ID).Scan(&regionSealed).Error)
+				t.Cleanup(func() {
+					require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", env.legacy.ID).Update("secret_sealed", legacySealed).Error)
+					require.NoError(t, db.Model(&model.MeshRegion{}).Where("id = ?", env.region.ID).Update("secret_sealed", regionSealed).Error)
+				})
+				damage()
+
+				_, err := BuildDesiredConfig(db, env.node)
+				require.ErrorIs(t, err, meshregion.ErrConfigHeld)
+				assert.NotContains(t, err.Error(), "damaged")
+				assert.NotContains(t, err.Error(), meshLegacyKey)
+
+				_, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now.Add(time.Hour))
+				require.ErrorIs(t, err, meshregion.ErrConfigHeld)
+				assert.False(t, changed)
+				_, err = SyncNode(ctx, db, nil, env.node, SyncNodeOptions{Force: true, Now: func() time.Time { return env.now.Add(time.Hour) }})
+				require.ErrorIs(t, err, meshregion.ErrConfigHeld, "node.sync pushes nothing either")
+
+				after, found, err := LoadDesiredConfig(ctx, db, env.node)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, before, after, "the stored row, mesh section included, is untouched")
+				assert.Equal(t, before.ConfigJSON, after.ConfigJSON, "byte for byte")
+				assert.Equal(t, before.Revision, after.Revision)
+				// A hold is never an empty list or a missing member: the
+				// Agent would retire every legacy name, or stop all networks.
+				assert.Len(t, meshSecrets(t, []byte(after.ConfigJSON)), 2)
+				assert.NotContains(t, after.ConfigJSON, `"networks":[]`)
+				assert.Contains(t, after.ConfigJSON, `"mesh":`)
+				assert.Contains(t, after.ConfigJSON, `"id":"cn"`)
+				assert.Contains(t, after.ConfigJSON, `"id":"old"`)
+			})
+		}
 	})
 }

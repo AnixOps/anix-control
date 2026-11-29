@@ -31,8 +31,10 @@ var errMeshSecretKEK = errors.New("the mesh network keys need sealing and the ro
 //     configurations (member "mesh", networks[].secret) with a reference to
 //     the sealed key (meshsecret.Reference), and gives the row the hash and
 //     the revision of the changed document: the hash covers the references,
-//     never a key. A network that no longer exists is left out of the
-//     document. The rows are rewritten rather than marked for a rebuild
+//     never a key. A network that matches no region or legacy network with
+//     a sealed key fails the step, naming the node and the network and never
+//     a key; it is not left out of the document, because the Agent retires
+//     an item dropped from its configuration for good. The rows are rewritten rather than marked for a rebuild
 //     because a rebuilt row would restart at revision 1, behind the
 //     revision an Agent already applied.
 //
@@ -132,9 +134,15 @@ func sealMeshSecrets(ctx context.Context, tx *gorm.DB, _ string) error {
 		}
 		blob, ok := sealed[kind+":"+ref]
 		if ref == "" || !ok {
-			// The network no longer exists, or has no sealed key: its item
-			// is not kept, and with it the plaintext.
-			return "", false, nil
+			// A plaintext key must not stay in the row, and dropping the
+			// item would make the node's Agent retire the network for good.
+			// So the step fails, and the operator learns which node and
+			// network (RewriteDesiredRows names the node; the message holds
+			// no key). Delete the stale desired configuration row of the
+			// node (it is rebuilt on the next sync) or restore the network,
+			// then migrate again.
+			return "", false, fmt.Errorf("network %q (%s) matches no region or legacy network with a sealed key; "+
+				"remove the stale row of the node's desired configuration or restore the network, then migrate again", id, item["kind"])
 		}
 		return meshsecret.Reference(kind, ref, blob), true, nil
 	})

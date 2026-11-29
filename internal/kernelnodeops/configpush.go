@@ -68,13 +68,22 @@ func WireHash(row model.KernelNodeDesiredConfig) (string, error) {
 	return documentHash(document), nil
 }
 
+// ErrKeyUnavailable reports a stored document that cannot be delivered
+// because the key a mesh network item refers to does not open (no usable root
+// key, one sealed under another, a corrupted reference). It is never partly
+// delivered: see DeliveredDocument.
+var ErrKeyUnavailable = errors.New("a mesh network key cannot be unsealed")
+
 // DeliveredDocument is a stored desired configuration as it is sent to the
 // node: each network item's secret that is a reference to a sealed key
-// (meshsecret.Reference) is replaced with the key it opens to. A network
-// whose key does not open (no usable root key, one sealed under another)
-// is left out of the document and logged without the key, so that it is not
-// delivered with a wrong or empty secret. A document without a reference
-// comes back byte for byte.
+// (meshsecret.Reference) is replaced with the key it opens to. If any
+// reference does not open (no usable root key, one sealed under another, a
+// corrupted reference) there is no document: it answers ErrKeyUnavailable,
+// naming the network id and never the key, and the caller sends nothing. A
+// network is not left out of the document, because the Agent records an item
+// that is dropped as retired and never brings it back (agent-contract.md,
+// "Held configuration"). A document without a reference comes back byte for
+// byte.
 func DeliveredDocument(stored string) (string, error) {
 	document, _, err := meshsecret.RewriteNetworks(stored, func(item map[string]any, secret string) (string, bool, error) {
 		if !meshsecret.IsReference(secret) {
@@ -82,8 +91,9 @@ func DeliveredDocument(stored string) (string, error) {
 		}
 		key, err := meshsecret.OpenReference(secret)
 		if err != nil {
-			slog.Warn("mesh: a network is not delivered, its key cannot be unsealed", "network", item["id"], "error", err)
-			return "", false, nil
+			id, _ := item["id"].(string)
+			slog.Warn("mesh: the configuration is not sent, a network key cannot be unsealed", "network", id, "error", err)
+			return "", false, fmt.Errorf("%w: network %q", ErrKeyUnavailable, id)
 		}
 		return key, true, nil
 	})

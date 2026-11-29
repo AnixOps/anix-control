@@ -69,7 +69,6 @@ func meshSecretsBefore(t *testing.T, db *gorm.DB, legacySealed string) (history 
 	networks := []map[string]any{
 		{"id": "cn", "kind": "managed", "secret": cnKey, "address": "10.150.0.1/16"},
 		{"id": "old", "kind": "legacy", "secret": legacyKey, "address": "10.126.0.5/16"},
-		{"id": "zz", "kind": "legacy", "secret": goneKey, "address": "10.127.0.5/16"},
 	}
 	withKeys, err := json.Marshal(map[string]any{"kind": "proxy", "mesh": map[string]any{"networks": networks, "region": map[string]any{"current": "cn"}}})
 	require.NoError(t, err)
@@ -178,7 +177,6 @@ func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
 		first := after.Desired[1]
 		assert.Contains(t, first.ConfigJSON, meshsecret.Reference(meshsecret.KindRegion, itoa(cnID), cnSealed))
 		assert.Contains(t, first.ConfigJSON, meshsecret.Reference(meshsecret.KindLegacy, "old", after.Legacy))
-		assert.NotContains(t, first.ConfigJSON, `"zz"`, "a network that no longer exists is not kept")
 		assert.Contains(t, first.ConfigJSON, `"region":{"current":"cn"}`, "the rest of the document is as it was")
 		sum := sha256.Sum256([]byte(first.ConfigJSON))
 		assert.Equal(t, hex.EncodeToString(sum[:]), first.ConfigHash, "the hash covers the references")
@@ -200,6 +198,34 @@ func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
 			return migrations.SealMeshSecrets(ctx, tx, dialectName(db))
 		}))
 		assert.Equal(t, after, readMesh(t, db, true))
+	})
+}
+
+// A plaintext network key that matches no region or legacy network fails the
+// step, naming the node and the network and never the key, and everything
+// stays as it was: the item is not dropped (the Agent would retire the
+// network for good) and the plaintext does not stay.
+func TestMeshSecretSealingStepFailsOnAnUnmatchedNetwork(t *testing.T) {
+	forEachDialect(t, func(t *testing.T, open opener) {
+		meshsecrettest.Use(t)
+		db := open(t)
+		history, at := meshSecretsBefore(t, db, oldLegacyForm(t, meshsecrettest.KEK, "old", legacyKey))
+		stale, err := json.Marshal(map[string]any{"kind": "proxy", "mesh": map[string]any{"networks": []map[string]any{
+			{"id": "cn", "kind": "managed", "secret": cnKey},
+			{"id": "zz", "kind": "legacy", "secret": goneKey},
+		}}})
+		require.NoError(t, err)
+		require.NoError(t, db.Exec(`UPDATE v4_kernel_node_desired_config SET config_json = ? WHERE node_id = 1`, string(stale)).Error)
+		before := readMesh(t, db, false)
+		_, err = migrations.RunSteps(context.Background(), db, history[:at+1], migrateOptions())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "proxy-1")
+		assert.Contains(t, err.Error(), `"zz"`)
+		for _, plain := range []string{cnKey, euKey, legacyKey, goneKey} {
+			assert.NotContains(t, err.Error(), plain)
+		}
+		assert.False(t, db.Migrator().HasColumn("v5_mesh_region", "secret_sealed"), "the step rolled back")
+		assert.Equal(t, before, readMesh(t, db, false))
 	})
 }
 
