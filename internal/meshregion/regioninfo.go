@@ -19,10 +19,12 @@ const (
 // regionInfo is the "region_info" of the managed network of region, whose
 // virtual segment is prefix (spec section 15.6 item 8): the region's code,
 // the directory of every enabled region (the region itself included) with its
-// virtual subnet, and the virtual addresses of the region's boundary nodes
-// in this network. It is display information only: no route, advertisement or
-// access rule follows from it. It is built for a managed network of a member
-// that lists mesh_region_info only; a legacy network never has one.
+// virtual subnet, and the virtual addresses of the boundary nodes in this
+// network (its own and those of other regions, chosen as its peers are).
+// It is display information only: no route, advertisement or access rule
+// follows from it. A device gets it when its kernel lists
+// mesh_region_info, an Agent node always (the Agent passes it on only to a
+// kernel that lists it); a legacy network never has one.
 func regionInfo(db *gorm.DB, region model.MeshRegion, prefix netip.Prefix) (map[string]any, error) {
 	var regions []model.MeshRegion
 	if err := db.Where("enabled = ?", true).Order("code ASC").Find(&regions).Error; err != nil {
@@ -76,7 +78,10 @@ func regionInfo(db *gorm.DB, region model.MeshRegion, prefix netip.Prefix) (map[
 		directory = append(directory, map[string]any{"code": item.code, "subnet": item.subnet})
 	}
 	var borders []model.MeshMember
-	if err := db.Where("region_id = ? AND home = ? AND boundary = ?", region.ID, true, true).Find(&borders).Error; err != nil {
+	// The boundary nodes of the network, as its peers are chosen: the
+	// region's own boundary nodes (a home row with the flag) and the
+	// boundary nodes of other regions in it (a row that is not a home row).
+	if err := db.Where("region_id = ? AND (home = ? OR boundary = ?)", region.ID, false, true).Find(&borders).Error; err != nil {
 		return nil, err
 	}
 	addresses := make([]netip.Addr, 0, len(borders))

@@ -1095,12 +1095,6 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	// The capabilities the node's latest report names: region_info goes to
-	// a node that lists mesh_region_info only (regioninfo.go).
-	reported, err := reportedFeaturesOf(db, node.String())
-	if err != nil {
-		return nil, err
-	}
 	networks := []map[string]any{}
 	var home *model.MeshRegion
 	var homeMember model.MeshMember
@@ -1166,13 +1160,15 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			"dns":         regionDNS(dns, resolvers[region.ID]),
 			"host_groups": groups,
 		}
-		if reported[FeatureRegionInfo] {
-			info, err := regionInfo(db, region, prefix)
-			if err != nil {
-				return nil, err
-			}
-			network["region_info"] = info
+		// The region's display information goes to every Agent node: an
+		// Agent passes it to its kernel only when the kernel lists
+		// mesh_region_info, and an older Agent leaves it out (it copies the
+		// known fields of a network only).
+		info, err := regionInfo(db, region, prefix)
+		if err != nil {
+			return nil, err
 		}
+		network["region_info"] = info
 		// Custom paths belong to the node's home region (paths.go).
 		if member.Home {
 			paths, err := deliveredPaths(db, AllowNode+":"+node.String(), region.ID)

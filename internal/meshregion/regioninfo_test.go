@@ -8,9 +8,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -72,28 +70,21 @@ func TestRegionInfoOfANode(t *testing.T) {
 		return networksByID(member["networks"].([]map[string]any))
 	}
 
-	// No report, or a report without the capability: no key at all.
-	for _, network := range networksOf(2) {
-		require.NotContains(t, network, "region_info")
-	}
-	reportFeatures(t, db, "proxy-2", "mesh", FeatureNativeKeys)
-	reportFeatures(t, db, "proxy-1", "mesh", FeatureRegionInfo)
-	encoded, err := json.Marshal(networksOf(2))
-	require.NoError(t, err)
-	require.NotContains(t, string(encoded), "region_info")
-	require.Contains(t, networksOf(2), "old", "the node has its legacy network")
-
-	// With the capability: managed networks only. The reports are per node.
-	reportFeatures(t, db, "proxy-2", "mesh", FeatureRegionInfo)
+	// Every Agent node gets it on its managed networks, whatever its report
+	// lists (the Agent decides what reaches its kernel); never on a legacy
+	// network.
 	directory := []map[string]any{{"code": "cn", "subnet": "10.150.0.0/16"}, {"code": "eu", "subnet": "10.152.0.0/16"}}
 	networks := networksOf(2)
 	require.Equal(t, map[string]any{"code": "cn", "directory": directory, "border_addresses": []string{border.Address}}, regionInfoOf(t, networks["cn"]))
 	require.Equal(t, KindLegacy, networks["old"]["kind"])
 	require.NotContains(t, networks["old"], "region_info", "a legacy network never has it")
-	// The boundary node is in eu as well: its network there lists eu's
-	// own code, the same directory and no border node (it is not eu's home).
+	// The boundary node of cn is a member of eu as well: eu's network lists
+	// it as a boundary node, at its address there, as eu's peers do.
+	var inEU model.MeshMember
+	require.NoError(t, db.Where("region_id = ? AND node_ref = ?", eu.ID, "proxy-1").First(&inEU).Error)
 	networks = networksOf(1)
-	require.Equal(t, map[string]any{"code": "eu", "directory": directory, "border_addresses": []string{}}, regionInfoOf(t, networks["eu"]))
+	require.Equal(t, map[string]any{"code": "eu", "directory": directory, "border_addresses": []string{inEU.Address}}, regionInfoOf(t, networks["eu"]))
+	require.Equal(t, map[string]any{"code": "eu", "directory": directory, "border_addresses": []string{inEU.Address}}, regionInfoOf(t, networksOf(3)["eu"]))
 	require.NotContains(t, networks["old"], "region_info")
 
 	// A second boundary node, and a new region, change what is built.
@@ -111,32 +102,6 @@ func TestRegionInfoOfANode(t *testing.T) {
 	_, err = UpdateMember(ctx, db, border.ID, 0, false, nil, now)
 	require.NoError(t, err)
 	require.Equal(t, []string{plain.Address}, regionInfoOf(t, networksOf(2)["cn"])["border_addresses"])
-
-	// A report that starts or stops to list the capability tells its node.
-	var told []string
-	cancel := OnChange(func(nodes []agentcontrol.AgentNode) {
-		for _, node := range nodes {
-			told = append(told, node.String())
-		}
-	})
-	defer cancel()
-	at := now
-	report := func(features string) {
-		t.Helper()
-		at = at.Add(time.Minute)
-		require.NoError(t, RecordStatus(ctx, db, proxy(2), fmt.Appendf(nil, `{"features":%s,"networks":[]}`, features), at, at))
-	}
-	report(`["mesh","mesh_region_info"]`)
-	told = nil
-	report(`["mesh"]`)
-	require.Contains(t, told, "proxy-2")
-	for _, network := range networksOf(2) {
-		require.NotContains(t, network, "region_info", "the latest report rules")
-	}
-	told = nil
-	report(`["mesh","mesh_region_info"]`)
-	require.Contains(t, told, "proxy-2")
-	require.Contains(t, networksOf(2)["cn"], "region_info")
 }
 
 // The device path: the key follows the capabilities the read names, else the
