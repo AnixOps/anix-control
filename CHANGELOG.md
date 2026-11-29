@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+## 5.0.18 - 2026-11-29
+
+### Changed
+
+- The subscription page warns instead of hiding the AnixOps Net downloads when
+  the reverse proxy marks a request from mainland China
+  (`X-AnixOps-Region: mainland`, the AnixOps-ansible default
+  `control_region_mode=warn`). A `451` (block mode) still hides the files.
+- Mesh: the intranet mesh runs in release builds; feature `mesh` is now
+  stable, so the mesh routes no longer answer `feature_disabled` and the Agent
+  negotiation offers `mesh.v1` in releases. The four default regions stay
+  disabled until an administrator enables them. A node receives a mesh
+  configuration only as a member of an enabled region (or while it waits for
+  its region), and a legacy network is delivered only to the bridge nodes and
+  delivery members registered for it, so nothing changes on a node until a
+  region is enabled or a legacy network is registered.
+- `TERMS.md` follows terms 2.2.1: the region clause no longer says our own
+  download channels refuse requests from mainland China. Wording only.
+
+### Fixed
+
+- TestAgentControlServerAdvertisesTheDataPlane and the other Agent Control tests that read the manager right after the HelloAck no longer fail at random: they now wait for the session, which the server registers just after the ack by design (test-only fix, no product change).
+- The protocol runtime compatibility tests no longer fail at random when two
+  Agent Control fixtures drew the same node id: ids now count up within the
+  test process and inherit no revision from an earlier test.
+- The forward configuration push test no longer fails at random: it now waits for the snapshot counter, which is bumped just after the send, instead of reading it the instant the snapshot arrives.
+- A test-only fix makes the lease tests wait for the lease elector to stop before the test's temporary database is removed.
+- Release: the Release Tag workflow with `replace_unreleased` also deletes the
+  old tag from its own checkout, so it can create the new tag instead of
+  failing with "tag already exists" after deleting the remote one.
+
 ## 5.0.17 - 2026-11-29
 
 ### Changed
