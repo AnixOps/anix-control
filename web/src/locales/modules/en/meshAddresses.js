@@ -15,6 +15,7 @@ export default {
       settings: 'Settings'
     },
     common: {
+      listSeparator: ', ',
       cancel: 'Cancel',
       save: 'Save',
       delete: 'Delete…',

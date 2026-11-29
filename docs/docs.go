@@ -11597,7 +11597,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "bridged_by": {
-                    "description": "BridgedBy: for a local name, the other bridge nodes whose external\nroutes hold its address; the traffic goes through their bridge, not\nthrough the gateway that publishes the name.",
+                    "description": "BridgedBy: for a local name, the other bridge nodes of the gateway's\nhome region whose external routes hold its address; the traffic goes\nthrough their bridge, not through the gateway that publishes the name.",
                     "type": "array",
                     "items": {
                         "type": "string"

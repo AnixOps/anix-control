@@ -548,16 +548,24 @@ func TestBridgeLockHeldAlert(t *testing.T) {
 // section 15.12 item 5). Only the gateway's own bridge counts: a name
 // another gateway publishes for a bridged address stays local and names
 // the bridge nodes. The kind follows the bridge as it is now, and a
-// duplicate is marked whatever its kind (R28).
+// duplicate is marked whatever its kind (R28). Only bridge nodes of the
+// gateway's own region are listed in bridged_by.
 func TestExternalDeviceNames(t *testing.T) {
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/24")
+	eu := region(t, db, "eu", "10.152.0.0/24")
 	for _, i := range []uint32{1, 2, 3} {
 		_, err := AddNode(ctx, db, cn.ID, proxy(i), false, now)
 		require.NoError(t, err)
 	}
 	bridge, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{"192.168.50.0/24", "100.100.1.1/32"}, Allow: []string{"node:proxy-3"}}, now)
+	require.NoError(t, err)
+	// A bridge advertises its routes only in its own region: the bridge of
+	// another region with the same addresses is not listed in bridged_by.
+	_, err = AddNode(ctx, db, eu.ID, proxy(4), false, now)
+	require.NoError(t, err)
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-4", Interface: "eth1", Routes: []string{"192.168.50.0/24"}, Allow: []string{}}, now)
 	require.NoError(t, err)
 	for _, input := range []DeviceNameInput{
 		{Gateway: "proxy-1", Name: "nas", Address: "192.168.50.7"},

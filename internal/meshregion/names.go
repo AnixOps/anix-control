@@ -49,9 +49,9 @@ type NameEntry struct {
 	// Duplicate: another entry has the same name; every one is answered
 	// (R28).
 	Duplicate bool `json:"duplicate"`
-	// BridgedBy: for a local name, the other bridge nodes whose external
-	// routes hold its address; the traffic goes through their bridge, not
-	// through the gateway that publishes the name.
+	// BridgedBy: for a local name, the other bridge nodes of the gateway's
+	// home region whose external routes hold its address; the traffic goes
+	// through their bridge, not through the gateway that publishes the name.
 	BridgedBy []string `json:"bridged_by"`
 }
 
@@ -262,7 +262,7 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 				source = NameExternal
 			} else {
 				for _, bridge := range bridges {
-					if bridge.NodeRef != name.GatewayRef && holds(external[bridge.NodeRef], address) {
+					if bridge.NodeRef != name.GatewayRef && homeRegion[bridge.NodeRef] == region && holds(external[bridge.NodeRef], address) {
 						bridgedBy = append(bridgedBy, bridge.NodeRef)
 					}
 				}
