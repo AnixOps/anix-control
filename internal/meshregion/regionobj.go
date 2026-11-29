@@ -64,7 +64,9 @@ func defaultDirectory(db *gorm.DB) (Directory, error) {
 // item 3): null, or the member's latest region change while it is pending,
 // or rejected and not since superseded (a newer change of the member,
 // withdrawn or approved, replaces it). The member is a node (nodeRef) or a
-// device (deviceID).
+// device (deviceID). Only the member's own requests are shown: a pending
+// move an administrator created is not the member's to withdraw. A request
+// for a region deleted since is null: the kernel takes only region codes.
 func regionRequestValue(db *gorm.DB, nodeRef string, deviceID uint) (any, error) {
 	query := db.Order("id DESC").Limit(1)
 	if nodeRef != "" {
@@ -76,7 +78,7 @@ func regionRequestValue(db *gorm.DB, nodeRef string, deviceID uint) (any, error)
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 || (rows[0].Status != model.MeshChangePending && rows[0].Status != model.MeshChangeRejected) {
+	if len(rows) == 0 || rows[0].Source != model.MeshChangeMember || (rows[0].Status != model.MeshChangePending && rows[0].Status != model.MeshChangeRejected) {
 		return nil, nil
 	}
 	codes, err := regionCodes(db)
@@ -84,7 +86,11 @@ func regionRequestValue(db *gorm.DB, nodeRef string, deviceID uint) (any, error)
 		return nil, err
 	}
 	row := rows[0]
-	value := map[string]any{"id": strconv.FormatUint(uint64(row.ID), 10), "region": codes[row.ToRegionID], "state": row.Status, "reason": row.Reason, "reject_reason": ""}
+	code, ok := codes[row.ToRegionID]
+	if !ok || code == "" {
+		return nil, nil
+	}
+	value := map[string]any{"id": strconv.FormatUint(uint64(row.ID), 10), "region": code, "state": row.Status, "reason": row.Reason, "reject_reason": ""}
 	if row.Status == model.MeshChangeRejected {
 		value["reject_reason"] = row.Note
 	}

@@ -78,7 +78,7 @@
 - `current`：节点主地区的代码；该地区网络未下发（例如地区停用）时为 `null`，`basis` 同为 `null`。`basis`：`admin`（管理员加入或移动，也是没有记录时的取值）、`migration`（节点申请经批准迁入）、`latency`（按时延自动选区，见下）。主成员行的 `region_basis` 记录。
 - `directory`：D.2.2 的目录对象，由 `internal/meshregion` 的 `BuildDirectory` 生成（设备经 `GET /api/v5/mesh/device/directory` 取同一份）。`preferred` 为组网设置中的默认偏好区域代码或 `null`。只列有边界节点且该节点最近一次 `mesh.status` 的 `region_probe.responder.public_key` 合规（44 字符标准 base64，32 字节，非全零）并有 IP 字面量地址的地区；节点没有这样的地区时 `regions` 为 `[]`。
 - `responder`：只对边界节点（主成员行 `boundary`）下发，监听端口为组网设置的 `responder_port`（默认 11013）；其他节点为 `null`。
-- 网络项带 `region_request`（D.7 第 3 条），只出现在主地区网络：`null`，或该节点最近一条地区变更为待处理（`state: "pending"`）、或被拒（`state: "rejected"`，`reject_reason` 为管理员备注）时的 `{ "id": "<变更编号>", "region": "<目标地区代码>", "state", "reason", "reject_reason" }`。批准、撤回，或之后管理员移动了节点，则为 `null`。节点的申请、驳回与撤回都立即推送其配置。
+- 网络项带 `region_request`（D.7 第 3 条），只出现在主地区网络：`null`，或该节点最近一条地区变更为待处理（`state: "pending"`）、或被拒（`state: "rejected"`，`reject_reason` 为管理员备注）时的 `{ "id": "<变更编号>", "region": "<目标地区代码>", "state", "reason", "reject_reason" }`。批准、撤回，或之后管理员移动了节点，则为 `null`。只反映节点自己提出的申请，最近一条为管理员发起的变更、或目标地区已删除时也为 `null`。节点的申请、驳回与撤回都立即推送其配置。
 - 面板始终下发这两项，Agent 按本机内核能力名单省略内核不接受的部分（`region` 只交给列出 `mesh_region_probe` 的内核，`region_request` 只交给列出 `mesh_region_request_state` 的内核），同 `dns`、`external_bridge`。
 - **自动选区的节点**：管理员以「自动地区」加入的节点（`POST /api/v4/kernel/mesh/auto-members {"node":"proxy-<id>"}`，`GET` 列出，`DELETE .../{id}` 取消）在选定地区前的配置为 `{"networks": [], "region": {"current": null, "basis": null, "directory": …, "responder": null}}`。节点测量目录后在 `mesh.status` 带 `region_probe.regions`（第 3 节）；其中至少一个已启用地区有时延时，面板按 D.5 选区：已启用且有时延的地区得分取时延，默认偏好区域取时延的 0.8 倍，最小者胜，得分相同依次按地区 `sort`、`id`。节点按 AddNode 的方式获得该地区服务器段的固定地址（非边界），`basis` 为 `latency`，配置随即推送。已入网的节点不重新选区；管理员直接把该节点加入某地区则取代等待。
 
@@ -150,7 +150,7 @@
    - `POST /api/v5/mesh/device/report`：请求体即第 3 节 `mesh.status` 载荷，另加顶层 `features`（字符串数组，本机内核的能力名单，可省；不超过 256 KiB；`peers[].latency_ms` 为 0 至 600000 的数值或 `null`，每个网络至多 1024 个对端；顶层 `region_probe` 可省，为 `null` 或对象，其 `suggestion` 为 `null` 或 `{region, current_median_ms, suggested_median_ms, since}`——地区代码、非负整数毫秒与 RFC 3339 时间，不合规回 400；其他未知顶层字段保留不拒绝），成功回 204，不带任何指令。设备尚无静态公钥时，取上报中 `id` 为所在地区代码的网络的 `static_key` 登记，并推送该地区节点的配置；已登记后上报不同的值不予采用，设备列表标出「公钥不一致」，尚未登记的已接入设备标出「未登记公钥」。只有当前有效的设备令牌发出的上报才能登记（重新接入或吊销后，旧令牌在途的上报不予采用）；已属于成员或其他设备的公钥不予登记，标出「公钥与其他成员重复」，接入时提交这样的公钥回 409。设备经批准迁往其他地区时清空公钥（网络名改变，内核为新网络生成新公钥），由迁移后的首次上报重新登记。最近一次上报超过 3 分钟，或接入后从未上报且超过 3 分钟未读取配置，显示为「控制面失联」。
    - `GET /api/v5/mesh/device/directory`（D.2.1）：`Authorization: Bearer` 为入网凭据（`mse_`，有效即未过期、未撤回，且未使用或在首次使用后 10 分钟内；读取不消耗凭据、不写库）或设备令牌（`msd_`），回 `{"data": <目录>}`（第 2 节）；其他情况回 401。`preferred` 为凭据的偏好区域，否则为默认偏好区域，设备令牌取默认。限流与功能门控同其他设备接口。
    - `POST /api/v5/mesh/device/region-change`：`{"region":"eu","reason":"可选，至多 500 字"}`，请求体不超过 16 KiB，申请迁移到其他地区，回 201；管理员在「地区变更」中批准后设备获得新地区的地址，下次读取配置即生效。每台设备同时至多一个待审批申请。
-   - `DELETE /api/v5/mesh/device/region-change`（D.7 第 2 条）：撤回本设备待审批的地区变更申请（记为 `withdrawn`，保留在管理员的地区变更历史），并清除仍显示的被拒申请，使 `region_request` 为 `null`；没有申请时也回 204。
+   - `DELETE /api/v5/mesh/device/region-change`（D.7 第 2 条）：撤回本设备自己提出的待审批地区变更申请（管理员发起的移动不受影响）（记为 `withdrawn`，保留在管理员的地区变更历史），并清除仍显示的被拒申请，使 `region_request` 为 `null`；没有申请时也回 204。
    - `POST /api/v5/mesh/device/subnet-request`（R35，仅完整节点）：`{"cidrs":["192.168.1.0/24"]}`，请求体不超过 16 KiB，申请通告本机局域网网段，回 202（无应答体）。`cidrs` 为私有 IPv4 网段，主机位须为 0，至多 16 项，不合规回 400 `invalid_request`；空数组撤回待审批申请；接入端回 409 `mesh_conflict`。每台设备同时至多一个待审批申请，新申请替换旧申请。管理员在设备详情中批准（`POST /api/v4/kernel/mesh/devices/{id}/subnet-request/approve`，请求体 `{"subnets":[…]}` 须与当前申请一致，否则 409）后，申请的网段替换已确认网段，检查同 `PUT …/subnets`（与地区、主机组总网段、保留网段、其他完整节点或外部网络桥接重叠回 409），设备下次读取配置即生效；驳回（`DELETE /api/v4/kernel/mesh/devices/{id}/subnet-request`）保留原已确认网段。不提供查询申请状态的接口，设备以读取到的 `subnets.advertise` 为准。
    - 令牌被吊销或设备被删除后回 401；重新接入需为该设备签发新凭证。
 4. 吊销与删除使设备的静态公钥移出 `native_keys`（吊销同时释放该公钥，重新接入时重新提交），Control 立即推送该地区节点的配置，各节点随即关闭并拒绝该设备的会话；删除后其地址可能分给其他设备。设备仍持有地区网络密钥，但地区网络只接纳清单中的公钥；如仍需更换网络密钥，在地区列表中「更换网络密钥」（`POST /api/v4/kernel/mesh/regions/{id}/rotate-secret`）：新密钥立即推送到该地区全部节点，设备在下次读取配置时获得，期间该地区连接短暂中断。
@@ -166,7 +166,7 @@
 
 - `region` 为目标地区代码，`reason` 最多 500 个字符，可省略。
 - Control 以上报会话的节点身份记录一条来源为 `member` 的待处理申请，节点只能为自己申请。目标地区不存在、已是当前地区、节点不在组网中或已有待处理申请时按 `bad_payload` 拒绝。
-- 载荷 `{ "withdraw": true }`（D.7 第 2 条）撤回本节点待审批的申请，并清除仍显示的被拒申请（记为 `withdrawn`）；没有申请时按成功处理，不拒绝。节点的申请、驳回与撤回都立即推送其配置，`region_request` 随之变化（第 2 节）。
+- 载荷 `{ "withdraw": true }`（D.7 第 2 条）只撤回本节点自己提出的待审批申请（管理员发起的移动不受影响），并清除仍显示的被拒申请（记为 `withdrawn`）；没有申请时按成功处理，不拒绝。节点的申请、驳回与撤回都立即推送其配置，`region_request` 随之变化（第 2 节）。
 - 不回执；网络管理者在面板批准后，节点经配置推送获得新地区的网络与地址，拒绝时配置不变。
 
 ## 6. 不在本约定内
