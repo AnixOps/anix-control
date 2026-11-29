@@ -304,6 +304,13 @@ func SaveSettings(ctx context.Context, db *gorm.DB, input SettingsInput, now tim
 		if err := checkLegacyOverlap(tx, "host_group_supernet", supernet); err != nil {
 			return err
 		}
+		var listening int64
+		if err := tx.Model(&model.MeshLegacyNetwork{}).Where("listen_port = ?", port).Count(&listening).Error; err != nil {
+			return err
+		}
+		if listening > 0 {
+			return conflict("responder_port: a legacy network listens on %d", port)
+		}
 		for _, raw := range reserved {
 			if err := checkFullNodeSubnets(tx, "reserved_ranges", netip.MustParsePrefix(raw)); err != nil {
 				return err

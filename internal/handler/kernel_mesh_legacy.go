@@ -18,13 +18,13 @@ import (
 // legacyAudit is the audit record of a legacy network change: never the
 // network key.
 func legacyAudit(row model.MeshLegacyNetwork) string {
-	content, _ := json.Marshal(map[string]any{"code": row.Code, "name": row.Name, "secure_mode": row.SecureMode, "cipher": row.Cipher, "cidr": row.CIDR, "subnets": row.Subnets, "peers": row.Peers})
+	content, _ := json.Marshal(map[string]any{"code": row.Code, "name": row.Name, "secure_mode": row.SecureMode, "cipher": row.Cipher, "cidr": row.CIDR, "subnets": row.Subnets, "peers": row.Peers, "listen_port": row.ListenPort})
 	return string(content)
 }
 
 // ListMeshLegacyNetworks godoc
 // @Summary The mesh's legacy networks
-// @Description Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). Warnings: legacy_bridge_insufficient (fewer than two bridge nodes online in some region; the configuration is delivered all the same), secret_unavailable (the network key cannot be unsealed, so the network is not delivered). The network key is never answered.
+// @Description Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges). The network key is never answered.
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth
@@ -45,13 +45,13 @@ func (h *MeshHandler) ListMeshLegacyNetworks(c *gin.Context) {
 
 // CreateMeshLegacyNetwork godoc
 // @Summary Register a legacy network
-// @Description code (like a region code, different from every region and legacy network code; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-<region code>), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Audited (module mesh, action mesh_legacy_create).
+// @Description code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-<region code>), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port or the responder port, 409 mesh_conflict when another legacy network has it), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).
 // @Tags Kernel
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body meshregion.LegacyInput true "code, name, secret, secure_mode, cipher, cidr, subnets, peers"
-// @Success 201 {object} model.MeshLegacyNetwork
+// @Param request body meshregion.LegacyInput true "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers"
+// @Success 201 {object} meshregion.LegacyNetworkView
 // @Router /api/v4/kernel/mesh/legacy-networks [post]
 func (h *MeshHandler) CreateMeshLegacyNetwork(c *gin.Context) {
 	db, ok := h.database(c)
@@ -60,7 +60,7 @@ func (h *MeshHandler) CreateMeshLegacyNetwork(c *gin.Context) {
 	}
 	var input meshregion.LegacyInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		kernelError(c, http.StatusBadRequest, "invalid_request", "code, name, secret, secure_mode, cipher, cidr, subnets and peers are expected")
+		kernelError(c, http.StatusBadRequest, "invalid_request", "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets and peers are expected")
 		return
 	}
 	row, err := meshregion.CreateLegacyNetwork(c.Request.Context(), db, input, h.now())
@@ -69,19 +69,24 @@ func (h *MeshHandler) CreateMeshLegacyNetwork(c *gin.Context) {
 		return
 	}
 	h.audit(c, db, "mesh_legacy_create", row.ID, legacyAudit(row))
-	kernelData(c, http.StatusCreated, row)
+	view, err := meshregion.LegacyNetwork(c.Request.Context(), db, row.ID, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusCreated, view)
 }
 
 // UpdateMeshLegacyNetwork godoc
 // @Summary Change a legacy network
-// @Description The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Audited (module mesh, action mesh_legacy_update).
+// @Description The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update).
 // @Tags Kernel
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param legacy_id path int true "legacy network id"
-// @Param request body meshregion.LegacyInput true "code, name, secret, secure_mode, cipher, cidr, subnets, peers"
-// @Success 200 {object} model.MeshLegacyNetwork
+// @Param request body meshregion.LegacyInput true "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers"
+// @Success 200 {object} meshregion.LegacyNetworkView
 // @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id} [put]
 func (h *MeshHandler) UpdateMeshLegacyNetwork(c *gin.Context) {
 	db, ok := h.database(c)
@@ -94,7 +99,7 @@ func (h *MeshHandler) UpdateMeshLegacyNetwork(c *gin.Context) {
 	}
 	var input meshregion.LegacyInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		kernelError(c, http.StatusBadRequest, "invalid_request", "code, name, secret, secure_mode, cipher, cidr, subnets and peers are expected")
+		kernelError(c, http.StatusBadRequest, "invalid_request", "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets and peers are expected")
 		return
 	}
 	row, err := meshregion.UpdateLegacyNetwork(c.Request.Context(), db, id, input, h.now())
@@ -103,7 +108,12 @@ func (h *MeshHandler) UpdateMeshLegacyNetwork(c *gin.Context) {
 		return
 	}
 	h.audit(c, db, "mesh_legacy_update", row.ID, legacyAudit(row))
-	kernelData(c, http.StatusOK, row)
+	view, err := meshregion.LegacyNetwork(c.Request.Context(), db, row.ID, h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, view)
 }
 
 // DeleteMeshLegacyNetwork godoc

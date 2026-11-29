@@ -201,6 +201,10 @@ export default {
       secret: 'Network key',
       secretHelp: 'The key of the existing network. It is stored encrypted and is not shown again.',
       secretEditHelp: 'Leave empty to keep it. A value replaces the stored key.',
+      listenPort: 'Listen port',
+      listenPortHelp: 'The port of this legacy network at the bridge nodes, 1024 to 65535. It cannot be the region network port (11010) or the probe responder port, and no two legacy networks share one. A change is delivered again.',
+      listenPortRange: 'An integer from 1024 to 65535',
+      listenPortValue: 'Port {port}',
       secureMode: 'Secure mode',
       secureModeHelp: 'Must match the existing network.',
       cipher: 'Cipher',
@@ -219,9 +223,17 @@ export default {
       state: 'State',
       ok: 'Normal',
       warnings: {
-        legacy_bridge_insufficient: 'Fewer than 2 bridge nodes online',
-        secret_unavailable: 'Key unavailable'
+        secret_unavailable: 'Key unavailable',
+        bridge_address_conflict: 'A bridge address conflicts with another node'
       },
+      alerts: {
+        legacy_bridge_missing: '{region}: no bridge node online ({online} of {total} designated)',
+        legacy_bridge_insufficient: '{region}: fewer than 2 bridge nodes online ({online} of {total} designated)',
+        noBridge: 'No bridge node designated'
+      },
+      fewBridgesTitle: 'Fewer than 2 bridge nodes',
+      fewBridgesMessage: 'After this change {region} has {count} designated bridge node(s). With fewer than 2 there is no redundancy: if the node goes offline, the region loses its link to the legacy network.',
+      fewBridgesConfirm: 'Continue',
       addTitle: 'Add legacy network',
       editTitle: 'Edit {name}',
       edit: 'Edit…',
@@ -236,7 +248,7 @@ export default {
       removeBridgeMessage: 'The node leaves this legacy network and its ranges are withdrawn.',
       removeConfirm: 'Remove',
       deleteTitle: 'Delete legacy network {name}',
-      deleteMessage: 'The network is removed from every bridge node, its ranges are withdrawn and the stored key is deleted. This cannot be undone.'
+      deleteMessage: 'The network is removed from every bridge node, its ranges are withdrawn and the stored key is deleted. This cannot be undone, and creating it again requires entering the key again.'
     },
     paths: {
       title: 'Custom paths',

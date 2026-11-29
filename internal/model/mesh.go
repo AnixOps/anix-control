@@ -331,17 +331,21 @@ func (MeshAutoNode) TableName() string { return "v5_mesh_auto_node" }
 // administrator and the access addresses (host:port) of nodes already in
 // the network. The network key is never in a JSON answer.
 type MeshLegacyNetwork struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	Code         string    `gorm:"size:16;not null;uniqueIndex" json:"code"`
-	Name         string    `gorm:"size:64;not null;uniqueIndex" json:"name"`
-	SecretSealed string    `gorm:"type:text;not null" json:"-"`
-	SecureMode   bool      `gorm:"not null" json:"secure_mode"`
-	Cipher       string    `gorm:"size:16;not null" json:"cipher"`
-	CIDR         string    `gorm:"column:cidr;size:18;not null" json:"cidr"`
-	Subnets      string    `gorm:"type:text;not null" json:"-"`
-	Peers        string    `gorm:"type:text;not null" json:"-"`
-	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
+	ID           uint   `gorm:"primaryKey" json:"id"`
+	Code         string `gorm:"size:16;not null;uniqueIndex" json:"code"`
+	Name         string `gorm:"size:64;not null;uniqueIndex" json:"name"`
+	SecretSealed string `gorm:"type:text;not null" json:"-"`
+	SecureMode   bool   `gorm:"not null" json:"secure_mode"`
+	Cipher       string `gorm:"size:16;not null" json:"cipher"`
+	CIDR         string `gorm:"column:cidr;size:18;not null" json:"cidr"`
+	Subnets      string `gorm:"type:text;not null" json:"-"`
+	Peers        string `gorm:"type:text;not null" json:"-"`
+	// ListenPort is the port of the legacy item at the bridge nodes
+	// (0060_mesh_legacy_listen_port): 1024 to 65535, not the region network
+	// port, unique among the legacy networks.
+	ListenPort int       `gorm:"not null;default:11011" json:"listen_port"`
+	CreatedAt  time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt  time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (MeshLegacyNetwork) TableName() string { return "v5_mesh_legacy_network" }
@@ -361,7 +365,7 @@ func (MeshLegacyBridge) TableName() string { return "v5_mesh_legacy_bridge" }
 
 // MeshModels are the mesh's tables (0045_mesh_regions, 0046_mesh_addresses,
 // 0047_mesh_enrollment, 0048_mesh_full_nodes, 0051_mesh_external_bridges,
-// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks).
+// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks, 0060_mesh_legacy_listen_port).
 func MeshModels() []any {
 	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}}
 }

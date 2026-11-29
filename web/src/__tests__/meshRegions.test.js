@@ -67,29 +67,85 @@ describe('MeshRegions', () => {
     await flushPromises()
     const members = wrapper.get('[data-testid="mesh-member-table"]').text()
     expect(members).toContain('等待接管现有组网程序')
+    expect(wrapper.get('[data-testid="mesh-takeover-help"]').text()).toContain('Agent 暂不应用组网配置')
+    expect(wrapper.get('[data-testid="mesh-takeover-help"]').text()).toContain('以 root 执行')
     expect(wrapper.get('[data-testid="mesh-takeover-help"]').text()).toContain('anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh')
     wrapper.unmount()
   })
 
-  it('shows the kept local legacy network and the unreadable configuration warning', async () => {
+  const UNREADABLE = 'the local legacy configuration cannot be read by the Agent; run anix-agent mesh takeover as root'
+  const NAME_TAKEN = "a local legacy network has this name; the panel's network is not applied"
+  const KEPT = 'kept from the local installer configuration: legacy network Old Net is not delivered by the panel'
+
+  it('shows the kept local legacy networks and the unreadable configuration warning', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
       { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
-        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: [],
-          local_legacy: [{ id: 'legacy-local', running: true, address: '10.126.0.7/16', alerts: [{ code: 'legacy_network_unmanaged' }] }],
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: [], delivered_ids: ['cn'],
+          local_legacy: [
+            { id: 'legacy-local', name: 'Old Net', running: true, address: '10.126.0.7/16', refused: false, alerts: [{ code: 'legacy_network_unmanaged', detail: KEPT, reason: 'kept' }] },
+            { id: 'legacy-local-2', running: false, address: '10.130.0.7/16', refused: true, alerts: [] }
+          ],
           status: { networks: [{ id: 'cn', running: true }, { id: 'legacy-local', running: true, alerts: [{ code: 'legacy_network_unmanaged' }] }] }, status_received_at: fresh() },
-        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false, warnings: ['local_legacy_config_unreadable'], local_legacy: [],
-          status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'local configuration unreadable' }] }] }, status_received_at: fresh() }
+        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false, warnings: ['local_legacy_config_unreadable'], local_legacy: [], delivered_ids: ['cn'],
+          status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: UNREADABLE, reason: 'config_permission' }] }] }, status_received_at: fresh() }
       ] }
     ])
     const wrapper = mount(MeshRegions, { attachTo: document.body })
     await flushPromises()
     const members = wrapper.get('[data-testid="mesh-member-table"]').text()
-    expect(members).toContain('本地保留的旧网')
-    expect(members).toContain('该节点保留了本机安装器配置的旧网，面板未下发。')
+    expect(members).toContain('本地保留的旧网络')
+    expect(members).toContain('请在「旧网络」中录入同名旧网络（网络名：Old Net）。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。')
+    // Without a name the parenthetical is left out.
+    expect(members).toContain('请在「旧网络」中录入同名旧网络。下发集合上线前')
     expect(members).toContain('10.126.0.7/16')
-    expect(members).toContain('本机旧网配置无法读取')
+    expect(members).toContain('10.130.0.7/16')
+    expect(members).toContain('内核拒收，未应用')
+    expect(members.match(/内核拒收，未应用/g)).toHaveLength(1)
+    expect(members).toContain('本机旧网络配置无法读取')
     expect(wrapper.findAll('[data-testid="mesh-local-legacy"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="mesh-local-legacy-item"]')).toHaveLength(2)
+    expect(wrapper.find(`[title="${UNREADABLE}"]`).exists()).toBe(true)
     expect(members).not.toContain('legacy_network_unmanaged')
+    wrapper.unmount()
+  })
+
+  it('shows a delivered network held back by the name of a kept one as a danger badge with the Agent text', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: ['local_legacy_name_taken'], local_legacy: [], delivered_ids: ['cn', 'old'],
+          status: { networks: [{ id: 'cn', running: true }, { id: 'old', running: false, alerts: [{ code: 'legacy_network_unmanaged', detail: NAME_TAKEN, reason: 'name_taken' }] }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const members = wrapper.get('[data-testid="mesh-member-table"]').text()
+    expect(members).toContain('与本机保留的旧网络同名，面板网络未应用')
+    expect(members).not.toContain('本机旧网络配置无法读取')
+    const badge = wrapper.find(`[title="${NAME_TAKEN.replace(/"/g, '&quot;')}"]`)
+    expect(badge.exists()).toBe(true)
+    expect(badge.classes().join(' ')).toMatch(/danger/)
+    wrapper.unmount()
+  })
+
+  it('does not treat a panel network with a legacy-local id, or one of a disabled region, as a kept one', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        // The panel delivers a network whose id is legacy-local: it is the panel's, so the node is running.
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: [], local_legacy: [], delivered_ids: ['legacy-local'],
+          status: { networks: [{ id: 'legacy-local', running: true }] }, status_received_at: fresh() },
+        // A kept entry whose id the panel does not deliver (its region is disabled) stays out of the state.
+        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false, warnings: [], delivered_ids: [],
+          local_legacy: [{ id: 'legacy-local', running: true, address: '10.126.0.7/16', refused: false, alerts: [] }],
+          status: { networks: [{ id: 'legacy-local', running: true }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const rows = wrapper.get('[data-testid="mesh-member-table"]').findAll('tbody tr')
+    expect(rows[0].text()).toContain('运行中')
+    expect(rows[0].text()).not.toContain('本地保留的旧网络')
+    expect(rows[1].text()).toContain('本地保留的旧网络')
+    expect(rows[1].text()).toContain('10.126.0.7/16')
     wrapper.unmount()
   })
 

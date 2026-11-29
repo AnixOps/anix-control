@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isLegacyLocalId, localLegacy, memberRows, securityBadges, STATUS_STALE_MS, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -112,8 +112,25 @@ describe('mesh model', () => {
     expect(localLegacy(member)).toHaveLength(1)
     expect(localLegacy({})).toEqual([])
     // The same alert on a network the panel delivered is the member warning, not an alert badge.
-    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'local configuration unreadable' }] }] } }).alerts).toEqual([])
+    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'the local legacy configuration is invalid; the legacy network is not kept', reason: 'config_invalid' }] }] } }).alerts).toEqual([])
     expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'address_conflict' }] }] } }).alerts).toEqual(['address_conflict'])
+  })
+
+  it('uses the ids the panel delivers: a kept network is outside them and has the legacy-local form', () => {
+    expect(isKeptLocalNetwork({}, 'legacy-local')).toBe(true)
+    expect(isKeptLocalNetwork({ delivered_ids: ['cn'] }, 'legacy-local-2')).toBe(true)
+    expect(isKeptLocalNetwork({ delivered_ids: ['legacy-local'] }, 'legacy-local')).toBe(false)
+    expect(isKeptLocalNetwork({ delivered_ids: [] }, 'mystery')).toBe(false)
+    // A panel network with the legacy-local id counts in the state, and a kept one does not.
+    const own = { delivered_ids: ['legacy-local'], status: { networks: [{ id: 'legacy-local', running: true, forward_secrecy: false }] } }
+    expect(statusSummary(own, Date.now()).state).toBe('running')
+    expect(securityBadges(own)).toEqual(['no_forward_secrecy'])
+    const kept = { delivered_ids: [], status: { networks: [{ id: 'cn', running: true }, { id: 'legacy-local', running: false, alerts: [{ code: 'legacy_network_unmanaged' }] }] } }
+    expect(statusSummary(kept, Date.now()).state).toBe('running')
+    // The Agent's text of the alert on a delivered network is a hint; a kept entry's is not.
+    expect(unmanagedDetail({ delivered_ids: ['old'], status: { networks: [{ id: 'old', alerts: [{ code: 'legacy_network_unmanaged', detail: 'a local legacy network has this name; the panel\'s network is not applied' }] }] } })).toBe("a local legacy network has this name; the panel's network is not applied")
+    expect(unmanagedDetail({ delivered_ids: [], status: { networks: [{ id: 'legacy-local', alerts: [{ code: 'legacy_network_unmanaged', detail: 'kept' }] }] } })).toBe('')
+    expect(unmanagedDetail({})).toBe('')
   })
 
   it('recognizes the disabled feature', () => {

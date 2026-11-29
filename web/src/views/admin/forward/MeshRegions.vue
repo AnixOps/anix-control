@@ -94,12 +94,13 @@
           <span class="mesh-badges">
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
-            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" tone="warning" :label="alertLabel(code)" />
+            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" :tone="code === 'local_legacy_name_taken' ? 'danger' : 'warning'" :label="alertLabel(code)" :title="warningHint(row, code)" />
             <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
             <UiBadge v-if="localLegacy(row).length" tone="warning" :label="t('mesh.page.localLegacy.badge')" data-testid="mesh-local-legacy" />
           </span>
-          <span v-if="localLegacy(row).length" class="fwd-muted">
-            {{ t('mesh.page.localLegacy.help') }} {{ localLegacy(row).map(item => item.address || item.id).join(', ') }}
+          <span v-for="item in localLegacy(row)" :key="item.id" class="fwd-muted" data-testid="mesh-local-legacy-item">
+            {{ item.address || item.id }} · {{ item.running ? t('mesh.page.status.running') : t('mesh.page.status.stopped') }}<template v-if="item.refused"> · {{ t('mesh.page.localLegacy.refused') }}</template>.
+            {{ item.name ? t('mesh.page.localLegacy.help', { name: item.name }) : t('mesh.page.localLegacy.helpNoName') }}
           </span>
           <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
             {{ t('mesh.page.takeoverHelp') }}
@@ -148,7 +149,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, securityBadges, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
@@ -219,6 +220,8 @@ const freeNodes = computed(() => {
 const homeCount = region => region.members.filter(member => member.home).length
 const summary = member => statusSummary(member)
 const STATE_TONES = { none: 'neutral', running: 'success', pending: 'warning', stopped: 'warning', lost: 'danger' }
+// The Agent's text of legacy_network_unmanaged, a hint on the two warnings it makes.
+const warningHint = (row, code) => (code === 'local_legacy_config_unreadable' || code === 'local_legacy_name_taken' ? unmanagedDetail(row) : '')
 const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
 
 const regionColumns = computed(() => [

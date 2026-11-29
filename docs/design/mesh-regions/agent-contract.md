@@ -67,8 +67,8 @@
   "cipher": "aes-gcm",
   "address": "10.126.0.5/16",
   "role": "full",
-  "listen": [{ "transport": "tcp", "port": 11010 }, { "transport": "udp", "port": 11010 }],
-  "peers": [{ "server": "old.example.com", "port": 11010, "transport": "tcp" }],
+  "listen": [{ "transport": "tcp", "port": 11011 }, { "transport": "udp", "port": 11011 }],
+  "peers": [{ "server": "old.example.com", "port": 11010, "transport": "tcp" }, { "server": "b.example.com", "port": 11011, "transport": "tcp" }],
   "subnets": { "accept": [], "advertise": ["10.127.0.0/16", "10.150.0.0/16"] }
 }
 ```
@@ -79,11 +79,14 @@
 | `kind` | 固定 `legacy`，不下发 `native_keys` |
 | `secret` / `secure_mode` / `cipher` | 管理员录入的现网值；密钥只在期望配置中出现，面板以封存形式保存 |
 | `address` | 该节点在旧网络中的虚拟地址，带旧网络网段的前缀长度 |
-| `role` / `listen` | 固定 `full`；与地区网络项相同 |
-| `peers` | 管理员登记的接入地址（端口为登记值）加同一旧网络的其他桥接节点（端口 11010） |
+| `role` | 固定 `full` |
+| `listen` | 面板为每个旧网络指定的监听端口 `listen_port`（tcp 与 udp，1024–65535，各旧网络之间唯一，不等于地区网络端口 11010 与探测应答端口），与同节点的地区网络项不同，因此同一节点可同时运行两者，也可桥接多个旧网络；修改端口即重新下发 |
+| `peers` | 管理员登记的接入地址（指向原版节点，端口保持登记值，不改写）加同一旧网络的其他桥接节点（端口为该旧网络的 `listen_port`） |
 | `subnets.advertise` | 全部已启用地区的网段与宿主组地址范围；`accept` 为空 |
 
-桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。Agent 将旧网络项与地区网络项放在同一次 `PUT /v1/mesh` 请求体中交给内核，`tag` 为 `mesh-<旧网代码>`；内核在 `networks[]` 中以该 `tag` 上报，Agent 上报前与地区网络项相同，把它换回 `id: <旧网代码>`。旧网络代码与地区代码互不相同，故该 `tag` 唯一。密钥无法解封时该旧网络不下发。
+桥接节点归属地区网络项的 `subnets.advertise` 追加旧网络网段与登记的业务网段。旧网络的在线状态取自 `mesh.status`：`networks[]` 中 `id` 等于旧网络代码且 `running` 为真。Agent 将旧网络项与地区网络项放在同一次 `PUT /v1/mesh` 请求体中交给内核，`tag` 为 `mesh-<旧网代码>`；内核在 `networks[]` 中以该 `tag` 上报，Agent 上报前与地区网络项相同，把它换回 `id: <旧网代码>`。旧网络代码与地区代码互不相同，故该 `tag` 唯一。密钥无法解封时该旧网络不下发。桥接节点只能是 Linux 完整节点：面板目前没有节点平台的来源（外部桥接也只按 Agent 上报的内核能力事后告警），非 Linux 的限制尚未在面板执行，待面板获得平台信息后补上，并要求 Agent 在非 Linux 上扣下 `kind=legacy` 项并上报告警（见 TODO）。
+
+列表对每个旧网络给出 `bridge_alerts: [{code, region_id, region_code, online, total}]`：每个有指定桥接的地区一项，在线 0 台为 `legacy_bridge_missing`（严重），在线 1 台为 `legacy_bridge_insufficient`；没有指定桥接的已启用地区不告警；一台桥接都没指定时只有一项不带地区的 `legacy_bridge_missing`（`region_id` 为 null，`region_code` 为空，`online` 与 `total` 为 0）；指定了但都离线时只由各（旧网络，地区）对告警。`warnings` 只放旧网络级项：`secret_unavailable`、`bridge_address_conflict`（某桥接节点最近一次上报的该旧网络 `peers[].address` 中，有对端使用了本桥接节点自己的地址、同一桥接地址出现两次，或使用了未在线桥接节点的地址；上报无法区分对端身份，只比较地址，不拒绝保存）。
 
 `dns`、`host_groups` 与 `external_bridge` 只在对应内核版本支持后生效（内核拒绝未知字段）：Agent 按本机内核版本省略内核尚不支持的部分（包括 `dns.resolver_address`；`external_bridge` 只交给列出 `mesh_external_bridge` 的内核），面板始终下发。
 
@@ -138,9 +141,22 @@
 }
 ```
 
-本地保留的旧网（Agent 保留本机安装器配置、面板未下发的网络）：Agent 在 `networks[]` 中以同样的形态上报，`id` 为 `legacy-local`（与面板下发的 id 冲突时依次为 `legacy-local-2`、`legacy-local-3`…），无 `kind`，`running`、`address`、`peers` 为实际状态，`alerts` 含 `legacy_network_unmanaged`。面板识别规则：`id` 不在面板为该节点下发的网络（地区代码与其桥接的旧网络代码）之中，且匹配 `^legacy-local(-[0-9]+)?$`；其他未知 `id` 仍按原方式处理。此类条目不触发校验错误，不计入地区统计、旧网络的 `bridges_by_region` 与桥接在线数，也不影响节点状态与告警徽标；成员视图以 `local_legacy: [{id, running, address, alerts}]` 列出（只在归属地区成员行，不含密钥，上报中本无密钥）。面板下发同名项后 Agent 改用面板项，`id` 变为面板的 `id`，告警随之消失，面板无需处理。
+地区代码与旧网络代码都不得以 `legacy-local` 开头（创建与修改均校验）。
 
-读不到本机配置时，面板下发的每个网络项的 `alerts` 都带 `legacy_network_unmanaged`，`detail` 为 `local configuration unreadable`，此时 Agent 不保留本机旧网。面板对面板下发的网络项上的该告警显示成员警告 `local_legacy_config_unreadable`（界面「本机旧网配置无法读取」），按条目 `id` 是否为面板下发与 `legacy-local` 条目上的同名告警区分。
+本地保留的旧网（Agent 保留本机安装器配置、面板未下发的网络）：Agent 在 `networks[]` 中以同样的形态上报，`id` 为 `legacy-local`（与面板下发的 id 冲突时依次为 `legacy-local-2`、`legacy-local-3`…），无 `kind`，`running`、`address`、`peers` 为实际状态，`alerts` 含 `legacy_network_unmanaged`。面板识别规则：`id` 不在面板为该节点实际下发的网络之中（已启用地区的代码，以及其归属地区已启用的桥接节点所桥接的旧网络代码；停用地区的不算），且匹配 `^legacy-local(-[0-9]+)?$`；其他未知 `id` 仍按原方式处理。此类条目不触发校验错误，不计入地区统计、旧网络的 `bridges_by_region` 与桥接在线数，也不影响节点状态与告警徽标；成员视图以 `local_legacy: [{id, name, running, address, alerts, refused}]` 列出，并以 `delivered_ids`（面板实际下发给该节点的网络 `id`，已排序）供界面判断（`id` 不在其中且匹配上式才算本地保留项）（只在归属地区成员行，不含密钥，上报中本无密钥）。面板下发同名项后 Agent 改用面板项，`id` 变为面板的 `id`，告警随之消失，面板无需处理。
+
+`legacy_network_unmanaged` 出现在三类条目上，`alerts[].reason` 为可选的机读子码（Agent #222 起上报；面板优先用 `reason`，缺省时才按下列 `detail` 原文精确匹配，`detail` 本身只用于显示）：
+
+| 条目 | `reason` | `detail` | 面板的处理 |
+|---|---|---|---|
+| 面板下发的网络项 | `config_permission` | `the local legacy configuration cannot be read by the Agent; run anix-agent mesh takeover as root` | 成员警告 `local_legacy_config_unreadable` |
+| 面板下发的网络项 | `config_invalid` | `the local legacy configuration is invalid; the legacy network is not kept` | 同上 |
+| 面板下发的网络项 | `config_io` | `the local legacy configuration could not be read; retrying` | 同上 |
+| 被扣下的面板网络项（与本机保留的网络同名，不交给内核） | `name_taken` | `a local legacy network has this name; the panel's network is not applied` | 成员警告 `local_legacy_name_taken`（危险徽标） |
+| 本地保留项 | `kernel_refused` | `the kernel refused the kept local legacy network; it is not applied` | 该项 `refused` 为真，界面显示「内核拒收，未应用」 |
+| 本地保留项 | `kept` | `kept from the local installer configuration: legacy network <name> is not delivered by the panel` | 仅提示；上报项没有 `name` 时，由该原文的固定前后缀取出 `<name>` |
+
+本地保留项可带可选的 `name`（现网网络名，运维录入旧网络时必须一致），面板只取这个字段，不解析其他 `detail`。无法识别的 `reason` 或 `detail` 按「无法读取本机配置」处理。面板对面板下发的网络项上的该告警不作为告警徽标，而是成员警告，成员视图的 `delivered_ids` 与 `local_legacy[].{name, refused}` 见上；`detail` 在界面上作为悬停提示。
 
 - `static_key`：本机内核在该网络的静态公钥（内核 `GET /v1/mesh` 的 `static_keys`，按网络名对应），格式同第 2 节 `native_keys`。Control 只采信 Agent 通道的值：新值或变化的值写入该节点在该地区的成员记录并列入 `native_keys`；格式不合规的值、已属于设备或其他节点的值不采用，地区列表中该节点标出「公钥与其他成员重复」（此前已存在的重复同样标出）。
 - `alerts.code`：`peer_not_native`（拒绝未准入节点，`peer` 为对端节点 ID；内核失败原因同名，Agent 也可原样放在网络的 `failure.code`，界面一并显示）、`native_keys_pending`（等待准入清单：清单为空或不含本机公钥，内核暂缓该网络，`detail` 为 `empty` 或 `self_missing`；同样可放在 `failure.code`。未运行的网络都因此暂缓时，节点状态显示「暂缓」而非「未运行」）、`native_keys_unsupported`（本机内核不支持准入清单，Agent 扣下该网络不交给内核；内核降级重启后也会出现）、`invalid_kind`（网络 `kind` 既不是 `managed` 也不是 `legacy`，区分大小写，Agent 扣下该网络，其他网络照常运行）、`address_conflict`（地址冲突）、`address_unmanaged`（地址未受管，R29）、`unsupported`（内核无组网功能）、`start_refused`（内核按 R12 拒绝启动）、`takeover_pending`（现有组网程序仍在运行，等待接管）、`external_bridge_unsupported`（本机内核不支持外部网络桥接，Agent 扣下 `external_bridge`）、`external_bridge_apply_failed`（桥接配置未能生效）、`external_bridge_ipv6_forwarding_off`（未开启 IPv6 转发）、`external_bridge_lock_held`（本机已有其他进程持有桥接锁，本节点不声明 `mesh_external_bridge`，规范 #359；持锁进程可能是挂起但规则仍生效的旧实例，带此告警时该网络的地址保留一律不释放，同 `external_bridge_downgrade_residue`）、`external_bridge_downgrade_residue`（降级到不支持桥接的内核后旧桥接规则可能残留，须清理后删除记录文件；带此告警时该网络的地址保留一律不释放）、`paths_unsupported`（本机内核未列出 `mesh_paths`，Agent 对该网络下发空的 `routing.paths`，自定义路径未生效）。界面对未知代码原样显示。

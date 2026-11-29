@@ -41,39 +41,63 @@ func statusItem(id string, running bool, address, alerts string) string {
 }
 
 const unmanagedAlert = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":""}`
-const unreadableAlert = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"local configuration unreadable"}`
+
+// The Agent's fixed details, with and without the machine readable reason.
+const (
+	unreadableAlert = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"the local legacy configuration cannot be read by the Agent; run anix-agent mesh takeover as root"}`
+	invalidAlert    = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"the local legacy configuration is invalid; the legacy network is not kept","reason":"config_invalid"}`
+	ioAlert         = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"the local legacy configuration could not be read; retrying"}`
+	nameTakenAlert  = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"a local legacy network has this name; the panel's network is not applied"}`
+	nameTakenReason = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"text may change","reason":"name_taken"}`
+	refusedAlert    = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"the kernel refused the kept local legacy network; it is not applied","reason":"kernel_refused"}`
+	keptAlert       = `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"kept from the local installer configuration: legacy network Old Net is not delivered by the panel","reason":"kept"}`
+)
 
 func TestLocalLegacyReading(t *testing.T) {
 	delivered := map[string]bool{"cn": true, "old": true}
 	cases := []struct {
-		name       string
-		payload    string
-		want       []LocalLegacy
-		unreadable bool
+		name     string
+		payload  string
+		want     []LocalLegacy
+		warnings []string
 	}{
 		{"legacy-local shown", localStatus(statusItem("cn", true, "10.150.0.5/16", ""), statusItem("legacy-local", true, "10.126.0.7/16", unmanagedAlert)),
-			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged}}}}, false},
+			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged}}}}, nil},
 		{"legacy-local and legacy-local-2",
 			localStatus(statusItem("legacy-local", true, "10.126.0.7/16", unmanagedAlert), statusItem("legacy-local-2", false, "10.130.0.7/16", unmanagedAlert)),
 			[]LocalLegacy{
 				{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged}}},
 				{ID: "legacy-local-2", Running: false, Address: "10.130.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged}}},
-			}, false},
+			}, nil},
 		{"no alerts array content", localStatus(`{"id":"legacy-local","running":true,"address":"10.126.0.7/16"}`),
-			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{}}}, false},
-		{"unknown id is not a local legacy network", localStatus(statusItem("mystery", true, "10.9.0.1/16", "")), []LocalLegacy{}, false},
-		{"id near the pattern", localStatus(statusItem("legacy-local-x", true, "10.9.0.1/16", "")), []LocalLegacy{}, false},
+			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{}}}, nil},
+		{"unknown id is not a local legacy network", localStatus(statusItem("mystery", true, "10.9.0.1/16", "")), []LocalLegacy{}, nil},
+		{"id near the pattern", localStatus(statusItem("legacy-local-x", true, "10.9.0.1/16", "")), []LocalLegacy{}, nil},
 		{"delivered id with the alert warns", localStatus(statusItem("cn", true, "10.150.0.5/16", unreadableAlert), statusItem("old", true, "10.126.0.5/16", unreadableAlert)),
-			[]LocalLegacy{}, true},
-		{"delivered id with another alert", localStatus(statusItem("cn", true, "10.150.0.5/16", `{"code":"address_conflict","address":"10.150.0.9","peer":"","detail":""}`)), []LocalLegacy{}, false},
-		{"delivered id named like a local network is not local", localStatus(statusItem("old", true, "10.126.0.5/16", "")), []LocalLegacy{}, false},
-		{"not json", `{"networks": [`, []LocalLegacy{}, false},
+			[]LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable}},
+		{"delivered id with another alert", localStatus(statusItem("cn", true, "10.150.0.5/16", `{"code":"address_conflict","address":"10.150.0.9","peer":"","detail":""}`)), []LocalLegacy{}, nil},
+		{"delivered id named like a local network is not local", localStatus(statusItem("old", true, "10.126.0.5/16", "")), []LocalLegacy{}, nil},
+		{"not json", `{"networks": [`, []LocalLegacy{}, nil},
+		{"reason first, detail text ignored", localStatus(statusItem("cn", true, "10.150.0.5/16", nameTakenReason)), []LocalLegacy{}, []string{WarningLocalLegacyNameTaken}},
+		{"name taken by detail without a reason", localStatus(statusItem("old", false, "10.126.0.5/16", nameTakenAlert)), []LocalLegacy{}, []string{WarningLocalLegacyNameTaken}},
+		{"config_invalid reason", localStatus(statusItem("cn", true, "10.150.0.5/16", invalidAlert)), []LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable}},
+		{"io detail without a reason", localStatus(statusItem("cn", true, "10.150.0.5/16", ioAlert)), []LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable}},
+		{"both kinds on two networks", localStatus(statusItem("cn", true, "10.150.0.5/16", unreadableAlert), statusItem("old", false, "10.126.0.5/16", nameTakenAlert)),
+			[]LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable, WarningLocalLegacyNameTaken}},
+		{"kernel refused and the name from the kept alert", localStatus(statusItem("legacy-local", false, "10.126.0.7/16", refusedAlert+","+keptAlert)),
+			[]LocalLegacy{{ID: "legacy-local", Name: "Old Net", Running: false, Address: "10.126.0.7/16", Refused: true,
+				Alerts: []LocalLegacyAlert{
+					{Code: AlertLegacyNetworkUnmanaged, Detail: AgentDetailKernelRefused, Reason: ReasonKernelRefused},
+					{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel", Reason: ReasonKept},
+				}}}, nil},
+		{"reported name wins", localStatus(`{"id":"legacy-local","name":"Reported","running":true,"address":"10.126.0.7/16","alerts":[` + keptAlert + `]}`),
+			[]LocalLegacy{{ID: "legacy-local", Name: "Reported", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel", Reason: ReasonKept}}}}, nil},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, unreadable := localLegacy(tc.payload, delivered)
+			got, warnings := localLegacy(tc.payload, delivered)
 			require.Equal(t, tc.want, got)
-			require.Equal(t, tc.unreadable, unreadable)
+			require.Equal(t, tc.warnings, warnings)
 		})
 	}
 	// A panel-delivered item whose id has the local form is the panel's.
@@ -148,4 +172,68 @@ func TestLocalLegacyInMemberViewAndBridgeCounts(t *testing.T) {
 	require.Equal(t, []string{WarningLocalLegacyConfigUnreadable}, member.Warnings)
 	save("proxy-1", localStatus(statusItem("old", true, "10.126.0.5/16", unreadableAlert)))
 	require.Equal(t, []string{WarningLocalLegacyConfigUnreadable}, view("proxy-1").Warnings)
+}
+
+func TestDeliveredIDsSkipDisabledRegions(t *testing.T) {
+	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	eu := region(t, db, "eu", "10.152.0.0/16")
+	row := newLegacy(t, db)
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	_, err = AddNode(ctx, db, eu.ID, proxy(2), false, now)
+	require.NoError(t, err)
+	for node, address := range map[string]string{"proxy-1": "10.126.0.5", "proxy-2": "10.126.0.6"} {
+		_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: node, Address: address}, now)
+		require.NoError(t, err)
+	}
+	delivered := func() map[string][]string {
+		regions, err := List(ctx, db)
+		require.NoError(t, err)
+		answer := map[string][]string{}
+		for _, region := range regions {
+			for _, member := range region.Members {
+				if member.Home {
+					answer[member.NodeRef] = member.DeliveredIDs
+				}
+			}
+		}
+		return answer
+	}
+	require.Equal(t, map[string][]string{"proxy-1": {"cn", "old"}, "proxy-2": {"eu", "old"}}, delivered())
+
+	// A disabled region is not delivered, nor are the legacy networks its
+	// bridge nodes bridge; the other node keeps its own.
+	require.NoError(t, db.Model(&model.MeshRegion{}).Where("id = ?", eu.ID).Update("enabled", false).Error)
+	require.Equal(t, map[string][]string{"proxy-1": {"cn", "old"}, "proxy-2": {}}, delivered())
+
+	// A kept network with the id of the disabled region's legacy code is
+	// shown as local, and counted nowhere else.
+	require.NoError(t, RecordStatus(ctx, db, proxy(2), []byte(localStatus(statusItem("legacy-local", true, "10.126.0.7/16", keptAlert))), now, now))
+	regions, err := List(ctx, db)
+	require.NoError(t, err)
+	for _, member := range regions[1].Members {
+		require.Len(t, member.LocalLegacy, 1)
+		require.Equal(t, "Old Net", member.LocalLegacy[0].Name)
+	}
+}
+
+// A region or legacy code never has the legacy-local form (it is refused),
+// so a reported legacy-local id is never a delivered one; the delivered
+// ids are what the page uses to tell.
+func TestNameTakenWarningOnMember(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	require.NoError(t, RecordStatus(ctx, db, proxy(1), []byte(localStatus(statusItem("cn", false, "10.150.0.5/16", nameTakenReason), statusItem("legacy-local", true, "10.126.0.7/16", refusedAlert))), now, now))
+	regions, err := List(ctx, db)
+	require.NoError(t, err)
+	member := regions[0].Members[0]
+	require.Equal(t, []string{WarningLocalLegacyNameTaken}, member.Warnings)
+	require.Len(t, member.LocalLegacy, 1)
+	require.True(t, member.LocalLegacy[0].Refused)
 }

@@ -200,6 +200,10 @@ export default {
       secret: '网络密钥',
       secretHelp: '现有网络的密钥，加密保存，保存后不再显示。',
       secretEditHelp: '留空表示不变；填写则替换已保存的密钥。',
+      listenPort: '监听端口',
+      listenPortHelp: '该旧网络在桥接节点上的监听端口，1024 至 65535；不得与地区网络端口（11010）、探测应答端口相同，各旧网络之间不得重复。修改后重新下发。',
+      listenPortRange: '须为 1024 至 65535 的整数',
+      listenPortValue: '端口 {port}',
       secureMode: '安全模式',
       secureModeHelp: '须与现有网络一致。',
       cipher: '加密方式',
@@ -218,9 +222,17 @@ export default {
       state: '状态',
       ok: '正常',
       warnings: {
-        legacy_bridge_insufficient: '在线桥接节点不足 2 台',
-        secret_unavailable: '密钥不可用'
+        secret_unavailable: '密钥不可用',
+        bridge_address_conflict: '桥接地址与其他节点冲突'
       },
+      alerts: {
+        legacy_bridge_missing: '{region}：无在线桥接节点（在线 {online} / 指定 {total}）',
+        legacy_bridge_insufficient: '{region}：在线桥接节点不足 2 台（在线 {online} / 指定 {total}）',
+        noBridge: '未指定桥接节点'
+      },
+      fewBridgesTitle: '桥接节点少于 2 台',
+      fewBridgesMessage: '此操作后，{region} 地区指定的桥接节点为 {count} 台，少于 2 台时没有冗余，该节点离线即中断该地区与旧网络的连通。',
+      fewBridgesConfirm: '继续',
       addTitle: '新建旧网络',
       editTitle: '编辑 {name}',
       edit: '编辑…',
@@ -235,7 +247,7 @@ export default {
       removeBridgeMessage: '该节点不再接入此旧网络，并撤回相应网段。',
       removeConfirm: '移除',
       deleteTitle: '删除旧网络 {name}',
-      deleteMessage: '将从各桥接节点删除该旧网络并撤回网段，同时删除保存的密钥，此操作不可撤销。'
+      deleteMessage: '将从各桥接节点删除该旧网络并撤回网段，同时删除保存的密钥，此操作不可撤销；重新创建需要重新录入密钥。'
     },
     paths: {
       title: '自定义路径',

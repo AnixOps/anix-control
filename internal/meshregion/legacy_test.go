@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,7 +33,7 @@ func useLegacyKEK(t *testing.T, kek string) {
 }
 
 func legacyInput() LegacyInput {
-	return LegacyInput{Code: "old", Name: "Old Net ", Secret: legacySecret, Cipher: "aes-gcm", CIDR: "10.126.0.0/16",
+	return LegacyInput{Code: "old", Name: "Old Net ", Secret: legacySecret, Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011,
 		Subnets: []string{"192.168.50.0/24"}, Peers: []string{"old.example.com:11010"}}
 }
 
@@ -76,6 +77,15 @@ func TestLegacyNetworkValidation(t *testing.T) {
 		"peer port":         func(in *LegacyInput) { in.Peers = []string{"old.example.com:70000"} },
 		"peer host":         func(in *LegacyInput) { in.Peers = []string{"bad_host:1"} },
 		"too many peers":    func(in *LegacyInput) { in.Peers = manyPeers },
+		"no port":           func(in *LegacyInput) { in.ListenPort = 0 },
+		"port below range":  func(in *LegacyInput) { in.ListenPort = 1023 },
+		"port above range":  func(in *LegacyInput) { in.ListenPort = 65536 },
+		"negative port":     func(in *LegacyInput) { in.ListenPort = -1 },
+		"region port":       func(in *LegacyInput) { in.ListenPort = Port },
+		"responder port":    func(in *LegacyInput) { in.ListenPort = DefaultResponderPort },
+		"reserved code":     func(in *LegacyInput) { in.Code = "legacy-local" },
+		"reserved code 2":   func(in *LegacyInput) { in.Code = "legacy-local-2" },
+		"reserved prefix":   func(in *LegacyInput) { in.Code = "legacy-localx" },
 	} {
 		input := legacyInput()
 		change(&input)
@@ -102,6 +112,7 @@ func TestLegacyNetworkValidation(t *testing.T) {
 		"legacy cidr": func(in *LegacyInput) { in.Code = "other"; in.Name = "Another"; in.CIDR = "10.126.0.0/16" },
 	} {
 		input := legacyInput()
+		input.ListenPort = 11012
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -292,10 +303,15 @@ func TestLegacyNodeConfig(t *testing.T) {
 	require.Equal(t, "aes-gcm", legacy["cipher"])
 	require.Equal(t, "10.126.0.5/16", legacy["address"])
 	require.Equal(t, "full", legacy["role"])
-	require.Equal(t, home["listen"], legacy["listen"])
+	// The legacy item listens on the network's own port, not the region
+	// network's, so that both run on the bridge node.
+	require.Equal(t, []map[string]any{{"transport": "tcp", "port": 11011}, {"transport": "udp", "port": 11011}}, legacy["listen"])
+	require.NotEqual(t, home["listen"], legacy["listen"])
+	// A registered peer keeps the port as entered; a peer that is another
+	// bridge node of the network uses the network's listen port.
 	require.Equal(t, []map[string]any{
 		{"server": "old.example.com", "port": 11010, "transport": "tcp"},
-		{"server": "b.example.com", "port": Port, "transport": "tcp"},
+		{"server": "b.example.com", "port": 11011, "transport": "tcp"},
 	}, legacy["peers"])
 	require.Equal(t, map[string]any{"accept": []string{}, "advertise": []string{"10.127.0.0/16", "10.150.0.0/16", "10.152.0.0/16"}}, legacy["subnets"])
 
@@ -333,6 +349,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 	input.Code, input.Name, input.CIDR, input.Subnets = "foo", "x", "10.140.0.0/16", nil
 	input.Name = "mesh-ap"
 	input.Code = "bar"
+	input.ListenPort = 11012
 	_, err = CreateLegacyNetwork(ctx, db, input, now)
 	require.NoError(t, err)
 	_, err = CreateRegion(ctx, db, RegionInput{Code: "ap", Name: "x", CIDR: "10.141.0.0/16"}, now)
@@ -357,6 +374,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 		},
 	} {
 		input := legacyInput()
+		input.ListenPort = 11012
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -384,11 +402,12 @@ func TestLegacyBridgeNodeStays(t *testing.T) {
 	require.NoError(t, RemoveNode(ctx, db, home.ID))
 }
 
-func TestLegacyBridgeInsufficient(t *testing.T) {
+func TestLegacyBridgeAlerts(t *testing.T) {
 	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")
+	region(t, db, "eu", "10.152.0.0/16") // enabled, never given a bridge
 	row := newLegacy(t, db)
 	for _, node := range []uint32{1, 2} {
 		_, err := AddNode(ctx, db, cn.ID, proxy(node), false, now)
@@ -398,36 +417,292 @@ func TestLegacyBridgeInsufficient(t *testing.T) {
 		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: node, Payload: payload, ObservedAt: received, ReceivedAt: received}).Error)
 	}
 	running := `{"networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`
-	check := func(total, online int, warned bool) {
+	check := func(total, online int, want ...LegacyBridgeAlert) {
 		t.Helper()
 		views, err := LegacyNetworks(ctx, db, now)
 		require.NoError(t, err)
-		require.Equal(t, []LegacyRegionBridges{{RegionID: cn.ID, RegionCode: "cn", Total: total, Online: online}}, views[0].BridgesByRegion)
-		require.Equal(t, warned, contains(views[0].Warnings, WarningLegacyBridgeInsufficient), "%v", views[0].Warnings)
+		for _, entry := range views[0].BridgesByRegion {
+			if entry.RegionID == cn.ID {
+				require.Equal(t, LegacyRegionBridges{RegionID: cn.ID, RegionCode: "cn", Total: total, Online: online}, entry)
+			}
+		}
+		if want == nil {
+			want = []LegacyBridgeAlert{}
+		}
+		require.Equal(t, want, views[0].BridgeAlerts)
+		// The bridge counts are alerts, not warnings.
+		require.Empty(t, views[0].Warnings)
+	}
+	inCN := func(code string, online, total int) LegacyBridgeAlert {
+		id := cn.ID
+		return LegacyBridgeAlert{Code: code, RegionID: &id, RegionCode: "cn", Online: online, Total: total}
 	}
 
-	check(0, 0, true)
+	// No bridge at all: one alert without a region; the region "eu" without
+	// bridges is not alerted when there are some, and not here either.
+	check(0, 0, LegacyBridgeAlert{Code: AlertLegacyBridgeMissing})
 	_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-1", Address: "10.126.0.5"}, now)
 	require.NoError(t, err)
-	check(1, 0, true)
+	// One designated and none online.
+	check(1, 0, inCN(AlertLegacyBridgeMissing, 0, 1))
+	// One designated and online: below two, so insufficient.
 	report("proxy-1", now.Add(-time.Minute), running)
-	check(1, 1, true)
+	check(1, 1, inCN(AlertLegacyBridgeInsufficient, 1, 1))
+	// Two designated, one online.
 	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-2", Address: "10.126.0.6"}, now)
 	require.NoError(t, err)
-	check(2, 1, true)
+	check(2, 1, inCN(AlertLegacyBridgeInsufficient, 1, 2))
 
 	// A report without the legacy network running does not count, nor does
 	// a stale one; the window includes exactly three minutes.
 	report("proxy-2", now, `{"networks":[{"id":"cn","running":true}]}`)
-	check(2, 1, true)
+	check(2, 1, inCN(AlertLegacyBridgeInsufficient, 1, 2))
 	report("proxy-2", now, `{"networks":[{"id":"old","running":false}]}`)
-	check(2, 1, true)
+	check(2, 1, inCN(AlertLegacyBridgeInsufficient, 1, 2))
 	report("proxy-2", now.Add(-statusFresh-time.Second), running)
-	check(2, 1, true)
+	check(2, 1, inCN(AlertLegacyBridgeInsufficient, 1, 2))
+	// Two online: no alert.
 	report("proxy-2", now.Add(-statusFresh), running)
-	check(2, 2, false)
+	check(2, 2)
 	report("proxy-2", now, running)
-	check(2, 2, false)
+	check(2, 2)
+	// Two designated and none online.
+	report("proxy-1", now.Add(-time.Hour), running)
+	report("proxy-2", now.Add(-time.Hour), running)
+	check(2, 0, inCN(AlertLegacyBridgeMissing, 0, 2))
+	// The list and a single network answer the same.
+	view, err := LegacyNetwork(ctx, db, row.ID, now)
+	require.NoError(t, err)
+	require.Equal(t, []LegacyBridgeAlert{inCN(AlertLegacyBridgeMissing, 0, 2)}, view.BridgeAlerts)
+	_, err = LegacyNetwork(ctx, db, 99, now)
+	require.ErrorIs(t, err, ErrNotFound)
+}
+
+// TestLegacyBridgeAddressConflict: a peer on a bridge's address in a node's
+// report makes the warning; saving is never refused.
+func TestLegacyBridgeAddressConflict(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	for _, node := range []uint32{1, 2} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(node), false, now)
+		require.NoError(t, err)
+	}
+	for node, address := range map[string]string{"proxy-1": "10.126.0.5", "proxy-2": "10.126.0.6"} {
+		_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: node, Address: address}, now)
+		require.NoError(t, err)
+	}
+	report := func(node string, received time.Time, own string, peers ...string) {
+		list := ""
+		for i, peer := range peers {
+			if i > 0 {
+				list += ","
+			}
+			list += fmt.Sprintf(`{"address":%q}`, peer)
+		}
+		payload := fmt.Sprintf(`{"networks":[{"id":"old","running":true,"address":%q,"peers":[%s]}]}`, own, list)
+		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: node, Payload: payload, ObservedAt: received, ReceivedAt: received}).Error)
+	}
+	warned := func() bool {
+		t.Helper()
+		views, err := LegacyNetworks(ctx, db, now)
+		require.NoError(t, err)
+		return contains(views[0].Warnings, WarningLegacyBridgeAddressConflict)
+	}
+
+	require.False(t, warned(), "no report")
+	// Both bridges online, each sees the other and an original node.
+	report("proxy-1", now, "10.126.0.5/16", "10.126.0.6", "10.126.0.77")
+	report("proxy-2", now, "10.126.0.6/16", "10.126.0.5", "10.126.0.77")
+	require.False(t, warned())
+	// An original node on the address of the node that reports.
+	report("proxy-1", now, "10.126.0.5/16", "10.126.0.6", "10.126.0.5")
+	require.True(t, warned(), "a peer on the reporting bridge's own address")
+	// The address twice among the peers.
+	report("proxy-1", now, "10.126.0.5/16", "10.126.0.6", "10.126.0.6")
+	require.True(t, warned(), "one bridge address twice")
+	report("proxy-1", now, "10.126.0.5/16", "10.126.0.6")
+	require.False(t, warned())
+	// A peer on the address of a bridge that is not online.
+	report("proxy-2", now.Add(-time.Hour), "10.126.0.6/16")
+	report("proxy-1", now, "10.126.0.5/16", "10.126.0.6")
+	require.True(t, warned(), "a peer on the address of a bridge that is not online")
+	// A stale report says nothing.
+	report("proxy-1", now.Add(-time.Hour), "10.126.0.5/16", "10.126.0.6")
+	require.False(t, warned())
+
+	// Saving is not refused: an update still works.
+	input := legacyInput()
+	input.Secret = ""
+	_, err := UpdateLegacyNetwork(ctx, db, row.ID, input, now)
+	require.NoError(t, err)
+}
+
+func TestLegacyListenPort(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	first := newLegacy(t, db)
+	require.Equal(t, 11011, first.ListenPort)
+
+	second := legacyInput()
+	second.Code, second.Name, second.CIDR, second.Subnets = "two", "Two", "10.131.0.0/16", nil
+	second.ListenPort = 11011
+	_, err := CreateLegacyNetwork(ctx, db, second, now)
+	require.ErrorIs(t, err, ErrConflict, "unique among the legacy networks")
+	second.ListenPort = 1024
+	row2, err := CreateLegacyNetwork(ctx, db, second, now)
+	require.NoError(t, err)
+	require.Equal(t, 1024, row2.ListenPort)
+	second.ListenPort = 65535
+	updated, err := UpdateLegacyNetwork(ctx, db, row2.ID, second, now)
+	require.NoError(t, err)
+	require.Equal(t, 65535, updated.ListenPort)
+	second.ListenPort = 11011
+	_, err = UpdateLegacyNetwork(ctx, db, row2.ID, second, now)
+	require.ErrorIs(t, err, ErrConflict)
+	// A network keeps its own port on an update.
+	again := legacyInput()
+	again.Secret = ""
+	_, err = UpdateLegacyNetwork(ctx, db, first.ID, again, now)
+	require.NoError(t, err)
+
+	// The responder port is a setting: a legacy port may not be the saved
+	// one, and the setting may not become a legacy port.
+	settings := SettingsInput{NameSuffix: DefaultNameSuffix, HostGroupSupernet: DefaultHostGroupSupernet, HostGroupPrefix: DefaultHostGroupPrefix, ReservedRanges: []string{}}
+	settings.ResponderPort = 11011
+	_, err = SaveSettings(ctx, db, settings, now)
+	require.ErrorIs(t, err, ErrConflict, "a responder port that a legacy network listens on")
+	settings.ResponderPort = 12000
+	_, err = SaveSettings(ctx, db, settings, now)
+	require.NoError(t, err)
+	again.ListenPort = 12000
+	_, err = UpdateLegacyNetwork(ctx, db, first.ID, again, now)
+	require.ErrorIs(t, err, ErrInvalid, "the saved responder port")
+
+	// One node that bridges two legacy networks gets two items with two
+	// ports, none of them the region network's.
+	for _, node := range []uint32{1, 2} {
+		_, err = AddNode(ctx, db, cn.ID, proxy(node), false, now)
+		require.NoError(t, err)
+	}
+	for _, bridge := range []struct {
+		id         uint
+		one, other string
+	}{{first.ID, "10.126.0.5", "10.126.0.6"}, {row2.ID, "10.131.0.5", "10.131.0.6"}} {
+		_, err = AddLegacyBridge(ctx, db, bridge.id, LegacyBridgeInput{Node: "proxy-1", Address: bridge.one}, now)
+		require.NoError(t, err)
+		_, err = AddLegacyBridge(ctx, db, bridge.id, LegacyBridgeInput{Node: "proxy-2", Address: bridge.other}, now)
+		require.NoError(t, err)
+	}
+	member, err := NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	networks := member["networks"].([]map[string]any)
+	require.Len(t, networks, 3)
+	listens := map[string]any{}
+	peerPorts := map[string]any{}
+	for _, network := range networks {
+		id := network["id"].(string)
+		listens[id] = network["listen"]
+		peers := network["peers"].([]map[string]any)
+		if len(peers) > 0 {
+			peerPorts[id] = peers[len(peers)-1]["port"]
+		}
+	}
+	listen := func(port int) []map[string]any {
+		return []map[string]any{{"transport": "tcp", "port": port}, {"transport": "udp", "port": port}}
+	}
+	require.Equal(t, listen(Port), listens["cn"])
+	require.Equal(t, listen(11011), listens["old"])
+	require.Equal(t, listen(65535), listens["two"])
+	require.Equal(t, 11011, peerPorts["old"], "the other bridge node of the network")
+	require.Equal(t, 65535, peerPorts["two"], "the other bridge node of the network")
+}
+
+func TestLegacyReservedCodes(t *testing.T) {
+	db, _, _ := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	for _, code := range []string{"legacy-local", "legacy-local-2", "legacy-local-x", "legacy-localnet"} {
+		_, err := CreateRegion(ctx, db, RegionInput{Code: code, Name: "x", CIDR: "10.160.0.0/16"}, now)
+		require.ErrorIs(t, err, ErrInvalid, "region "+code)
+		input := legacyInput()
+		input.Code, input.Name, input.CIDR, input.ListenPort = code, "Other", "10.131.0.0/16", 11012
+		_, err = CreateLegacyNetwork(ctx, db, input, now)
+		require.ErrorIs(t, err, ErrInvalid, "legacy "+code)
+		// Updates are checked too: the legacy code never changes, so a
+		// reserved code is refused before that.
+		input = legacyInput()
+		input.Secret, input.Code = "", code
+		_, err = UpdateLegacyNetwork(ctx, db, row.ID, input, now)
+		require.ErrorIs(t, err, ErrInvalid, "legacy update "+code)
+	}
+	cn, err := CreateRegion(ctx, db, RegionInput{Code: "ok", Name: "x", CIDR: "10.160.0.0/16"}, now)
+	require.NoError(t, err)
+	_, err = UpdateRegion(ctx, db, cn.ID, RegionInput{Code: "legacy-local-2", Name: "x", CIDR: "10.160.0.0/16"}, now)
+	require.ErrorIs(t, err, ErrInvalid, "region update")
+	// Other codes that merely contain it are fine.
+	_, err = CreateRegion(ctx, db, RegionInput{Code: "my-legacy-local", Name: "x", CIDR: "10.161.0.0/16"}, now)
+	require.NoError(t, err)
+}
+
+// TestLegacySubnetOverlapBothOrders: the business subnets are compared with
+// everything the range is, whichever is saved first.
+func TestLegacySubnetOverlapBothOrders(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	for _, node := range []uint32{1, 2} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(node), false, now)
+		require.NoError(t, err)
+	}
+	create := func(code, cidr string, port int, subnets ...string) error {
+		input := legacyInput()
+		input.Code, input.Name, input.CIDR, input.ListenPort, input.Subnets = code, "N "+code, cidr, port, subnets
+		_, err := CreateLegacyNetwork(ctx, db, input, now)
+		return err
+	}
+
+	// A full node's subnets, F first and then business subnets that contain
+	// F; and business subnets first and then an F inside them.
+	issued, err := CreateEnrollment(ctx, db, EnrollmentInput{Hostname: "router", RegionID: cn.ID, Role: RoleFull}, nil, now)
+	require.NoError(t, err)
+	enrolled, err := Enroll(ctx, db, EnrollRequest{Features: meshFeatures, Token: issued.Token, DeviceKey: strings.Repeat("a", 32)}, now)
+	require.NoError(t, err)
+	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24"}, now)
+	require.NoError(t, err)
+	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11012, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
+	require.NoError(t, create("a2", "10.130.0.0/16", 11013, "172.20.0.0/16"))
+	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24", "172.20.5.0/24"}, now)
+	require.ErrorIs(t, err, ErrConflict, "subnets first, F inside them")
+
+	// An external bridge's routes both ways.
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "ext0", Routes: []string{"192.168.88.0/24"}}, now)
+	require.NoError(t, err)
+	require.ErrorIs(t, create("a3", "10.132.0.0/16", 11014, "192.168.88.0/25"), ErrConflict, "route first")
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-2", Interface: "ext1", Routes: []string{"172.20.9.0/24"}}, now)
+	require.ErrorIs(t, err, ErrConflict, "subnets first, route inside them")
+
+	// Two legacy networks: subnets against subnets, and range against
+	// subnets, in both orders.
+	require.ErrorIs(t, create("a4", "10.133.0.0/16", 11015, "172.20.1.0/24"), ErrConflict, "subnets overlap subnets")
+	require.ErrorIs(t, create("a5", "172.20.0.0/16", 11015), ErrConflict, "range over another's subnets")
+	require.ErrorIs(t, create("a6", "10.133.0.0/16", 11015, "10.130.1.0/24"), ErrConflict, "subnets inside another's range")
+	require.NoError(t, create("a7", "10.133.0.0/16", 11015, "172.30.0.0/16"))
+	require.ErrorIs(t, create("a8", "172.30.0.0/16", 11016), ErrConflict, "range over another's subnets, second")
+	require.ErrorIs(t, create("a9", "10.134.0.0/16", 11016, "10.133.0.0/24"), ErrConflict, "subnets inside another's range, second")
+
+	// An update is compared the same way.
+	views, err := LegacyNetworks(ctx, db, now)
+	require.NoError(t, err)
+	var a2 LegacyNetworkView
+	for _, view := range views {
+		if view.Code == "a2" {
+			a2 = view
+		}
+	}
+	input := legacyInput()
+	input.Code, input.Name, input.CIDR, input.ListenPort, input.Subnets, input.Secret = "a2", "N a2", "10.130.0.0/16", 11013, []string{"172.30.0.0/24"}, ""
+	_, err = UpdateLegacyNetwork(ctx, db, a2.ID, input, now)
+	require.ErrorIs(t, err, ErrConflict)
 }
 
 // TestLegacyRunningReportSample checks the legacy online rule against full

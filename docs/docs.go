@@ -6930,7 +6930,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). Warnings: legacy_bridge_insufficient (fewer than two bridge nodes online in some region; the configuration is delivered all the same), secret_unavailable (the network key cannot be unsealed, so the network is not delivered). The network key is never answered.",
+                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges). The network key is never answered.",
                 "produces": [
                     "application/json"
                 ],
@@ -6956,7 +6956,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "code (like a region code, different from every region and legacy network code; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-\u003cregion code\u003e), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Audited (module mesh, action mesh_legacy_create).",
+                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-\u003cregion code\u003e), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port or the responder port, 409 mesh_conflict when another legacy network has it), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6969,7 +6969,7 @@ const docTemplate = `{
                 "summary": "Register a legacy network",
                 "parameters": [
                     {
-                        "description": "code, name, secret, secure_mode, cipher, cidr, subnets, peers",
+                        "description": "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -6982,7 +6982,7 @@ const docTemplate = `{
                     "201": {
                         "description": "Created",
                         "schema": {
-                            "$ref": "#/definitions/model.MeshLegacyNetwork"
+                            "$ref": "#/definitions/meshregion.LegacyNetworkView"
                         }
                     }
                 }
@@ -6995,7 +6995,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Audited (module mesh, action mesh_legacy_update).",
+                "description": "The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7015,7 +7015,7 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "code, name, secret, secure_mode, cipher, cidr, subnets, peers",
+                        "description": "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -7028,7 +7028,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/model.MeshLegacyNetwork"
+                            "$ref": "#/definitions/meshregion.LegacyNetworkView"
                         }
                     }
                 }
@@ -11756,6 +11756,27 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LegacyBridgeAlert": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is AlertLegacyBridgeMissing (no node online) or\nAlertLegacyBridgeInsufficient (one node online).",
+                    "type": "string"
+                },
+                "online": {
+                    "type": "integer"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
         "meshregion.LegacyBridgeInput": {
             "type": "object",
             "properties": {
@@ -11812,6 +11833,10 @@ const docTemplate = `{
                 "code": {
                     "type": "string"
                 },
+                "listen_port": {
+                    "description": "ListenPort is the port of the legacy item at the bridge nodes and of\nthe peers that point to the network's other bridge nodes: 1024 to\n65535, not the region network port or the responder port, unique among\nthe legacy networks. Required.",
+                    "type": "integer"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -11838,6 +11863,13 @@ const docTemplate = `{
         "meshregion.LegacyNetworkView": {
             "type": "object",
             "properties": {
+                "bridge_alerts": {
+                    "description": "BridgeAlerts: one per region with designated bridges that has fewer\nthan two online, or the one without a region when there is no bridge.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyBridgeAlert"
+                    }
+                },
                 "bridges": {
                     "type": "array",
                     "items": {
@@ -11865,6 +11897,10 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "listen_port": {
+                    "description": "ListenPort is the port of the legacy item at the bridge nodes\n(0060_mesh_legacy_listen_port): 1024 to 65535, not the region network\nport, unique among the legacy networks.",
+                    "type": "integer"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -11887,7 +11923,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningLegacyBridgeInsufficient, WarningLegacySecretUnavailable.",
+                    "description": "Warnings (network level): WarningLegacySecretUnavailable,\nWarningLegacyBridgeAddressConflict.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -11927,6 +11963,13 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "name": {
+                    "type": "string"
+                },
+                "refused": {
+                    "description": "Refused: the kernel refused the kept network, so it is not applied.",
+                    "type": "boolean"
+                },
                 "running": {
                     "type": "boolean"
                 }
@@ -11946,6 +11989,9 @@ const docTemplate = `{
                 },
                 "peer": {
                     "type": "string"
+                },
+                "reason": {
+                    "type": "string"
                 }
             }
         },
@@ -11960,6 +12006,13 @@ const docTemplate = `{
                 },
                 "created_at": {
                     "type": "string"
+                },
+                "delivered_ids": {
+                    "description": "DeliveredIDs: the ids of the networks the panel delivers to the node\n(its enabled regions and the legacy networks it bridges); a reported\nid outside them that has the form legacy-local[-N] is a kept local\nnetwork.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "external_bridge": {
                     "description": "ExternalBridge: the node is an external network bridge of its home\nregion (R36).",
@@ -12567,35 +12620,6 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "node_ref": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.MeshLegacyNetwork": {
-            "type": "object",
-            "properties": {
-                "cidr": {
-                    "type": "string"
-                },
-                "cipher": {
-                    "type": "string"
-                },
-                "code": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "secure_mode": {
-                    "type": "boolean"
-                },
-                "updated_at": {
                     "type": "string"
                 }
             }

@@ -140,6 +140,11 @@ type MemberView struct {
 	// LocalLegacy: the local legacy networks the node's Agent keeps
 	// (legacylocal.go), on the home row only.
 	LocalLegacy []LocalLegacy `json:"local_legacy"`
+	// DeliveredIDs: the ids of the networks the panel delivers to the node
+	// (its enabled regions and the legacy networks it bridges); a reported
+	// id outside them that has the form legacy-local[-N] is a kept local
+	// network.
+	DeliveredIDs []string `json:"delivered_ids"`
 	// ExternalBridge: the node is an external network bridge of its home
 	// region (R36).
 	ExternalBridge bool `json:"external_bridge"`
@@ -194,7 +199,7 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
-	delivered, err := deliveredIDs(db, members, codes)
+	delivered, err := deliveredIDs(db, members, regions)
 	if err != nil {
 		return nil, err
 	}
@@ -231,13 +236,16 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 			view.Warnings = warnings
 		}
 		view.LocalLegacy = []LocalLegacy{}
+		view.DeliveredIDs = make([]string, 0, len(delivered[member.NodeRef]))
+		for id := range delivered[member.NodeRef] {
+			view.DeliveredIDs = append(view.DeliveredIDs, id)
+		}
+		sort.Strings(view.DeliveredIDs)
 		if status, ok := byNode[member.NodeRef]; ok {
 			if member.Home {
-				var unreadable bool
-				view.LocalLegacy, unreadable = localLegacy(status.Payload, delivered[member.NodeRef])
-				if unreadable {
-					view.Warnings = append(view.Warnings, WarningLocalLegacyConfigUnreadable)
-				}
+				var warnings []string
+				view.LocalLegacy, warnings = localLegacy(status.Payload, delivered[member.NodeRef])
+				view.Warnings = append(view.Warnings, warnings...)
 			}
 			view.Status = json.RawMessage(status.Payload)
 			view.RegionSuggestion = suggestionOf(status.Payload)
@@ -263,6 +271,9 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 func normalize(input *RegionInput) (netip.Prefix, error) {
 	if !codePattern.MatchString(input.Code) {
 		return netip.Prefix{}, invalid("code: 2 to 16 lowercase letters, digits or dashes, starting with a letter and ending with a letter or digit")
+	}
+	if isReservedLocalCode(input.Code) {
+		return netip.Prefix{}, invalid("code: codes starting with %q are reserved", reservedLocalPrefix)
 	}
 	if n := utf8.RuneCountInString(input.Name); n == 0 || n > 32 {
 		return netip.Prefix{}, invalid("name: 1 to 32 characters")

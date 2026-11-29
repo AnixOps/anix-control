@@ -23,6 +23,7 @@ const api = vi.hoisted(() => ({
   listKernelMeshLegacyNetworks: vi.fn(),
   saveKernelMeshLegacyNetwork: vi.fn(),
   addKernelMeshLegacyBridge: vi.fn(),
+  removeKernelMeshLegacyBridge: vi.fn(),
   listKernelMeshPaths: vi.fn(),
   saveKernelMeshPath: vi.fn(),
   deleteKernelMeshPath: vi.fn()
@@ -39,6 +40,7 @@ const MeshBridges = (await import('@/components/forward/mesh/MeshBridges.vue')).
 const MeshLegacy = (await import('@/components/forward/mesh/MeshLegacy.vue')).default
 const MeshPaths = (await import('@/components/forward/mesh/MeshPaths.vue')).default
 const MeshHostGroups = (await import('@/components/forward/mesh/MeshHostGroups.vue')).default
+const { answerConfirms } = await import('./helpers/feedback')
 const { nameSuffixProblem } = await import('@/components/forward/meshModel')
 
 const REGIONS = [{ id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16' }, { id: 2, code: 'eu', name: '欧洲', cidr: '10.152.0.0/16' }]
@@ -261,41 +263,154 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
-  it('lists the legacy networks with their bridges and warning, and sends an empty key on an edit', async () => {
-    const members = [
-      { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },
-      { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0] }
-    ]
+  const LEGACY_MEMBERS = [
+    { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },
+    { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0] },
+    { node_ref: 'proxy-3', node_name: 'far', address: '10.152.0.1', region: REGIONS[1] },
+    { node_ref: 'proxy-4', node_name: 'extra', address: '10.150.0.3', region: REGIONS[0] }
+  ]
+  const legacyNetwork = (extra = {}) => ({
+    id: 1, code: 'old', name: 'Old Net', secure_mode: false, cipher: 'aes-gcm', listen_port: 11011, cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010'],
+    bridges: [], bridges_by_region: [], bridge_alerts: [], warnings: [], ...extra
+  })
+
+  it('lists the legacy networks with their bridges, alerts and warnings, and sends an empty key on an edit', async () => {
     api.listKernelMeshLegacyNetworks.mockResolvedValue([
-      { id: 1, code: 'old', name: 'Old Net', secure_mode: false, cipher: 'aes-gcm', cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010'],
+      legacyNetwork({
         bridges: [{ id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true }],
         bridges_by_region: [{ region_id: 1, region_code: 'cn', total: 1, online: 1 }, { region_id: 2, region_code: 'eu', total: 0, online: 0 }],
-        warnings: ['legacy_bridge_insufficient'] },
-      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], warnings: [] }
+        bridge_alerts: [{ code: 'legacy_bridge_insufficient', region_id: 1, region_code: 'cn', online: 1, total: 1 }],
+        warnings: ['bridge_address_conflict']
+      }),
+      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11012, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
     ])
     api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 1 })
-    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members }, attachTo: document.body })
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
     await flushPromises()
     const text = wrapper.get('[data-testid="mesh-legacy-table"]').text()
     expect(text).toContain('Old Net')
     expect(text).toContain('默认模式（未启用前向保密）')
-    expect(text).toContain('安全模式')
+    expect(text).toContain('端口 11011')
     expect(text).toContain('10.126.0.0/16')
     expect(text).toContain('edge')
     expect(text).toContain('中国大陆：在线 1 / 1')
-    expect(text).toContain('在线桥接节点不足 2 台')
+    expect(text).toContain('cn：在线桥接节点不足 2 台（在线 1 / 指定 1）')
+    expect(text).toContain('桥接地址与其他节点冲突')
+    expect(text).toContain('未指定桥接节点')
 
     const table = wrapper.findComponent(UiDataTable)
     await table.props('rowActions')(table.props('rows')[0]).find(item => item.key === 'edit').onSelect()
     await flushPromises()
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
     expect(form.querySelector('input[type="password"]').value).toBe('')
+    expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11011')
     document.querySelector('[data-testid="mesh-legacy-save"]').click()
     await flushPromises()
     expect(api.saveKernelMeshLegacyNetwork).toHaveBeenCalledWith(1, {
-      code: 'old', name: 'Old Net', secret: '', secure_mode: false, cipher: 'aes-gcm', cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010']
+      code: 'old', name: 'Old Net', secret: '', listen_port: 11011, secure_mode: false, cipher: 'aes-gcm', cidr: '10.126.0.0/16', subnets: ['192.168.50.0/24'], peers: ['old.example.com:11010']
     })
     expect(wrapper.emitted().changed).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('shows a missing bridge as severe and an insufficient one as a warning, with the counts', async () => {
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([
+      legacyNetwork({
+        bridge_alerts: [
+          { code: 'legacy_bridge_missing', region_id: 1, region_code: 'cn', online: 0, total: 2 },
+          { code: 'legacy_bridge_insufficient', region_id: 2, region_code: 'eu', online: 1, total: 2 }
+        ]
+      })
+    ])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    const badges = wrapper.findAll('[data-testid="mesh-legacy-alert"]')
+    expect(badges).toHaveLength(2)
+    expect(badges[0].text()).toBe('cn：无在线桥接节点（在线 0 / 指定 2）')
+    expect(badges[0].classes().join(' ')).toMatch(/danger/)
+    expect(badges[1].text()).toBe('eu：在线桥接节点不足 2 台（在线 1 / 指定 2）')
+    expect(badges[1].classes().join(' ')).toMatch(/warning/)
+    wrapper.unmount()
+  })
+
+  it('suggests the first unused port from 11011 for a new network and sends it', async () => {
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork({ listen_port: 11011 }), legacyNetwork({ id: 2, code: 'two', name: 'Two', listen_port: 11012 })])
+    api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 3 })
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    wrapper.get('[data-testid="mesh-legacy-add"]').trigger('click')
+    await flushPromises()
+    const form = document.querySelector('[data-testid="mesh-legacy-form"]')
+    expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11013')
+    wrapper.unmount()
+  })
+
+  it('asks before the designated bridges of a region stay or drop below 2', async () => {
+    const confirms = answerConfirms(false)
+    api.addKernelMeshLegacyBridge.mockResolvedValue({ id: 9 })
+    api.removeKernelMeshLegacyBridge.mockResolvedValue(null)
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([
+      legacyNetwork({
+        bridges: [
+          { id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true },
+          { id: 4, node_ref: 'proxy-2', node_name: 'home', address: '10.126.0.6', region_id: 1, online: true }
+        ]
+      })
+    ])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    const table = wrapper.findComponent(UiDataTable)
+    const action = key => table.props('rowActions')(table.props('rows')[0]).find(item => item.key === key)
+    const addBridge = async (node, address) => {
+      await action('bridge').onSelect()
+      await flushPromises()
+      wrapper.vm.bridgeForm.node = node
+      wrapper.vm.bridgeForm.address = address
+      document.querySelector('[data-testid="mesh-legacy-bridge-save"]').click()
+      await flushPromises()
+    }
+
+    // The first designated bridge of region eu leaves 1 there: the page asks, and a refusal sends nothing.
+    await addBridge('proxy-3', '10.126.0.9')
+    expect(confirms.calls).toHaveLength(1)
+    expect(confirms.last().title).toBe('桥接节点少于 2 台')
+    expect(confirms.last().message).toContain('欧洲 地区指定的桥接节点为 1 台')
+    expect(api.addKernelMeshLegacyBridge).not.toHaveBeenCalled()
+    // Accepted, it is added.
+    confirms.answer(true)
+    document.querySelector('[data-testid="mesh-legacy-bridge-save"]').click()
+    await flushPromises()
+    expect(api.addKernelMeshLegacyBridge).toHaveBeenCalledWith(1, { node: 'proxy-3', address: '10.126.0.9' })
+
+    // A third bridge in region cn leaves 3 there: no question.
+    const asked = confirms.calls.length
+    api.addKernelMeshLegacyBridge.mockClear()
+    await addBridge('proxy-4', '10.126.0.10')
+    expect(confirms.calls).toHaveLength(asked)
+    expect(api.addKernelMeshLegacyBridge).toHaveBeenCalledWith(1, { node: 'proxy-4', address: '10.126.0.10' })
+    wrapper.unmount()
+  })
+
+  it('warns in the removal question when it leaves fewer than 2 designated bridges', async () => {
+    const confirms = answerConfirms(false)
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([
+      legacyNetwork({
+        bridges: [
+          { id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true },
+          { id: 4, node_ref: 'proxy-2', node_name: 'home', address: '10.126.0.6', region_id: 1, online: true },
+          { id: 5, node_ref: 'proxy-3', node_name: 'far', address: '10.126.0.7', region_id: 2, online: true }
+        ]
+      })
+    ])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    const table = wrapper.findComponent(UiDataTable)
+    const actions = table.props('rowActions')(table.props('rows')[0])
+    // Region cn keeps one of two after removing a bridge; region eu keeps none.
+    await actions.find(item => item.key === 'remove-3').onSelect()
+    expect(confirms.last().message).toContain('中国大陆 地区指定的桥接节点为 1 台')
+    await actions.find(item => item.key === 'remove-5').onSelect()
+    expect(confirms.last().message).toContain('欧洲 地区指定的桥接节点为 0 台')
     wrapper.unmount()
   })
 
