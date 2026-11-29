@@ -38,6 +38,7 @@ import (
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -111,7 +112,10 @@ type Region struct {
 	// Warnings: WarningFewBoundaryNodes when the region is enabled with
 	// fewer than two boundary nodes (R19); WarningSharedAddressSpace when
 	// its range lies in 100.64.0.0/10; WarningResolverAddressHeld while a
-	// device holds its resolver address, which is then not delivered.
+	// device holds its resolver address, which is then not delivered;
+	// WarningSecretUnavailable when the region is enabled and its sealed
+	// network key is missing or does not open, so that the region is not
+	// delivered.
 	Warnings []string `json:"warnings"`
 }
 
@@ -123,6 +127,12 @@ const WarningFewBoundaryNodes = "few_boundary_nodes"
 // address from before it was reserved, so the nodes are not given it
 // (dns.resolver_address) until the device takes another address.
 const WarningResolverAddressHeld = "resolver_address_held"
+
+// WarningSecretUnavailable: an enabled region's network key is missing or
+// cannot be unsealed (no usable root key, or a key sealed under another),
+// so the region network is delivered to no node and no device. The legacy
+// networks have the same warning (WarningLegacySecretUnavailable).
+const WarningSecretUnavailable = "secret_unavailable"
 
 // MemberView is a membership with its node and the node's last status.
 type MemberView struct {
@@ -223,6 +233,10 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		}
 		if answer[i].ResolverAddress != "" && resolvers[region.ID] == "" {
 			answer[i].Warnings = append(answer[i].Warnings, WarningResolverAddressHeld)
+		}
+		// Only whether the key opens is asked: nothing of it is kept.
+		if region.Enabled && checkRegionSecret(region) != nil {
+			answer[i].Warnings = append(answer[i].Warnings, WarningSecretUnavailable)
 		}
 		index[region.ID] = i
 	}
@@ -348,10 +362,25 @@ func CreateRegion(ctx context.Context, db *gorm.DB, input RegionInput, now time.
 		if err := checkRegion(tx, 0, input, prefix); err != nil {
 			return err
 		}
-		row.Secret = rand.Text()
+		// The key is sealed with the row id (the code can change, the id
+		// does not), so the row is inserted first and sealed in the same
+		// transaction: no plaintext key is ever written. Without a usable
+		// root key nothing is created.
+		if !meshsecret.ValidKEK(meshsecret.KEK()) {
+			return errNoKEK()
+		}
+		row.ID, row.SecretSealed = 0, "" // a retried change starts from a clean row
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+		if err != nil {
+			return err
+		}
+		if err := updateExisting(tx, &model.MeshRegion{}, row.ID, map[string]any{"secret_sealed": sealedKey}, "region"); err != nil {
+			return err
+		}
+		row.SecretSealed = sealedKey
 		var boundaries []model.MeshMember
 		if err := tx.Where("home = ? AND boundary = ?", true, true).Order("id ASC").Find(&boundaries).Error; err != nil {
 			return err
@@ -407,9 +436,15 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 				return err
 			}
 		}
-		if row.Secret == "" {
-			row.Secret = rand.Text()
+		if row.SecretSealed == "" {
+			sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+			if err != nil {
+				return err
+			}
+			row.SecretSealed = sealedKey
 		}
+		// The old plaintext column stays empty (0061_mesh_secret_sealing).
+		row.PlainSecret = ""
 		row.Code, row.Name, row.CIDR, row.Enabled, row.Sort, row.UpdatedAt = input.Code, input.Name, input.CIDR, input.Enabled, input.Sort, now
 		return saveExisting(tx, &row, "region")
 	})
@@ -426,7 +461,11 @@ func RotateRegionSecret(ctx context.Context, db *gorm.DB, id uint, now time.Time
 		if err := findLockedRegion(tx, id, &row); err != nil {
 			return err
 		}
-		return tx.Model(&row).Updates(map[string]any{"secret": rand.Text(), "updated_at": now}).Error
+		sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+		if err != nil {
+			return err
+		}
+		return tx.Model(&row).Updates(map[string]any{"secret_sealed": sealedKey, "secret": "", "updated_at": now}).Error
 	})
 }
 
@@ -870,6 +909,14 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if !ok {
 			continue
 		}
+		// A region whose network key does not open is not delivered (the
+		// list says secret_unavailable). Only the check is made here: the
+		// item holds a reference, and the key is put in when the document
+		// is sent (kernelnodeops).
+		if err := checkRegionSecret(region); err != nil {
+			slog.Warn("mesh: a region network is not delivered", "region", region.Code, "node", node.String(), "error", err)
+			continue
+		}
 		prefix, err := netip.ParsePrefix(region.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
@@ -908,7 +955,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-			"secret": region.Secret, "secure_mode": true, "cipher": networkCipher,
+			"secret": regionSecretReference(region), "secure_mode": true, "cipher": networkCipher,
 			"address": fmt.Sprintf("%s/%d", member.Address, prefix.Bits()), "role": "full",
 			"listen":      []map[string]any{{"transport": "tcp", "port": Port}, {"transport": "udp", "port": Port}},
 			"peers":       regionPeers,

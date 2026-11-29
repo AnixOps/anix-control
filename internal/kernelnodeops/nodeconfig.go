@@ -132,8 +132,12 @@ func (s *NodeSync) pushSnapshot(ctx context.Context, db *gorm.DB, streams agents
 			return nil
 		}
 	}
+	snapshot, err := ConfigSnapshotOf(s.Stored)
+	if err != nil {
+		return err
+	}
 	s.Pushed = true
-	s.config = pushConfig(ctx, streams, s.Node, ConfigSnapshotOf(s.Stored))
+	s.config = pushConfig(ctx, streams, s.Node, snapshot)
 	s.Snapshot, s.SessionID, s.DispatchErr = s.config.Snapshot, s.config.SessionID, s.config.Err
 	return nil
 }

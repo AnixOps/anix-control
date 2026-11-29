@@ -15,13 +15,21 @@ type MeshRegion struct {
 	Name string `gorm:"size:64;not null" json:"name"`
 	// CIDR is the region's virtual range, such as 10.150.0.0/16.
 	CIDR string `gorm:"column:cidr;size:43;not null" json:"cidr"`
-	// Secret is the network key; it is only in the nodes' desired
-	// configurations. Control generates it when the region is first used.
-	Secret    string    `gorm:"size:64;not null" json:"-"`
-	Enabled   bool      `gorm:"not null" json:"enabled"`
-	Sort      int       `gorm:"not null" json:"sort"`
-	CreatedAt time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
+	// SecretSealed is the network key, sealed under the root key
+	// (0061_mesh_secret_sealing, internal/meshsecret): the sealed value
+	// "v1:<kek_id>:..." with the additional data "region:<id>". Control
+	// generates the key when the region is first used. The nodes'
+	// desired configurations hold a reference to it, never the key.
+	SecretSealed string `gorm:"column:secret_sealed;type:text;not null;default:''" json:"-"`
+	// PlainSecret is the column the network key was stored in before
+	// 0061_mesh_secret_sealing. It stays only because the column is NOT
+	// NULL: no code writes a non-empty value to it, and the migration
+	// emptied it.
+	PlainSecret string    `gorm:"column:secret;size:64;not null" json:"-"`
+	Enabled     bool      `gorm:"not null" json:"enabled"`
+	Sort        int       `gorm:"not null" json:"sort"`
+	CreatedAt   time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (MeshRegion) TableName() string { return "v5_mesh_region" }
@@ -365,7 +373,8 @@ func (MeshLegacyBridge) TableName() string { return "v5_mesh_legacy_bridge" }
 
 // MeshModels are the mesh's tables (0045_mesh_regions, 0046_mesh_addresses,
 // 0047_mesh_enrollment, 0048_mesh_full_nodes, 0051_mesh_external_bridges,
-// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks, 0060_mesh_legacy_listen_port).
+// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks, 0060_mesh_legacy_listen_port,
+// 0061_mesh_secret_sealing).
 func MeshModels() []any {
 	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}}
 }

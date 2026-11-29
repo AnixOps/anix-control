@@ -11,6 +11,7 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ import (
 // and finally revokes the device's token.
 func TestMeshEnrollmentAPI(t *testing.T) {
 	env := newDiagnosticsEnv(t)
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })
@@ -122,6 +124,7 @@ func TestMeshEnrollmentAPI(t *testing.T) {
 
 func TestMeshFullNodeAPI(t *testing.T) {
 	env := newDiagnosticsEnv(t)
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
 	features.SetVersion("5.0.13.dev.1")
 	t.Cleanup(func() { features.SetVersion("") })

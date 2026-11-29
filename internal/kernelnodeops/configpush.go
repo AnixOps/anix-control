@@ -3,6 +3,8 @@ package kernelnodeops
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -12,6 +14,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -25,11 +28,42 @@ import (
 // side of it, shared by the listener and node.sync.
 
 // ConfigSnapshotOf returns the snapshot of a stored desired configuration:
-// its revision, hash, format and document, as stored.
-func ConfigSnapshotOf(row model.KernelNodeDesiredConfig) *agentv1pb.ConfigSnapshot {
-	return &agentv1pb.ConfigSnapshot{
-		ConfigRevision: row.Revision, ConfigHash: row.ConfigHash, Format: row.Format, ConfigJson: []byte(row.ConfigJSON),
+// its revision, hash and format as stored, and its document with the
+// network keys put back (DeliveredDocument). The stored document, and so its
+// hash, holds a reference to each mesh network key and never the key; the
+// snapshot is the only place the key is put in, in memory, and it goes to
+// the node's Agent alone. The hash and the revision are the stored ones: the
+// Agent only echoes them in its ConfigStatus.
+func ConfigSnapshotOf(row model.KernelNodeDesiredConfig) (*agentv1pb.ConfigSnapshot, error) {
+	document, err := DeliveredDocument(row.ConfigJSON)
+	if err != nil {
+		return nil, fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
 	}
+	return &agentv1pb.ConfigSnapshot{
+		ConfigRevision: row.Revision, ConfigHash: row.ConfigHash, Format: row.Format, ConfigJson: []byte(document),
+	}, nil
+}
+
+// DeliveredDocument is a stored desired configuration as it is sent to the
+// node: each network item's secret that is a reference to a sealed key
+// (meshsecret.Reference) is replaced with the key it opens to. A network
+// whose key does not open (no usable root key, one sealed under another)
+// is left out of the document and logged without the key, so that it is not
+// delivered with a wrong or empty secret. A document without a reference
+// comes back byte for byte.
+func DeliveredDocument(stored string) (string, error) {
+	document, _, err := meshsecret.RewriteNetworks(stored, func(item map[string]any, secret string) (string, bool, error) {
+		if !meshsecret.IsReference(secret) {
+			return secret, true, nil
+		}
+		key, err := meshsecret.OpenReference(secret)
+		if err != nil {
+			slog.Warn("mesh: a network is not delivered, its key cannot be unsealed", "network", item["id"], "error", err)
+			return "", false, nil
+		}
+		return key, true, nil
+	})
+	return document, err
 }
 
 // RefreshDesiredConfig rebuilds node's desired configuration from its rows

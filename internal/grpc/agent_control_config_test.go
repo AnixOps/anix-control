@@ -304,11 +304,19 @@ func (failingControlStream) Context() context.Context { return context.Backgroun
 // AgentStreams.PushConfig sends to a session that negotiated config.v1,
 // never a revision older than one it sent, and reports the errors the
 // kernel's node sync maps.
+// snapshotOf is the snapshot a stored desired configuration is sent as.
+func snapshotOf(t *testing.T, row model.KernelNodeDesiredConfig) *agentv1pb.ConfigSnapshot {
+	t.Helper()
+	snapshot, err := kernelnodeops.ConfigSnapshotOf(row)
+	require.NoError(t, err)
+	return snapshot
+}
+
 func TestAgentStreamsPushConfig(t *testing.T) {
 	env := newConfigTestEnvironment(t)
 	row := env.desiredConfig(t)
 	streams := NewAgentStreams(env.manager, nil)
-	snapshot := kernelnodeops.ConfigSnapshotOf(row)
+	snapshot := snapshotOf(t, row)
 	ctx := context.Background()
 
 	_, _, err := streams.PushConfig(ctx, env.agentNode(), snapshot)
@@ -343,7 +351,7 @@ func TestAgentStreamsPushConfig(t *testing.T) {
 	assert.Equal(t, row.Revision, session.next().GetConfig().GetConfigRevision())
 	assert.Equal(t, before+1, snapshotsSent(configTriggerSync), "counted before PushConfig returned")
 
-	newer := kernelnodeops.ConfigSnapshotOf(row)
+	newer := snapshotOf(t, row)
 	newer.ConfigRevision = row.Revision + 1
 	_, sent, err = streams.PushConfig(ctx, env.agentNode(), newer)
 	require.NoError(t, err)
@@ -374,7 +382,7 @@ func TestAgentStreamsPushConfig(t *testing.T) {
 	current := env.manager.connections[uint32(env.node.ID)]
 	env.manager.connections[uint32(env.node.ID)] = broken
 	env.manager.mu.Unlock()
-	_, _, err = forward.PushConfig(ctx, agentcontrol.AgentNode{Kind: agentcontrol.NodeKindForward, ID: uint32(env.node.ID)}, kernelnodeops.ConfigSnapshotOf(row))
+	_, _, err = forward.PushConfig(ctx, agentcontrol.AgentNode{Kind: agentcontrol.NodeKindForward, ID: uint32(env.node.ID)}, snapshotOf(t, row))
 	assert.ErrorIs(t, err, agentstreams.ErrNotConnected)
 	env.manager.mu.Lock()
 	env.manager.connections[uint32(env.node.ID)] = current

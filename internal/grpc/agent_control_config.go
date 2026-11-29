@@ -152,7 +152,14 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 			status.ReportedRevision == row.Revision && status.ReportedHash == row.ConfigHash &&
 			status.ReportedErrorCode == agentcontrol.ConfigErrorCodeApplyFailed
 	}
-	_, err = connection.sendConfig(kernelnodeops.ConfigSnapshotOf(row), force, trigger)
+	snapshot, err := kernelnodeops.ConfigSnapshotOf(row)
+	if err != nil {
+		// The stored document cannot be prepared for the node (it is not a
+		// JSON object): nothing is sent, as when it cannot be built.
+		slog.Warn("agent config: the desired configuration could not be prepared for sending", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
+		return nil
+	}
+	_, err = connection.sendConfig(snapshot, force, trigger)
 	return err
 }
 

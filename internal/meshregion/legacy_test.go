@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -20,16 +22,16 @@ const legacySecret = "old-net-secret-value"
 // legacyEnv opens a database with a key-encryption key and two regions.
 func legacyEnv(t *testing.T) (*gorm.DB, model.MeshRegion, model.MeshRegion) {
 	t.Helper()
-	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	useTestKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	db := openDB(t)
 	return db, region(t, db, "cn", "10.150.0.0/16"), region(t, db, "eu", "10.152.0.0/16")
 }
 
-func useLegacyKEK(t *testing.T, kek string) {
+// useTestKEK makes kek the key-encryption key until the test ends ("" for
+// none). openDB already installs the default test key.
+func useTestKEK(t *testing.T, kek string) {
 	t.Helper()
-	before := legacyKEK
-	legacyKEK = func() string { return kek }
-	t.Cleanup(func() { legacyKEK = before })
+	meshsecrettest.Use(t, kek)
 }
 
 func legacyInput() LegacyInput {
@@ -196,13 +198,13 @@ func TestLegacySecretIsSealed(t *testing.T) {
 	require.NotEqual(t, stored.SecretSealed, again)
 
 	// A key-encryption key that changed cannot open it.
-	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32)))
+	useTestKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{8}, 32)))
 	_, err = openLegacySecret("old", stored.SecretSealed)
 	require.Error(t, err)
 
 	// Without a usable key-encryption key nothing is created.
 	for _, kek := range []string{"", "not a key"} {
-		useLegacyKEK(t, kek)
+		useTestKEK(t, kek)
 		input := legacyInput()
 		input.Code, input.Name, input.CIDR = "second", "Second", "10.131.0.0/16"
 		_, err = CreateLegacyNetwork(context.Background(), db, input, now)
@@ -211,7 +213,7 @@ func TestLegacySecretIsSealed(t *testing.T) {
 	}
 	// An update that keeps the key does not need one; the list marks the
 	// network as not deliverable.
-	useLegacyKEK(t, "")
+	useTestKEK(t, "")
 	input := legacyInput()
 	input.Secret = ""
 	_, err = UpdateLegacyNetwork(context.Background(), db, row.ID, input, now)
@@ -298,7 +300,16 @@ func TestLegacyNodeConfig(t *testing.T) {
 	require.Equal(t, "old", legacy["id"])
 	require.Equal(t, "Old Net ", legacy["name"])
 	require.Equal(t, KindLegacy, legacy["kind"])
-	require.Equal(t, legacySecret, legacy["secret"])
+	// The stored document never holds the key: the item has a reference to
+	// the sealed key, which opens to the key (kernelnodeops does that when it
+	// sends the document).
+	require.Equal(t, legacySecretReference(row), legacy["secret"])
+	opened, err := meshsecret.OpenReference(legacy["secret"].(string))
+	require.NoError(t, err)
+	require.Equal(t, legacySecret, opened)
+	require.NotContains(t, legacy["secret"], legacySecret)
+	require.Equal(t, regionSecretReference(cn), home["secret"])
+	require.NotContains(t, home["secret"], legacySecret)
 	require.Equal(t, false, legacy["secure_mode"])
 	require.Equal(t, "aes-gcm", legacy["cipher"])
 	require.Equal(t, "10.126.0.5/16", legacy["address"])
@@ -323,8 +334,9 @@ func TestLegacyNodeConfig(t *testing.T) {
 	require.Equal(t, "eu", networks[0]["id"])
 	require.Equal(t, []string{}, networks[0]["subnets"].(map[string]any)["advertise"])
 
-	// A network whose key cannot be opened is skipped.
-	useLegacyKEK(t, "")
+	// A network whose key cannot be opened is skipped (the region's keeps
+	// being delivered).
+	require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", row.ID).Update("secret_sealed", "damaged").Error)
 	member, err = NodeMember(db, proxy(1))
 	require.NoError(t, err)
 	networks = member["networks"].([]map[string]any)
@@ -403,7 +415,7 @@ func TestLegacyBridgeNodeStays(t *testing.T) {
 }
 
 func TestLegacyBridgeAlerts(t *testing.T) {
-	useLegacyKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	useTestKEK(t, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	db := openDB(t)
 	ctx := context.Background()
 	cn := region(t, db, "cn", "10.150.0.0/16")

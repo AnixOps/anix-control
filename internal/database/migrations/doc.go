@@ -230,4 +230,10 @@
 //   - 0060_mesh_legacy_listen_port: the port a legacy network item listens
 //     on at its bridge nodes (v5_mesh_legacy_network.listen_port,
 //     internal/meshregion).
+//   - 0061_mesh_secret_sealing: the network key of a mesh region is sealed
+//     under the root key (v5_mesh_region.secret_sealed, internal/meshsecret),
+//     the legacy network keys of 0059 are written again in the v1 sealed
+//     form, and the stored desired configurations hold references to the
+//     sealed keys instead of the keys. A Go step; it needs the root key
+//     (meshsecret.KEK) only when there is a key to seal.
 package migrations

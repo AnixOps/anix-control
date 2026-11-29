@@ -1,117 +1,107 @@
 package meshregion
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
-	"encoding/base64"
+	"errors"
 	"fmt"
-	"strings"
+	"strconv"
 
-	"github.com/AnixOps/anix-control/v5/internal/config"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
+	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 )
 
-// The network key of a legacy network is sealed with AES-256-GCM under a
-// key derived from the root key (rootkey.LabelMeshLegacySecret), with the
-// additional data "legacy:<code>" (the code never changes). The sealed form
-// is the base64 of the nonce and the ciphertext. The key is never written to
-// a log, an audit record or an error message.
+// The network keys are sealed (internal/meshsecret, migration 0061): a
+// region's under rootkey.LabelMeshRegionSecret with the additional data
+// "region:<row id>" (the code can change, the id does not), a legacy
+// network's under rootkey.LabelMeshLegacySecret with "legacy:<code>" (the
+// code never changes). The key-encryption key is the root key
+// (module_runtime.ca_kek, meshsecret.KEK). A key is never written to a log,
+// an audit record, an error message or a stored desired configuration: that
+// holds a reference to the sealed key (meshsecret.Reference), and the key is
+// put back into the document in memory, when it is sent to the node
+// (kernelnodeops).
 
-// legacyKEK answers the key-encryption key text (module_runtime.ca_kek,
-// which the server sets to the root key at start). Tests replace it.
-var legacyKEK = func() string {
-	if cfg := config.Get(); cfg != nil {
-		return cfg.ModuleRuntime.CAKEK
-	}
-	return ""
-}
-
-// errNoLegacyKEK is the refusal to save a network key without a usable
+// errNoKEK is the refusal to save a network key without a usable
 // key-encryption key.
-func errNoLegacyKEK() error {
+func errNoKEK() error {
 	return invalid("the network key cannot be saved: module_runtime.ca_kek is not configured or is invalid")
 }
 
-// legacyAEAD builds the sealing cipher; ok is false when no usable
-// key-encryption key is configured.
-func legacyAEAD() (cipher.AEAD, bool) {
-	raw := legacyKEK()
-	if strings.TrimSpace(raw) == "" {
-		return nil, false
+// sealWithLabel answers the sealed value, or the refusal for a missing key.
+func sealWithLabel(label, aad, plain string) (string, error) {
+	value, err := meshsecret.Seal(label, aad, plain)
+	if errors.Is(err, meshsecret.ErrNoKEK) {
+		return "", errNoKEK()
 	}
-	key, err := rootkey.ParseKEK(raw)
-	if err != nil {
-		return nil, false
-	}
-	// The derived key bytes are zeroed once the cipher is built; the cipher
-	// keeps its own key schedule.
-	derived := key.Derive(rootkey.LabelMeshLegacySecret)
-	defer clear(derived)
-	block, err := aes.NewCipher(derived)
-	if err != nil {
-		return nil, false
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, false
-	}
-	return aead, true
+	return value, err
 }
 
-func legacyAdditionalData(code string) []byte { return []byte("legacy:" + code) }
+func regionRef(id uint) string { return strconv.FormatUint(uint64(id), 10) }
+
+// sealRegionSecret seals secret for the region with id.
+func sealRegionSecret(id uint, secret string) (string, error) {
+	return sealWithLabel(rootkey.LabelMeshRegionSecret, "region:"+regionRef(id), secret)
+}
+
+// openRegionSecret opens a region's network key, for the devices (the
+// nodes get a reference, kernelnodeops puts the key in when it sends the
+// document). Its error never holds the key or the sealed text.
+func openRegionSecret(region model.MeshRegion) (string, error) {
+	if region.SecretSealed == "" {
+		return "", fmt.Errorf("region %q has no network key", region.Code)
+	}
+	secret, err := meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:"+regionRef(region.ID), region.SecretSealed)
+	if err != nil {
+		return "", fmt.Errorf("region %q: %w", region.Code, err)
+	}
+	return secret, nil
+}
+
+// checkRegionSecret tells whether a region's network key opens, keeping
+// nothing of it.
+func checkRegionSecret(region model.MeshRegion) error {
+	if region.SecretSealed == "" {
+		return fmt.Errorf("region %q has no network key", region.Code)
+	}
+	if err := meshsecret.Check(rootkey.LabelMeshRegionSecret, "region:"+regionRef(region.ID), region.SecretSealed); err != nil {
+		return fmt.Errorf("region %q: %w", region.Code, err)
+	}
+	return nil
+}
+
+// regionSecretReference is what a node's desired configuration holds as the
+// region network's secret.
+func regionSecretReference(region model.MeshRegion) string {
+	return meshsecret.Reference(meshsecret.KindRegion, regionRef(region.ID), region.SecretSealed)
+}
 
 // sealLegacySecret seals secret for the network of code.
 func sealLegacySecret(code, secret string) (string, error) {
-	aead, ok := legacyAEAD()
-	if !ok {
-		return "", errNoLegacyKEK()
-	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(secret), legacyAdditionalData(code))), nil
+	return sealWithLabel(rootkey.LabelMeshLegacySecret, "legacy:"+code, secret)
 }
 
-// openLegacySecret opens a sealed network key. Its error never holds the
-// key or the sealed text.
-func openLegacySecret(code, sealed string) (string, error) {
-	aead, ok := legacyAEAD()
-	if !ok {
-		return "", fmt.Errorf("legacy network %q: no usable key-encryption key", code)
-	}
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < aead.NonceSize() {
-		return "", fmt.Errorf("legacy network %q: the sealed network key is corrupt", code)
-	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], legacyAdditionalData(code))
+// openLegacySecret opens a sealed network key (the form of 0059, without a
+// prefix, opens too). Its error never holds the key or the sealed text.
+func openLegacySecret(code, sealedValue string) (string, error) {
+	secret, err := meshsecret.Open(rootkey.LabelMeshLegacySecret, "legacy:"+code, sealedValue)
 	if err != nil {
-		return "", fmt.Errorf("legacy network %q: the network key cannot be unsealed", code)
+		return "", fmt.Errorf("legacy network %q: %w", code, err)
 	}
-	// The caller gets a Go string, which cannot be zeroed (a known
-	// limitation of the delivery path); the opened bytes are.
-	secret := string(plain)
-	clear(plain)
 	return secret, nil
 }
 
 // checkLegacySecret tells whether the sealed network key opens, without
-// keeping the opened bytes: they are zeroed at once (the list only needs to
-// know whether the network can be delivered).
-func checkLegacySecret(code, sealed string) error {
-	aead, ok := legacyAEAD()
-	if !ok {
-		return fmt.Errorf("legacy network %q: no usable key-encryption key", code)
-	}
-	raw, err := base64.StdEncoding.DecodeString(sealed)
-	if err != nil || len(raw) < aead.NonceSize() {
-		return fmt.Errorf("legacy network %q: the sealed network key is corrupt", code)
-	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], legacyAdditionalData(code))
-	clear(plain)
-	if err != nil {
-		return fmt.Errorf("legacy network %q: the network key cannot be unsealed", code)
+// keeping the opened bytes (the list only needs to know whether the network
+// can be delivered).
+func checkLegacySecret(code, sealedValue string) error {
+	if err := meshsecret.Check(rootkey.LabelMeshLegacySecret, "legacy:"+code, sealedValue); err != nil {
+		return fmt.Errorf("legacy network %q: %w", code, err)
 	}
 	return nil
+}
+
+// legacySecretReference is what a bridge node's desired configuration holds
+// as the legacy network item's secret.
+func legacySecretReference(network model.MeshLegacyNetwork) string {
+	return meshsecret.Reference(meshsecret.KindLegacy, network.Code, network.SecretSealed)
 }

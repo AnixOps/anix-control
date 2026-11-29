@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -693,9 +694,16 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	if !capabilities[FeatureNativeKeys] {
 		return map[string]any{"networks": []any{}}, nil, nil
 	}
+	// The device reads its configuration directly, so it gets the key
+	// itself; a region whose key does not open is not delivered.
+	secret, err := openRegionSecret(region)
+	if err != nil {
+		slog.Warn("mesh: a region network is not delivered", "region", region.Code, "device", device.ID, "error", err)
+		return map[string]any{"networks": []any{}}, nil, nil
+	}
 	network := map[string]any{
 		"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-		"secret": region.Secret, "secure_mode": true, "cipher": networkCipher,
+		"secret": secret, "secure_mode": true, "cipher": networkCipher,
 		"address": fmt.Sprintf("%s/%d", *device.Address, prefix.Bits()), "role": role, "listen": listen,
 		"peers":   peers,
 		"subnets": map[string]any{"accept": []string{}, "advertise": advertise},

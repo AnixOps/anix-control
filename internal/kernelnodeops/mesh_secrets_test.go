@@ -1,0 +1,205 @@
+package kernelnodeops
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
+	"github.com/AnixOps/anix-control/v5/internal/model"
+	"github.com/AnixOps/anix-control/v5/internal/rootkey"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+const meshLegacyKey = "legacy-network-key-0123456789"
+
+type meshKeysEnv struct {
+	db     *gorm.DB
+	node   agentcontrol.AgentNode
+	region model.MeshRegion
+	legacy model.MeshLegacyNetwork
+	now    time.Time
+}
+
+// meshKeys is a database with a region, a legacy network, and the proxy
+// node 1 in the region, bridging the legacy network.
+func meshKeys(t *testing.T, db *gorm.DB) meshKeysEnv {
+	t.Helper()
+	meshsecrettest.Use(t)
+	features.SetVersion("5.0.13.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+	require.NoError(t, db.AutoMigrate(model.MeshModels()...))
+	ctx := context.Background()
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	node := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: 1}
+	region, err := meshregion.CreateRegion(ctx, db, meshregion.RegionInput{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16", Enabled: true}, now)
+	require.NoError(t, err)
+	_, err = meshregion.AddNode(ctx, db, region.ID, node, false, now)
+	require.NoError(t, err)
+	legacy, err := meshregion.CreateLegacyNetwork(ctx, db, meshregion.LegacyInput{
+		Code: "old", Name: "Old", Secret: meshLegacyKey, Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011,
+	}, now)
+	require.NoError(t, err)
+	_, err = meshregion.AddLegacyBridge(ctx, db, legacy.ID, meshregion.LegacyBridgeInput{Node: node.String(), Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	return meshKeysEnv{db: db, node: node, region: region, legacy: legacy, now: now}
+}
+
+func (e meshKeysEnv) regionKey(t *testing.T) string {
+	t.Helper()
+	var row model.MeshRegion
+	require.NoError(t, e.db.First(&row, e.region.ID).Error)
+	key, err := meshsecret.Open(rootkey.LabelMeshRegionSecret, fmt.Sprintf("region:%d", row.ID), row.SecretSealed)
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+	return key
+}
+
+// build builds and stores the node's desired configuration.
+func (e meshKeysEnv) build(t *testing.T) (*DesiredConfig, model.KernelNodeDesiredConfig) {
+	t.Helper()
+	cfg, err := BuildDesiredConfig(e.db, e.node)
+	require.NoError(t, err)
+	row, _, err := StoreDesiredConfig(context.Background(), e.db, cfg, e.now)
+	require.NoError(t, err)
+	return cfg, row
+}
+
+func meshSecrets(t *testing.T, document []byte) map[string]string {
+	t.Helper()
+	var parsed struct {
+		Mesh struct {
+			Networks []struct {
+				ID     string `json:"id"`
+				Secret string `json:"secret"`
+			} `json:"networks"`
+		} `json:"mesh"`
+	}
+	require.NoError(t, json.Unmarshal(document, &parsed))
+	secrets := map[string]string{}
+	for _, network := range parsed.Mesh.Networks {
+		secrets[network.ID] = network.Secret
+	}
+	return secrets
+}
+
+// The stored desired configuration holds references to the sealed keys, of
+// a region and of a legacy bridge, and never the keys; the document sent to
+// the node has the keys; the hash is the stored one, over the references.
+func TestDesiredConfigNeverStoresMeshKeys(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		regionKey := env.regionKey(t)
+		cfg, row := env.build(t)
+
+		var table string
+		require.NoError(t, db.Raw("SELECT config_json FROM v4_kernel_node_desired_config").Scan(&table).Error)
+		for name, text := range map[string]string{
+			"the table": table, "the stored row": row.ConfigJSON, "the built JSON": string(cfg.JSON), "the built document": fmt.Sprintf("%v", cfg.Document),
+		} {
+			assert.NotContains(t, text, regionKey, name)
+			assert.NotContains(t, text, meshLegacyKey, name)
+		}
+		stored := meshSecrets(t, []byte(table))
+		require.Len(t, stored, 2)
+		assert.True(t, meshsecret.IsReference(stored["cn"]), stored["cn"])
+		assert.True(t, meshsecret.IsReference(stored["old"]), stored["old"])
+		kind, ref, blob, err := meshsecret.ParseReference(stored["old"])
+		require.NoError(t, err)
+		assert.Equal(t, meshsecret.KindLegacy, kind)
+		assert.Equal(t, "old", ref)
+		assert.Equal(t, env.legacy.SecretSealed, blob)
+		sum := sha256.Sum256([]byte(table))
+		assert.Equal(t, hex.EncodeToString(sum[:]), row.ConfigHash, "the hash covers the references")
+
+		// The document sent to the node has the keys, in memory only.
+		snapshot, err := ConfigSnapshotOf(row)
+		require.NoError(t, err)
+		sent := meshSecrets(t, snapshot.GetConfigJson())
+		assert.Equal(t, regionKey, sent["cn"])
+		assert.Equal(t, meshLegacyKey, sent["old"])
+		assert.NotContains(t, string(snapshot.GetConfigJson()), meshsecret.ReferencePrefix)
+		assert.Equal(t, row.ConfigHash, snapshot.GetConfigHash(), "the Agent is told the stored hash")
+		assert.Equal(t, row.Revision, snapshot.GetConfigRevision())
+		assert.Equal(t, row.ConfigJSON, table, "sending changed no row")
+
+		// Keys the node does not bridge or belong to are not in its document,
+		// and nothing else of the document changed.
+		withReferences := meshSecrets(t, []byte(row.ConfigJSON))
+		assert.Len(t, withReferences, len(sent))
+	})
+}
+
+// A new legacy network key, a rotated region key and a root key that seals
+// again change the hash; nothing else does.
+func TestDesiredConfigHashFollowsTheKeys(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		_, first := env.build(t)
+		_, same := env.build(t)
+		assert.Equal(t, first.ConfigHash, same.ConfigHash, "the same keys, the same hash")
+		assert.Equal(t, first.Revision, same.Revision)
+
+		input := meshregion.LegacyInput{Code: "old", Name: "Old", Secret: "another-legacy-key", Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011}
+		_, err := meshregion.UpdateLegacyNetwork(ctx, db, env.legacy.ID, input, env.now)
+		require.NoError(t, err)
+		_, updated := env.build(t)
+		assert.NotEqual(t, first.ConfigHash, updated.ConfigHash, "a new legacy key changes the hash")
+		assert.Greater(t, updated.Revision, first.Revision)
+		snapshot, err := ConfigSnapshotOf(updated)
+		require.NoError(t, err)
+		assert.Equal(t, "another-legacy-key", meshSecrets(t, snapshot.GetConfigJson())["old"])
+
+		require.NoError(t, meshregion.RotateRegionSecret(ctx, db, env.region.ID, env.now))
+		_, rotated := env.build(t)
+		assert.NotEqual(t, updated.ConfigHash, rotated.ConfigHash, "a rotated region key changes the hash")
+		snapshot, err = ConfigSnapshotOf(rotated)
+		require.NoError(t, err)
+		assert.Equal(t, env.regionKey(t), meshSecrets(t, snapshot.GetConfigJson())["cn"])
+
+		// Sealing again under another root key changes the sealed values
+		// and so the hash, and the keys sent stay the same.
+		before := meshSecrets(t, snapshot.GetConfigJson())
+		_, err = meshsecret.Reseal(ctx, db, meshsecrettest.KEK, meshsecrettest.Other)
+		require.NoError(t, err)
+		meshsecrettest.Use(t, meshsecrettest.Other)
+		_, resealed := env.build(t)
+		assert.NotEqual(t, rotated.ConfigHash, resealed.ConfigHash)
+		snapshot, err = ConfigSnapshotOf(resealed)
+		require.NoError(t, err)
+		assert.Equal(t, before, meshSecrets(t, snapshot.GetConfigJson()))
+	})
+}
+
+// A network whose key does not open is left out of the document sent, and
+// the log and the error hold no key.
+func TestConfigSnapshotLeavesOutNetworksWithoutKeys(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		_, row := env.build(t)
+		meshsecrettest.Use(t, meshsecrettest.Other)
+		snapshot, err := ConfigSnapshotOf(row)
+		require.NoError(t, err)
+		assert.Empty(t, meshSecrets(t, snapshot.GetConfigJson()), "neither network is sent with a wrong key")
+		assert.NotContains(t, string(snapshot.GetConfigJson()), meshsecret.ReferencePrefix)
+		assert.NotContains(t, string(snapshot.GetConfigJson()), `"id":"cn"`)
+
+		// A document that is not JSON is not sent, and the error says so
+		// without quoting it.
+		row.ConfigJSON = `{"secret": not json`
+		_, err = ConfigSnapshotOf(row)
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "not json")
+	})
+}
