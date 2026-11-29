@@ -460,27 +460,28 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 }
 
 // A bridge node that turns out not to run Linux keeps the legacy item it was
-// given: the rebuilt document is the stored one, byte for byte, with the same
-// hash and no new revision, and the item is never replaced by an empty or
-// partial network list (the Agent would retire it). A node that never had the
-// item does not get it.
+// given: the item in the rebuilt document is the stored one, byte for byte,
+// and the item is never replaced by an empty or partial network list (the
+// Agent would retire it). The node no longer forwards, so its region network
+// stops advertising the legacy range. A node that never had the item does
+// not get it.
 func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		env := meshKeys(t, db)
 		cfg, stored := env.build(t)
 		assert.Contains(t, string(cfg.JSON), `"kind":"legacy"`)
+		assert.Contains(t, string(meshNetworkItems(t, cfg.JSON)["cn"]), `"10.126.0.0/16"`)
 
 		// The record and the report now say Windows.
 		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "windows/amd64").Error)
 		again, err := BuildDesiredConfig(db, env.node)
 		require.NoError(t, err)
-		assert.Equal(t, string(cfg.JSON), string(again.JSON))
-		assert.Equal(t, cfg.Hash, again.Hash)
+		assert.Equal(t, string(meshNetworkItems(t, cfg.JSON)["old"]), string(meshNetworkItems(t, again.JSON)["old"]))
+		assert.NotContains(t, string(meshNetworkItems(t, again.JSON)["cn"]), `"10.126.0.0/16"`)
 		next, changed, err := StoreDesiredConfig(context.Background(), db, again, env.now)
 		require.NoError(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, stored.Revision, next.Revision)
-		assert.Equal(t, stored.ConfigJSON, next.ConfigJSON)
+		assert.True(t, changed)
+		assert.Equal(t, stored.Revision+1, next.Revision)
 		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, []byte(next.ConfigJSON)))
 
 		// The same node, with no stored item, is not given it.
@@ -490,6 +491,27 @@ func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 		assert.Equal(t, []string{"cn"}, meshNetworkIDs(t, fresh.JSON))
 		assert.NotContains(t, string(fresh.JSON), meshLegacyKey)
 	})
+}
+
+// meshNetworkItems answers the networks of the member mesh of document, by id,
+// each as it is written in it.
+func meshNetworkItems(t *testing.T, document []byte) map[string]json.RawMessage {
+	t.Helper()
+	var parsed struct {
+		Mesh struct {
+			Networks []json.RawMessage `json:"networks"`
+		} `json:"mesh"`
+	}
+	require.NoError(t, json.Unmarshal(document, &parsed))
+	items := map[string]json.RawMessage{}
+	for _, raw := range parsed.Mesh.Networks {
+		var head struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &head))
+		items[head.ID] = raw
+	}
+	return items
 }
 
 func meshNetworkIDs(t *testing.T, document []byte) []string {

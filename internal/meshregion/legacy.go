@@ -123,14 +123,19 @@ type LegacyBridgeView struct {
 	NodeName   string `json:"node_name"`
 	RegionID   uint   `json:"region_id"`
 	RegionCode string `json:"region_code"`
-	// Online: the node's last status was received within the freshness
-	// window and reports both the legacy network and the network of the
-	// node's home region (id = the region code) running.
+	// Online: the node runs Linux, its last status was received within the
+	// freshness window and reports both the legacy network and the network
+	// of the node's home region (id = the region code) running.
 	Online bool `json:"online"`
 	// Platform is the operating system of the node as GOOS names it: the
 	// reported "platform", else the system recorded when the node joined,
 	// empty when neither says.
 	Platform string `json:"platform"`
+	// Forwards: the node can bridge, that is, its platform is Linux. A
+	// node of another or an unknown platform is never online, and its home
+	// region network does not advertise the legacy ranges; its legacy item
+	// is still delivered (an item that is dropped is retired for good).
+	Forwards bool `json:"forwards"`
 }
 
 // LegacyRegionBridges counts the bridges of a network in a region.
@@ -926,15 +931,18 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 				infos[bridge.NodeRef] = info
 			}
 			item := LegacyBridgeView{MeshLegacyBridge: bridge, NodeName: info.name, RegionID: homes[bridge.NodeRef], Platform: platforms[bridge.NodeRef]}
+			item.Forwards = item.Platform == platformLinux
 			for _, region := range regions {
 				if region.ID == item.RegionID {
 					item.RegionCode = region.Code
 				}
 			}
-			// Online: a fresh report in which both the legacy item and the
-			// network of the node's home region (id = the region code) run.
+			// Online: a Linux node (one of another or an unknown platform
+			// does not forward), with a fresh report in which both the legacy
+			// item and the network of the node's home region (id = the region
+			// code) run.
 			status, ok := statusOf[bridge.NodeRef]
-			item.Online = ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
+			item.Online = item.Forwards && ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
 				legacyRunning(status.Payload, row.Code) && legacyRunning(status.Payload, item.RegionCode)
 			view.Bridges = append(view.Bridges, item)
 			if item.RegionID != 0 {
@@ -1017,6 +1025,10 @@ func contains(list []string, item string) bool {
 type legacyDelivery struct {
 	network model.MeshLegacyNetwork
 	bridge  model.MeshLegacyBridge
+	// forwards: the node runs Linux, so it bridges. Only such a node's home
+	// region network advertises the legacy ranges (legacyHomeAdvertise); the
+	// item is delivered to a node that does not all the same.
+	forwards bool
 }
 
 // legacyDeliveries answers the legacy networks nodeRef bridges, each with a
@@ -1067,7 +1079,7 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
 			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
-		answer = append(answer, legacyDelivery{network: network, bridge: bridge})
+		answer = append(answer, legacyDelivery{network: network, bridge: bridge, forwards: platforms[nodeRef] == platformLinux})
 	}
 	return answer, nil
 }
@@ -1125,10 +1137,15 @@ func mergeAdvertise(base, extra []string) []string {
 }
 
 // legacyHomeAdvertise are the legacy ranges and business subnets the home
-// region network advertises for the delivered legacy networks.
+// region network advertises for the delivered legacy networks. A node that
+// does not forward (its platform is not Linux or is unknown) advertises
+// none: others would send it traffic that it drops.
 func legacyHomeAdvertise(deliveries []legacyDelivery) []string {
 	list := []string{}
 	for _, delivery := range deliveries {
+		if !delivery.forwards {
+			continue
+		}
 		list = append(list, delivery.network.CIDR)
 		list = append(list, splitSubnets(delivery.network.Subnets)...)
 	}
