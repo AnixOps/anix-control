@@ -220,6 +220,9 @@ type localReport struct {
 	featuresSeen bool
 	// keep: the report lists mesh_legacy_keep.
 	keep bool
+	// regionInfo: the report lists mesh_region_info, which adds the region's
+	// display information to the node's networks (regioninfo.go).
+	regionInfo bool
 	// legacyLocal: the report has an item with the id of a kept local
 	// network (legacy-local, legacy-local-N).
 	legacyLocal bool
@@ -237,6 +240,7 @@ func readLocalReport(payload string) localReport {
 	reported := reportedFeatures(payload)
 	report.featuresSeen = len(reported) > 0
 	report.keep = reported[FeatureAgentLegacyKeep]
+	report.regionInfo = reported[FeatureRegionInfo]
 	var shape struct {
 		Networks []struct {
 			ID     string             `json:"id"`
@@ -503,6 +507,11 @@ func localReportChanged(ctx context.Context, db *gorm.DB, node agentcontrol.Agen
 	was, now := readLocalReport(before), readLocalReport(after)
 	if was == now {
 		return nil
+	}
+	// A node that starts (or stops) to list mesh_region_info gets (or loses)
+	// the region_info of its networks: only its own configuration changes.
+	if member && was.regionInfo != now.regionInfo {
+		notify([]agentcontrol.AgentNode{node})
 	}
 	if member && (was.legacyLocal != now.legacyLocal || was.keptAlert != now.keptAlert) {
 		return reportRefresh(ctx, db, node.String())
