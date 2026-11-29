@@ -198,6 +198,7 @@ export default {
       codeHelp: 'The same rules as a region code. It cannot be changed later.',
       name: 'Network name',
       nameHelp: 'The name of the existing network, kept as entered. At most 64 bytes.',
+      nameFixedHelp: 'The name cannot be changed after registration, and no other legacy network or region network (mesh-<region code>) may have it.',
       secret: 'Network key',
       secretHelp: 'The key of the existing network. It is stored encrypted and is not shown again.',
       secretEditHelp: 'Leave empty to keep it. A value replaces the stored key.',
@@ -225,7 +226,8 @@ export default {
       warnings: {
         secret_unavailable: 'Key unavailable',
         bridge_address_conflict: 'A bridge address conflicts with another node',
-        legacy_bridge_platform_unsupported: 'Bridge nodes must run Linux'
+        legacy_bridge_platform_unsupported: 'Bridge nodes must run Linux',
+        legacy_bridge_platform_unknown: 'Bridge node platform unknown'
       },
       alerts: {
         legacy_bridge_missing: '{region}: no bridge node online ({online} of {total} designated)',

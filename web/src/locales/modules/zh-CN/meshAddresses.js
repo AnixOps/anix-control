@@ -197,6 +197,7 @@ export default {
       codeHelp: '规则同地区代码，创建后不可更改。',
       name: '网络名',
       nameHelp: '现有网络的名称，按原样保存，至多 64 字节。',
+      nameFixedHelp: '名称在录入后不可更改，也不得与其他旧网络或地区网络（mesh-<地区代码>）同名。',
       secret: '网络密钥',
       secretHelp: '现有网络的密钥，加密保存，保存后不再显示。',
       secretEditHelp: '留空表示不变；填写则替换已保存的密钥。',
@@ -224,7 +225,8 @@ export default {
       warnings: {
         secret_unavailable: '密钥不可用',
         bridge_address_conflict: '桥接地址与其他节点冲突',
-        legacy_bridge_platform_unsupported: '桥接节点须为 Linux'
+        legacy_bridge_platform_unsupported: '桥接节点须为 Linux',
+        legacy_bridge_platform_unknown: '桥接节点平台未知'
       },
       alerts: {
         legacy_bridge_missing: '{region}：无在线桥接节点（在线 {online} / 指定 {total}）',

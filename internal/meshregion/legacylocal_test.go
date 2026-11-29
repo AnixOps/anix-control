@@ -96,14 +96,14 @@ func TestLocalLegacyReading(t *testing.T) {
 		{"config_io reason", localStatus(statusItem("cn", true, "10.150.0.5/16", ioAlert)), []LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable}},
 		{"three kinds on three networks", localStatus(statusItem("cn", true, "10.150.0.5/16", unreadableAlert), statusItem("old", false, "10.126.0.5/16", nameTakenReason), statusItem("eu", false, "10.152.0.5/16", portConflictAlert)),
 			[]LocalLegacy{}, []string{WarningLocalLegacyConfigUnreadable, WarningLocalLegacyNameTaken, WarningLocalLegacyPortConflict}},
-		{"kernel refused and the name from the kept alert", localStatus(statusItem("legacy-local", false, "10.126.0.7/16", refusedAlert+","+keptAlert)),
-			[]LocalLegacy{{ID: "legacy-local", Name: "Old Net", Running: false, Address: "10.126.0.7/16", Refused: true,
+		{"kernel refused, no name from the kept alert", localStatus(statusItem("legacy-local", false, "10.126.0.7/16", refusedAlert+","+keptAlert)),
+			[]LocalLegacy{{ID: "legacy-local", Name: "", Running: false, Address: "10.126.0.7/16", Refused: true,
 				Alerts: []LocalLegacyAlert{
 					{Code: AlertLegacyNetworkUnmanaged, Detail: "the kernel refused the kept local legacy network; it is not applied", Reason: ReasonKernelRefused},
 					{Code: AlertLegacyNetworkUnmanaged, Detail: "Old Net", Reason: ReasonKept},
 				}}}, nil},
-		{"name from the detail of the kept reason", localStatus(statusItem("legacy-local", true, "10.126.0.7/16", `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"Old Net","reason":"kept"}`)),
-			[]LocalLegacy{{ID: "legacy-local", Name: "Old Net", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "Old Net", Reason: ReasonKept}}}}, nil},
+		{"the detail of the kept reason is not a name", localStatus(statusItem("legacy-local", true, "10.126.0.7/16", `{"code":"legacy_network_unmanaged","address":"","peer":"","detail":"Old Net","reason":"kept"}`)),
+			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "Old Net", Reason: ReasonKept}}}}, nil},
 		{"the long detail without the reason kept gives no name", localStatus(statusItem("legacy-local", true, "10.126.0.7/16", noReasonLongKept)),
 			[]LocalLegacy{{ID: "legacy-local", Running: true, Address: "10.126.0.7/16", Alerts: []LocalLegacyAlert{{Code: AlertLegacyNetworkUnmanaged, Detail: "kept from the local installer configuration: legacy network Old Net is not delivered by the panel"}}}}, nil},
 		{"the refused text without the reason is not refused", localStatus(statusItem("legacy-local", false, "10.126.0.7/16", noReasonRefused)),
@@ -236,7 +236,7 @@ func TestDeliveredIDsSkipDisabledRegions(t *testing.T) {
 	require.NoError(t, err)
 	for _, member := range regions[1].Members {
 		require.Len(t, member.LocalLegacy, 1)
-		require.Equal(t, "Old Net", member.LocalLegacy[0].Name)
+		require.Equal(t, "", member.LocalLegacy[0].Name, "no name is read from the detail of an alert")
 	}
 }
 

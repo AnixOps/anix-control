@@ -6930,7 +6930,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region and whether they are online (the last status was received within 3 minutes and reports the network running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node's latest mesh.status reports a platform other than linux). The network key is never answered.",
+                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region, platform (the reported platform, else the system recorded when the node joined, empty when neither says) and whether they are online (the last status was received within 3 minutes and reports both the legacy network and the network of the node's home region running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node does not run Linux; a node that never got the network item is not given it, one that has it keeps it until the network is migrated out; legacy_bridge_platform_unknown: neither a report nor the join record of a bridge node says what it runs, the item is delivered all the same). The network key is never answered.",
                 "produces": [
                     "application/json"
                 ],
@@ -6956,7 +6956,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given; not mesh-\u003cregion code\u003e), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port or the responder port, 409 mesh_conflict when another legacy network has it), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
+                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given and compared byte for byte; unique among the legacy networks, not mesh-\u003cregion code\u003e of any region; never changes after registration), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port or the responder port, 409 mesh_conflict when another legacy network has it; a changed port is compared with the known listening ports of the network's bridge nodes), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6995,7 +6995,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The same fields as the registration; code must be the network's code. An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update).",
+                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7070,7 +7070,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node's latest mesh.status reports a platform other than linux (legacy_bridge_linux_only; a missing platform or no status is allowed), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).",
+                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add).",
                 "consumes": [
                     "application/json"
                 ],
@@ -11817,8 +11817,12 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "online": {
-                    "description": "Online: the node's last status was received within the freshness\nwindow and reports the network running.",
+                    "description": "Online: the node's last status was received within the freshness\nwindow and reports both the legacy network and the network of the\nnode's home region (id = the region code) running.",
                     "type": "boolean"
+                },
+                "platform": {
+                    "description": "Platform is the operating system of the node as GOOS names it: the\nreported \"platform\", else the system recorded when the node joined,\nempty when neither says.",
+                    "type": "string"
                 },
                 "region_code": {
                     "type": "string"

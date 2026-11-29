@@ -187,7 +187,7 @@ const ConfigHashPrefix = "h1:"
 // the freshly computed hash.
 func (k Key) ConfigHashMAC(reported string) string {
 	derived := k.Derive(LabelConfigHashMAC)
-	defer clear(derived)
+	defer clear(derived) // best effort: Go strings and the runtime may keep copies
 	mac := hmac.New(sha256.New, derived)
 	mac.Write([]byte(reported))
 	return ConfigHashPrefix + hex.EncodeToString(mac.Sum(nil))

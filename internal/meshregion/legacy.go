@@ -3,7 +3,6 @@ package meshregion
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -46,6 +45,11 @@ const (
 	minLegacyListenPort     = 1024
 	maxLegacyListenPort     = 65535
 	DefaultLegacyListenPort = 11011
+	// DefaultTransitionPort is the port of the region network while a node
+	// still keeps a local network of the previous implementation on the
+	// region port. It is a constant until the setting exists; a suggested
+	// legacy port keeps off it.
+	DefaultTransitionPort = 11012
 	// minBridgesPerRegion is the number of online bridge nodes a legacy
 	// network needs in each region.
 	minBridgesPerRegion = 2
@@ -72,9 +76,15 @@ const (
 	// usable key-encryption key, or it changed), so the network is not
 	// delivered.
 	WarningLegacySecretUnavailable = WarningSecretUnavailable
-	// WarningLegacyBridgePlatformUnsupported: a bridge node's latest report
-	// says it does not run Linux. Legacy bridge nodes must be Linux.
+	// WarningLegacyBridgePlatformUnsupported: a bridge node does not run
+	// Linux (its report, else the system recorded when it joined). A node
+	// that was not given the legacy network item is not given it; one that
+	// had it keeps it until the network is migrated out.
 	WarningLegacyBridgePlatformUnsupported = "legacy_bridge_platform_unsupported"
+	// WarningLegacyBridgePlatformUnknown: neither the report of a bridge
+	// node nor the system recorded when it joined says what it runs. The
+	// network item is delivered all the same.
+	WarningLegacyBridgePlatformUnknown = "legacy_bridge_platform_unknown"
 )
 
 // legacyCiphers are the encryption modes a legacy network may use.
@@ -114,8 +124,13 @@ type LegacyBridgeView struct {
 	RegionID   uint   `json:"region_id"`
 	RegionCode string `json:"region_code"`
 	// Online: the node's last status was received within the freshness
-	// window and reports the network running.
+	// window and reports both the legacy network and the network of the
+	// node's home region (id = the region code) running.
 	Online bool `json:"online"`
+	// Platform is the operating system of the node as GOOS names it: the
+	// reported "platform", else the system recorded when the node joined,
+	// empty when neither says.
+	Platform string `json:"platform"`
 }
 
 // LegacyRegionBridges counts the bridges of a network in a region.
@@ -456,6 +471,11 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		if input.Code != row.Code {
 			return invalid("code: the code of a legacy network never changes")
 		}
+		// The name is the existing network's: the bridge nodes' agents tell
+		// the item by it, so a changed name would be another network.
+		if input.Name != row.Name {
+			return invalid("name: the name of a legacy network never changes")
+		}
 		if err := checkLegacyNames(tx, id, row.Code, input.Name); err != nil {
 			return err
 		}
@@ -468,6 +488,15 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		var bridges []model.MeshLegacyBridge
 		if err := tx.Where("legacy_network_id = ?", id).Find(&bridges).Error; err != nil {
 			return err
+		}
+		// A changed port is compared with what the bridge nodes already
+		// listen on.
+		if input.ListenPort != row.ListenPort {
+			for _, bridge := range bridges {
+				if err := checkNodePort(tx, bridge.NodeRef, input.ListenPort); err != nil {
+					return err
+				}
+			}
 		}
 		for _, bridge := range bridges {
 			if address, err := netip.ParseAddr(bridge.Address); err != nil || !prefix.Contains(address) {
@@ -559,15 +588,22 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 			return err
 		}
 		// Legacy bridge nodes must run Linux (code legacy_bridge_linux_only).
-		// No status, or a report without "platform" (an older Agent, Linux
-		// only), is allowed.
-		var status model.MeshStatus
-		switch err := tx.Select("node_ref", "payload").Where("node_ref = ?", node.String()).Take(&status).Error; {
-		case err == nil:
-			if platform := reportedPlatform(status.Payload); platform != "linux" {
-				return invalid("legacy_bridge_linux_only: legacy bridge nodes must run Linux (node reports %s)", platform)
-			}
-		case !errors.Is(err, gorm.ErrRecordNotFound):
+		// The platform is the reported one, else the system recorded when the
+		// node joined; a node that has neither is refused too
+		// (legacy_bridge_platform_unknown).
+		platforms, err := nodePlatforms(tx, []string{node.String()}, nil)
+		if err != nil {
+			return err
+		}
+		switch platform := platforms[node.String()]; platform {
+		case platformLinux:
+		case platformUnknown:
+			return invalid("legacy_bridge_platform_unknown: the node platform is unknown; it must first report with a new Agent or be recorded when it joins")
+		default:
+			return invalid("legacy_bridge_linux_only: legacy bridge nodes must run Linux (node reports %s)", platform)
+		}
+		// The port of the item against what the node already listens on.
+		if err := checkNodePort(tx, node.String(), network.ListenPort); err != nil {
 			return err
 		}
 		var count int64
@@ -607,25 +643,122 @@ func isLegacyBridge(tx *gorm.DB, nodeRef string) (bool, error) {
 	return count > 0, err
 }
 
+// Platforms of a node, as runtime.GOOS names them. platformUnknown is a node
+// of which neither the report nor the join record says.
+const (
+	platformLinux   = "linux"
+	platformUnknown = ""
+)
+
 // reportedPlatform reads the top-level "platform" (runtime.GOOS of the Agent)
 // of a "mesh.status" payload, lowercased. A missing or empty field, or a
-// payload that cannot be read, is "linux": older Agents are Linux-only
-// builds.
+// payload that cannot be read, is platformUnknown: an older Agent does not
+// report it, so the system recorded when the node joined is asked next
+// (nodePlatforms).
 func reportedPlatform(payload string) string {
 	var shape struct {
 		Platform string `json:"platform"`
 	}
 	if json.Unmarshal([]byte(payload), &shape) != nil {
-		return "linux"
+		return platformUnknown
 	}
-	if platform := strings.ToLower(strings.TrimSpace(shape.Platform)); platform != "" {
-		return platform
+	return strings.ToLower(strings.TrimSpace(shape.Platform))
+}
+
+// knownSystems are the runtime.GOOS values a recorded system text may start
+// with. A text that starts with anything else says nothing certain.
+var knownSystems = map[string]bool{
+	"aix": true, "android": true, "darwin": true, "dragonfly": true, "freebsd": true, "illumos": true, "ios": true,
+	"js": true, "linux": true, "netbsd": true, "openbsd": true, "plan9": true, "solaris": true, "wasip1": true, "windows": true,
+}
+
+// recordedPlatform reads the system the node recorded when it joined
+// (v5_node.server_os, "<os>/<arch>" such as "linux/amd64"): the part before
+// the slash when it is a runtime.GOOS value, platformUnknown otherwise.
+func recordedPlatform(serverOS string) string {
+	system, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(serverOS)), "/")
+	if system = strings.TrimSpace(system); knownSystems[system] {
+		return system
 	}
-	return "linux"
+	return platformUnknown
+}
+
+// recordedPlatforms answers, by node ref, the platform recorded when each of
+// refs joined. Only a proxy node has the record (the node group join writes
+// it to v5_node.server_os); a forward node, a node without one and a text that
+// is no known system are left out.
+func recordedPlatforms(db *gorm.DB, refs []string) (map[string]string, error) {
+	answer := map[string]string{}
+	refOf := map[uint]string{}
+	ids := []uint{}
+	for _, ref := range refs {
+		node, err := agentcontrol.ParseAgentNode(ref)
+		if err != nil || node.Kind != agentcontrol.NodeKindProxy {
+			continue
+		}
+		refOf[uint(node.ID)] = ref
+		ids = append(ids, uint(node.ID))
+	}
+	if len(ids) == 0 {
+		return answer, nil
+	}
+	var rows []struct {
+		ID       uint
+		ServerOS *string
+	}
+	if err := db.Model(&model.Node{}).Select("id", "server_os").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if row.ServerOS == nil {
+			continue
+		}
+		if platform := recordedPlatform(*row.ServerOS); platform != platformUnknown {
+			answer[refOf[row.ID]] = platform
+		}
+	}
+	return answer, nil
+}
+
+// nodePlatforms answers the platform of each of refs: the reported one (the
+// "platform" of the latest mesh.status), else the system recorded when the
+// node joined, else platformUnknown. payloads are the latest reports by node
+// ref; nil reads them from the database.
+func nodePlatforms(db *gorm.DB, refs []string, payloads map[string]string) (map[string]string, error) {
+	if payloads == nil {
+		payloads = map[string]string{}
+		if len(refs) > 0 {
+			var rows []model.MeshStatus
+			if err := db.Select("node_ref", "payload").Where("node_ref IN ?", refs).Find(&rows).Error; err != nil {
+				return nil, err
+			}
+			for _, row := range rows {
+				payloads[row.NodeRef] = row.Payload
+			}
+		}
+	}
+	answer := make(map[string]string, len(refs))
+	var unreported []string
+	for _, ref := range refs {
+		if platform := reportedPlatform(payloads[ref]); platform != platformUnknown {
+			answer[ref] = platform
+		} else {
+			unreported = append(unreported, ref)
+		}
+	}
+	recorded, err := recordedPlatforms(db, unreported)
+	if err != nil {
+		return nil, err
+	}
+	for _, ref := range unreported {
+		answer[ref] = recorded[ref]
+	}
+	return answer, nil
 }
 
 // legacyRunning tells whether a "mesh.status" payload reports the network
-// of id (the legacy code) running.
+// of id running: the legacy code for a legacy item, the region code for the
+// region network (its id is the code).
 func legacyRunning(payload, id string) bool {
 	var shape struct {
 		Networks []struct {
@@ -762,6 +895,18 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 	if err != nil {
 		return nil, err
 	}
+	payloads := make(map[string]string, len(statuses))
+	for _, status := range statuses {
+		payloads[status.NodeRef] = status.Payload
+	}
+	bridgeRefs := make([]string, 0, len(bridges))
+	for _, bridge := range bridges {
+		bridgeRefs = append(bridgeRefs, bridge.NodeRef)
+	}
+	platforms, err := nodePlatforms(db, bridgeRefs, payloads)
+	if err != nil {
+		return nil, err
+	}
 	infos := map[string]nodeInfo{}
 	answer := make([]LegacyNetworkView, 0, len(rows))
 	for _, row := range rows {
@@ -780,14 +925,17 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 				}
 				infos[bridge.NodeRef] = info
 			}
-			item := LegacyBridgeView{MeshLegacyBridge: bridge, NodeName: info.name, RegionID: homes[bridge.NodeRef]}
-			status, ok := statusOf[bridge.NodeRef]
-			item.Online = ok && now.Sub(status.ReceivedAt) <= statusFresh && legacyRunning(status.Payload, row.Code)
+			item := LegacyBridgeView{MeshLegacyBridge: bridge, NodeName: info.name, RegionID: homes[bridge.NodeRef], Platform: platforms[bridge.NodeRef]}
 			for _, region := range regions {
 				if region.ID == item.RegionID {
 					item.RegionCode = region.Code
 				}
 			}
+			// Online: a fresh report in which both the legacy item and the
+			// network of the node's home region (id = the region code) run.
+			status, ok := statusOf[bridge.NodeRef]
+			item.Online = ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
+				legacyRunning(status.Payload, row.Code) && legacyRunning(status.Payload, item.RegionCode)
 			view.Bridges = append(view.Bridges, item)
 			if item.RegionID != 0 {
 				entry := perRegion[item.RegionID]
@@ -830,11 +978,21 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 		if err := checkLegacySecret(row.Code, row.SecretSealed); err != nil {
 			view.Warnings = append(view.Warnings, WarningLegacySecretUnavailable)
 		}
+		unsupported, unknown := false, false
 		for _, bridge := range view.Bridges {
-			if status, ok := statusOf[bridge.NodeRef]; ok && reportedPlatform(status.Payload) != "linux" {
-				view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnsupported)
-				break
+			switch bridge.Platform {
+			case platformLinux:
+			case platformUnknown:
+				unknown = true
+			default:
+				unsupported = true
 			}
+		}
+		if unsupported {
+			view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnsupported)
+		}
+		if unknown {
+			view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnknown)
 		}
 		if legacyAddressConflict(row, view.Bridges, statusOf, now) {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgeAddressConflict)
@@ -866,16 +1024,44 @@ type legacyDelivery struct {
 // cannot be opened holds the node's whole mesh configuration (ErrConfigHeld):
 // it is not skipped, because the Agent retires an item that is dropped and
 // never brings it back.
+//
+// A node that is known not to run Linux (nodePlatforms: the reported platform,
+// else the system recorded when it joined) is not given an item it never had:
+// the region network is delivered as usual and the list says
+// legacy_bridge_platform_unsupported. An item the node already has, that is,
+// one in its stored desired configuration, is kept: the Agent retires an
+// item that is left out of a configuration, so only migrating the network out
+// takes it from a node. A node of which the platform is unknown gets every
+// item (the list says legacy_bridge_platform_unknown).
 func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 	var bridges []model.MeshLegacyBridge
 	if err := db.Where("node_ref = ?", nodeRef).Order("legacy_network_id ASC").Find(&bridges).Error; err != nil {
 		return nil, err
 	}
 	answer := []legacyDelivery{}
+	if len(bridges) == 0 {
+		return answer, nil
+	}
+	platforms, err := nodePlatforms(db, []string{nodeRef}, nil)
+	if err != nil {
+		return nil, err
+	}
+	nonLinux := platforms[nodeRef] != platformLinux && platforms[nodeRef] != platformUnknown
+	var delivered map[string]bool // the legacy item ids of the stored desired configuration, read once
 	for _, bridge := range bridges {
 		var network model.MeshLegacyNetwork
 		if err := findLegacy(db, bridge.LegacyNetworkID, &network, false); err != nil {
 			return nil, err
+		}
+		if nonLinux {
+			if delivered == nil {
+				if delivered, err = storedLegacyItems(db, nodeRef); err != nil {
+					return nil, err
+				}
+			}
+			if !delivered[network.Code] {
+				continue
+			}
 		}
 		if err := checkLegacySecret(network.Code, network.SecretSealed); err != nil {
 			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
@@ -884,6 +1070,46 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 		answer = append(answer, legacyDelivery{network: network, bridge: bridge})
 	}
 	return answer, nil
+}
+
+// storedLegacyItems answers the ids of the legacy network items (kind
+// "legacy") in the mesh member of the node's stored desired configuration:
+// what the Agent was given and would retire if it were left out. A stored
+// document that cannot be read is an error, so that nothing is built from a
+// guess.
+func storedLegacyItems(db *gorm.DB, nodeRef string) (map[string]bool, error) {
+	found := map[string]bool{}
+	node, err := agentcontrol.ParseAgentNode(nodeRef)
+	if err != nil {
+		return nil, err
+	}
+	if !db.Migrator().HasTable(&model.KernelNodeDesiredConfig{}) {
+		return found, nil
+	}
+	var rows []model.KernelNodeDesiredConfig
+	if err := db.Select("config_json").Where("node_kind = ? AND node_id = ?", node.Kind, node.ID).Limit(1).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return found, nil
+	}
+	var document struct {
+		Mesh struct {
+			Networks []struct {
+				ID   string `json:"id"`
+				Kind string `json:"kind"`
+			} `json:"networks"`
+		} `json:"mesh"`
+	}
+	if err := json.Unmarshal([]byte(rows[0].ConfigJSON), &document); err != nil {
+		return nil, fmt.Errorf("the stored desired configuration of %s cannot be read: %w", nodeRef, err)
+	}
+	for _, network := range document.Mesh.Networks {
+		if network.Kind == KindLegacy {
+			found[network.ID] = true
+		}
+	}
+	return found, nil
 }
 
 // mergeAdvertise answers base and extra as one list of networks without

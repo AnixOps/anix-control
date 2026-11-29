@@ -121,6 +121,14 @@ leftovers in the checkout, such as stale frontend tarballs and internal zip
 archives. It keeps database backups, config, certificates, and
 `web/node_modules`.
 
+## Mesh Network Keys
+
+The network keys of the intranet mesh (regions and legacy networks) are stored
+sealed under the root key and are never in an answer, a log or an error. The
+program zeroes the bytes it opens and the keys it derives once it has used
+them, as a best effort only: Go strings and the runtime may keep copies, so
+this narrows the exposure and does not promise that no copy is left in memory.
+
 ## Development Checks
 
 Prefer the same checks GitHub Actions runs. Focused local checks are fine while

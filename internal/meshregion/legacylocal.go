@@ -63,8 +63,9 @@ type LocalLegacyAlert struct {
 
 // LocalLegacy is a local legacy network a node keeps, as it reported it.
 // Name is the name of the kept network (the one an administrator registers
-// it under): the reported name, else the detail of the alert with the reason
-// "kept", empty when neither says.
+// it under) as the entry reports it, empty when it does not: the alerts are
+// classified by their reason alone and their detail text is never read, so
+// no name is taken from it.
 type LocalLegacy struct {
 	ID      string             `json:"id"`
 	Name    string             `json:"name,omitempty"`
@@ -80,8 +81,8 @@ type LocalLegacy struct {
 // (config_*), the delivered network has the name of a kept one and is held
 // back (name_taken), or it clashes with the listening port of a kept one and
 // the Agent holds it (port_conflict; the detail is the port number). On a
-// kept local entry: kernel_refused, or kept (informational; the detail is
-// the name of the kept network).
+// kept local entry: kernel_refused, or kept (informational; the name of the
+// kept network is the entry's own "name", never read from the detail).
 const (
 	ReasonConfigPermission = "config_permission"
 	ReasonConfigInvalid    = "config_invalid"
@@ -105,16 +106,6 @@ func unmanagedKind(alert LocalLegacyAlert) string {
 		return WarningLocalLegacyPortConflict
 	}
 	return WarningLocalLegacyUnmanaged
-}
-
-// keptName is the name of a kept network when the entry has no name: the
-// detail of an alert with the reason "kept", which Agent #222 sets to the
-// name alone.
-func keptName(alert LocalLegacyAlert) string {
-	if alert.Reason == ReasonKept {
-		return strings.TrimSpace(alert.Detail)
-	}
-	return ""
 }
 
 // localLegacy reads the kept local networks a "mesh.status" payload reports
@@ -159,9 +150,6 @@ func localLegacy(payload string, delivered map[string]bool) (items []LocalLegacy
 			item.Alerts = []LocalLegacyAlert{}
 		}
 		for _, alert := range item.Alerts {
-			if item.Name == "" {
-				item.Name = keptName(alert)
-			}
 			if alert.Reason == ReasonKernelRefused {
 				item.Refused = true
 			}

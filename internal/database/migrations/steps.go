@@ -69,11 +69,12 @@ var sqlFiles embed.FS
 // goSteps are the Go functions of steps, by version. A Go-only step has a
 // SQL file per dialect with only comments.
 var goSteps = map[int]func(ctx context.Context, tx *gorm.DB, dialect string) error{
-	dropRouteModesVersion:    dropStoredRouteModes,     // 0004_drop_route_modes
-	tablePrefixVersion:       renameTablePrefixObjects, // 0040_table_prefix
-	ss2022ServerKeysVersion:  storeSS2022ServerKeys,    // 0041_ss2022_server_keys
-	meshSecretSealingVersion: sealMeshSecrets,          // 0061_mesh_secret_sealing
-	meshSecretAADVersion:     rewriteMeshSecretsAAD,    // 0062_mesh_secret_aad
+	dropRouteModesVersion:    dropStoredRouteModes,      // 0004_drop_route_modes
+	tablePrefixVersion:       renameTablePrefixObjects,  // 0040_table_prefix
+	ss2022ServerKeysVersion:  storeSS2022ServerKeys,     // 0041_ss2022_server_keys
+	meshSecretSealingVersion: sealMeshSecrets,           // 0061_mesh_secret_sealing
+	meshSecretAADVersion:     rewriteMeshSecretsAAD,     // 0062_mesh_secret_aad
+	meshLegacyPortsVersion:   reassignLegacyListenPorts, // 0063_mesh_legacy_ports
 }
 
 // minProgramVersions are the MinProgramVersion of steps, by version.

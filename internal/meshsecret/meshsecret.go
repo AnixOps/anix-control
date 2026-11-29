@@ -22,10 +22,13 @@
 //
 // The key-encryption key is the root key as module_runtime.ca_kek holds it;
 // KEK answers it and tests replace it (meshsecrettest). The derived keys and
-// the opened bytes are zeroed once used. A Go string cannot be zeroed: the
-// plaintext Open answers lives until the garbage collector frees it (the
-// delivery path's known limitation, TODO.md). No error holds a key, a
-// sealed value or a derived key.
+// the opened bytes are zeroed once used, on a best effort basis: Go strings
+// and the runtime may keep copies (a Go string cannot be zeroed, and the
+// garbage collector, the stack and the allocator may have copied a buffer
+// before it is cleared), so zeroing narrows the exposure and does not
+// guarantee that no copy is left in memory. The plaintext Open answers lives
+// until the garbage collector frees it (the delivery path's known limitation,
+// TODO.md). No error holds a key, a sealed value or a derived key.
 package meshsecret
 
 import (
@@ -99,8 +102,9 @@ func Seal(label, aad, plain string) (string, error) { return SealWith(KEK(), lab
 func Open(label, aad, sealed string) (string, error) { return OpenWith(KEK(), label, aad, sealed) }
 
 // Check tells whether the sealed value opens under KEK. The opened bytes are
-// zeroed at once: a caller that only asks whether a value can be delivered
-// keeps nothing.
+// zeroed at once (best effort: Go strings and the runtime may keep copies): a
+// caller that only asks whether a value can be delivered keeps nothing it
+// holds itself.
 func Check(label, aad, sealed string) error { return CheckWith(KEK(), label, aad, sealed) }
 
 // SealWith seals plain under the key-encryption key kek (the text of
@@ -111,13 +115,13 @@ func SealWith(kek, label, aad, plain string) (string, error) {
 		return "", err
 	}
 	derived := key.Derive(label)
-	defer clear(derived)
+	defer clear(derived) // best effort: Go strings and the runtime may keep copies
 	aead, err := chacha20poly1305.NewX(derived)
 	if err != nil {
 		return "", ErrNoKEK
 	}
 	message := []byte(plain)
-	defer clear(message)
+	defer clear(message) // best effort: Go strings and the runtime may keep copies
 	nonce := make([]byte, aead.NonceSize(), aead.NonceSize()+len(message)+aead.Overhead())
 	if _, err := rand.Read(nonce); err != nil {
 		return "", fmt.Errorf("meshsecret: random nonce: %w", err)
@@ -140,16 +144,17 @@ func OpenWith(kek, label, aad, sealed string) (string, error) {
 		return "", err
 	}
 	// The caller gets a Go string, which cannot be zeroed; the opened bytes
-	// are.
+	// are. Zeroing is best effort: Go strings and the runtime may keep
+	// copies (string(plain) is one).
 	secret := string(plain)
-	clear(plain)
+	clear(plain) // best effort: Go strings and the runtime may keep copies
 	return secret, nil
 }
 
 // CheckWith is Check under the key-encryption key kek.
 func CheckWith(kek, label, aad, sealed string) error {
 	plain, err := openBytes(kek, label, aad, sealed)
-	clear(plain)
+	clear(plain) // best effort: Go strings and the runtime may keep copies
 	return err
 }
 
@@ -207,7 +212,7 @@ func OpenOldAAD(kek, label, aad, sealed string) (string, error) {
 		return "", err
 	}
 	secret := string(plain)
-	clear(plain)
+	clear(plain) // best effort: Go strings and the runtime may keep copies
 	return secret, nil
 }
 
@@ -239,6 +244,6 @@ func OpenUnprefixed(kek, aad, sealed string) (string, error) {
 		return "", ErrUnseal
 	}
 	secret := string(plain)
-	clear(plain)
+	clear(plain) // best effort: Go strings and the runtime may keep copies
 	return secret, nil
 }

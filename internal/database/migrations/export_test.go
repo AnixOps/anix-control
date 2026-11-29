@@ -9,4 +9,5 @@ var (
 	RenameDerived         = renameDerivedNames
 	SealMeshSecrets       = sealMeshSecrets
 	RewriteMeshSecretsAAD = rewriteMeshSecretsAAD
+	ReassignLegacyPorts   = reassignLegacyListenPorts
 )
