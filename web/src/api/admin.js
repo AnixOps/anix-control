@@ -1035,10 +1035,12 @@ export default {
 
 // Each user's traffic by destination and category, GET
 // /api/v4/admin/traffic/destinations (docs/reference/destination-stats.md):
-// the last `hours`, for one user and node or all (0). Answers { totals,
-// categories, domains, domain_count, settings }.
-export async function getTrafficDestinations({ hours = 24, userId = 0, nodeId = 0, limit = 100 } = {}) {
+// the last `hours`, for one user and node or all (0), over one transport
+// ('tcp' or 'udp') or all (''). Answers { totals, categories, domains,
+// domain_count, transport, transports, settings }.
+export async function getTrafficDestinations({ hours = 24, userId = 0, nodeId = 0, transport = '', limit = 100 } = {}) {
   const params = { hours, limit }
+  if (transport) params.transport = transport
   if (userId) params.user_id = userId
   if (nodeId) params.node_id = nodeId
   return dataOf(await adminV4({ url: '/admin/traffic/destinations', method: 'get', params }))

@@ -26,6 +26,7 @@ func TestSetup_DestinationStats(t *testing.T) {
 	hour := time.Now().UTC().Truncate(time.Hour).Unix()
 	require.NoError(t, db.Create(&[]model.DestinationStat{
 		{HourAt: hour, NodeID: 1, UserID: 2, Domain: "youtube.com", Protocol: "tls", Upload: 10, Download: 1000, Connections: 1},
+		{HourAt: hour, NodeID: 1, UserID: 2, Domain: "googlevideo.com", Protocol: "quic", Upload: 1, Download: 100, Connections: 1},
 		{HourAt: hour, NodeID: 1, UserID: 3, Domain: "telegram.org", Protocol: "tls", Upload: 5, Download: 5, Connections: 1},
 		{HourAt: hour - 48*3600, NodeID: 1, UserID: 3, Domain: "netflix.com", Protocol: "tls", Upload: 1, Download: 1},
 	}).Error)
@@ -69,20 +70,26 @@ func TestSetup_DestinationStats(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, do(http.MethodGet, "", "/api/v4/user/traffic/destinations", nil).Code)
 
 	all := read(do(http.MethodGet, admin, "/api/v4/admin/traffic/destinations", nil))
-	assert.Equal(t, int64(15), all.Data.Upload)
-	assert.Equal(t, 2, all.Data.DomainCount)
+	assert.Equal(t, int64(16), all.Data.Upload)
+	assert.Equal(t, 3, all.Data.DomainCount)
 	assert.Equal(t, destinationstats.Settings{Enabled: false, RetentionDays: 30}, all.Data.Settings)
 	one := read(do(http.MethodGet, admin, "/api/v4/admin/traffic/destinations?user_id=2&node_id=1&limit=1", nil))
 	require.Len(t, one.Data.Domains, 1)
 	assert.Equal(t, "youtube.com", one.Data.Domains[0].Domain)
 	assert.Equal(t, destinationstats.CategoryVideo, one.Data.Domains[0].Category)
+	udp := read(do(http.MethodGet, admin, "/api/v4/admin/traffic/destinations?transport=udp", nil))
+	require.Len(t, udp.Data.Domains, 1)
+	assert.Equal(t, "googlevideo.com", udp.Data.Domains[0].Domain)
+	assert.Equal(t, "udp", udp.Data.Transport)
+	assert.Len(t, udp.Data.Transports, 2)
 	week := read(do(http.MethodGet, admin, "/api/v4/admin/traffic/destinations?hours=168&user_id=3", nil))
 	assert.Equal(t, 2, week.Data.DomainCount)
-	for _, path := range []string{"?hours=x", "?hours=-1", "?hours=4321", "?limit=501", "?user_id=-2"} {
+	for _, path := range []string{"?hours=x", "?hours=-1", "?hours=4321", "?limit=501", "?user_id=-2", "?transport=sctp"} {
 		refused := do(http.MethodGet, admin, "/api/v4/admin/traffic/destinations"+path, nil)
 		assert.Equal(t, http.StatusBadRequest, refused.Code, path)
 	}
 
+	assert.Equal(t, http.StatusBadRequest, do(http.MethodGet, member, "/api/v4/user/traffic/destinations?transport=x", nil).Code)
 	own := read(do(http.MethodGet, member, "/api/v4/user/traffic/destinations?user_id=2", nil))
 	require.Len(t, own.Data.Domains, 1, "user_id is ignored: a user reads their own")
 	assert.Equal(t, "telegram.org", own.Data.Domains[0].Domain)

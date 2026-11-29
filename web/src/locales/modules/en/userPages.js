@@ -379,7 +379,16 @@ export default {
         split: 'Upload {upload} · Download {download}',
         topCategory: 'Top category',
         domains: 'Sites visited',
-        connections: '{count} connections'
+        connections: '{count} connections',
+        transport: 'TCP / UDP',
+        transportSplit: 'TCP {tcp} · UDP {udp}'
+      },
+      transport: {
+        label: 'Transport',
+        all: 'All',
+        tcp: 'TCP',
+        udp: 'UDP',
+        both: 'TCP+UDP'
       },
       categories: {
         title: 'Traffic types',
@@ -391,6 +400,7 @@ export default {
         label: 'Sites visited',
         domain: 'Site',
         category: 'Type',
+        transport: 'Transport',
         total: 'Traffic',
         upload: 'Upload',
         download: 'Download',
@@ -405,6 +415,13 @@ export default {
         gaming: 'Gaming',
         ai: 'AI',
         download: 'Downloads',
+        update: 'Updates',
+        cloud_storage: 'Cloud storage',
+        developer: 'Development',
+        office: 'Productivity',
+        shopping: 'Shopping & payments',
+        ads: 'Ads & analytics',
+        network: 'Network services',
         web: 'Websites',
         unknown: 'Unknown'
       }

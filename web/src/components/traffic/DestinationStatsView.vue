@@ -4,6 +4,7 @@
       <UiMetricCard :label="t('portal.destinationStats.summary.total')" :value="format.bytes(total)" :detail="totalDetail" :loading="loading && !summary" data-summary="total" />
       <UiMetricCard :label="t('portal.destinationStats.summary.topCategory')" :value="topCategory ? categoryLabel(topCategory.category) : '—'" :detail="topCategory ? share(topCategory) : ''" :loading="loading && !summary" data-summary="category" />
       <UiMetricCard :label="t('portal.destinationStats.summary.domains')" :value="format.number(domainCount, { empty: '0' })" :detail="t('portal.destinationStats.summary.connections', { count: format.number(connections, { empty: '0' }) })" :loading="loading && !summary" data-summary="domains" />
+      <UiMetricCard :label="t('portal.destinationStats.summary.transport')" :value="transportValue" :detail="transportDetail" :loading="loading && !summary" data-summary="transport" />
     </section>
 
     <UiCard :title="t('portal.destinationStats.categories.title')" :description="t('portal.destinationStats.categories.description')" as="section">
@@ -58,9 +59,10 @@
 <script setup>
 // The traffic of one user (or all) by category and destination domain, as
 // GET /api/v4/admin/traffic/destinations and /api/v4/user/traffic/
-// destinations answer it (docs/reference/destination-stats.md): three
-// figures, the share of each category, and the domains by bytes. The
-// parent loads the summary; this only draws it.
+// destinations answer it (docs/reference/destination-stats.md): four
+// figures (the last the TCP and UDP shares), the share of each category,
+// and the domains by bytes. The parent loads the summary; this only draws
+// it.
 import { computed } from 'vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import LoadError from '@/components/common/LoadError.vue'
@@ -93,6 +95,14 @@ const connections = computed(() => data.value.connections)
 const domainCount = computed(() => data.value.domain_count)
 const categories = computed(() => data.value.categories)
 const topCategory = computed(() => categories.value.find(row => row.category !== 'unknown') || categories.value[0] || null)
+const transports = computed(() => Object.fromEntries(data.value.transports.map(row => [row.transport, bytesOf(row)])))
+const transportBytes = computed(() => (transports.value.tcp || 0) + (transports.value.udp || 0))
+const transportValue = computed(() => transportBytes.value > 0
+  ? `${transportShare('tcp')} / ${transportShare('udp')}`
+  : '—')
+const transportDetail = computed(() => transportBytes.value > 0
+  ? t('portal.destinationStats.summary.transportSplit', { tcp: format.bytes(transports.value.tcp || 0), udp: format.bytes(transports.value.udp || 0) })
+  : '')
 const totalDetail = computed(() => t('portal.destinationStats.summary.split', { upload: format.bytes(data.value.upload), download: format.bytes(data.value.download) }))
 
 function categoryLabel(category) {
@@ -102,6 +112,14 @@ function categoryLabel(category) {
 
 function categoryColor(category) {
   return CATEGORY_COLORS[category] || CATEGORY_COLORS.unknown
+}
+
+function transportShare(transport) {
+  return format.percent((transports.value[transport] || 0) / transportBytes.value, { precision: 1 })
+}
+
+function transportLabel(list) {
+  return list.length === 2 ? t('portal.destinationStats.transport.both') : list.map(item => t(`portal.destinationStats.transport.${item}`)).join('')
 }
 
 function percent(row) {
@@ -115,6 +133,7 @@ function share(row) {
 const domainRows = computed(() => data.value.domains.map(row => ({
   ...row,
   key: row.domain || '__other__',
+  transportText: transportLabel(row.transports),
   label: row.domain || t('portal.destinationStats.domains.other'),
   total: bytesOf(row)
 })))
@@ -122,6 +141,7 @@ const domainRows = computed(() => data.value.domains.map(row => ({
 const domainColumns = computed(() => [
   { key: 'label', label: t('portal.destinationStats.domains.domain'), primary: true, hideable: false, truncate: true, maxWidth: 360 },
   { key: 'category', label: t('portal.destinationStats.domains.category'), value: row => categoryLabel(row.category) },
+  { key: 'transportText', label: t('portal.destinationStats.domains.transport') },
   { key: 'total', label: t('portal.destinationStats.domains.total'), numeric: true, align: 'end', sortable: true, firstDirection: 'desc', format: value => format.bytes(value) },
   { key: 'upload', label: t('portal.destinationStats.domains.upload'), numeric: true, align: 'end', sortable: true, firstDirection: 'desc', format: value => format.bytes(value) },
   { key: 'download', label: t('portal.destinationStats.domains.download'), numeric: true, align: 'end', sortable: true, firstDirection: 'desc', format: value => format.bytes(value) },
