@@ -6,6 +6,9 @@
     <NodeNotice v-else-if="entry && certificate.state === 'revoked'" tone="danger" data-testid="node-certificate-revoked">
       {{ t('admin.nodes.agent.revokedNotice') }}
     </NodeNotice>
+    <NodeNotice v-else-if="notice" :tone="notice.kind === 'reenroll' ? 'danger' : 'warning'" data-testid="node-certificate-expiry">
+      {{ t(`admin.nodes.agent.expiry.${notice.kind}`, { date: notice.date ? format.dateTime(notice.date) : '' }) }}
+    </NodeNotice>
 
     <UiGroupedList :title="t('admin.nodes.agent.title')" heading-tag="h2" :footer="footer">
       <UiGroupedListRow v-if="status === 'error'" :label="t('admin.nodes.agent.loadFailed')" data-testid="node-agent-error">
@@ -69,7 +72,7 @@ import { useFormat } from '@/ui/composables/useFormat'
 import { useAppI18n } from '@/composables/useAppI18n'
 import NodeConnectionBadge from './NodeConnectionBadge.vue'
 import NodeNotice from './NodeNotice.vue'
-import { certificateOf, nodeRef } from './agentConnection'
+import { certificateNoticeOf, certificateOf, nodeRef } from './agentConnection'
 import { useNodeTransports } from './useNodeTransports'
 
 const props = defineProps({
@@ -81,6 +84,7 @@ const { entries, status, load: loadTransports } = useNodeTransports()
 
 const entry = computed(() => entries.value.get(nodeRef(props.nodeId)) || null)
 const certificate = computed(() => certificateOf(entry.value))
+const notice = computed(() => certificateNoticeOf(entry.value))
 const lastSeen = computed(() => entry.value?.connection?.last_seen_at || null)
 const transportLabel = computed(() => {
   const name = entry.value?.connection?.transport

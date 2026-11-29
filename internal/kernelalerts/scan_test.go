@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/agentpki"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,7 @@ func TestAgentCertificateRules(t *testing.T) {
 		late := addProxyNode(t, db, "late_node", model.NodeStatusOnline)
 		urgent := addProxyNode(t, db, "urgent", model.NodeStatusOnline)
 		expired := addProxyNode(t, db, "expired", model.NodeStatusOffline)
+		pastGrace := addProxyNode(t, db, "past-grace", model.NodeStatusOffline)
 		renewed := addProxyNode(t, db, "renewed", model.NodeStatusOnline)
 		revoked := addProxyNode(t, db, "revoked", model.NodeStatusOnline)
 		disabled := addProxyNode(t, db, "disabled", model.NodeStatusDisabled)
@@ -39,6 +41,8 @@ func TestAgentCertificateRules(t *testing.T) {
 		addAgentCert(t, db, "s4", agentcontrol.NodeKindProxy, urgent.ID, week, week-hours(5))
 		// Expired, not yet pruned, node still enabled: critical.
 		addAgentCert(t, db, "s5", agentcontrol.NodeKindProxy, expired.ID, week, week+hours(3))
+		// Expired beyond the renewal grace: it can no longer renew.
+		addAgentCert(t, db, "s5b", agentcontrol.NodeKindProxy, pastGrace.ID, week, agentpki.ExpiredRenewalGrace+2*week)
 		// Old certificate near its end, but a renewed one exists.
 		addAgentCert(t, db, "s6a", agentcontrol.NodeKindProxy, renewed.ID, week, week-hours(2))
 		addAgentCert(t, db, "s6b", agentcontrol.NodeKindProxy, renewed.ID, week, hours(1))
@@ -55,7 +59,7 @@ func TestAgentCertificateRules(t *testing.T) {
 		for key := range found {
 			keys = append(keys, key)
 		}
-		require.Len(t, found, 3, "%v", keys)
+		require.Len(t, found, 4, "%v", keys)
 
 		warning := found[KindAgentCertificate+"/proxy-"+itoa(late.ID)]
 		assert.Equal(t, model.KernelAlertWarning, warning.Severity)
@@ -70,7 +74,8 @@ func TestAgentCertificateRules(t *testing.T) {
 		gone := found[KindAgentCertificate+"/proxy-"+itoa(expired.ID)]
 		assert.Equal(t, model.KernelAlertCritical, gone.Severity)
 		assert.Equal(t, true, gone.Detail["expired"])
-		assert.Contains(t, gone.Message, "Enroll it again")
+		assert.Contains(t, gone.Message, "renews it by itself")
+		assert.Contains(t, found[KindAgentCertificate+"/proxy-"+itoa(pastGrace.ID)].Message, "can no longer be renewed")
 	})
 }
 

@@ -210,7 +210,8 @@ func (s *AgentEnrollmentGRPCServer) join(ctx context.Context, request *agentv1pb
 	}, nil
 }
 
-// Renew issues a new certificate to the holder of a valid one.
+// Renew issues a new certificate to the holder of a valid one, or of one
+// that expired within agentpki.ExpiredRenewalGrace (a node that was offline).
 func (s *AgentEnrollmentGRPCServer) Renew(ctx context.Context, request *agentv1pb.RenewAgentCertificateRequest) (*agentv1pb.RenewAgentCertificateResponse, error) {
 	response, err := s.renew(ctx, request)
 	return answer(ctx, response, err)
@@ -225,13 +226,17 @@ func (s *AgentEnrollmentGRPCServer) renew(ctx context.Context, request *agentv1p
 	if len(chain) == 0 {
 		return nil, refuseAgent(agentcontrol.ErrorCodeCertInvalid, codes.Unauthenticated, "renewal requires the current agent client certificate")
 	}
-	_, leaf, err := pki.VerifyPeer(ctx, chain)
+	_, leaf, err := pki.VerifyRenewalPeer(ctx, chain)
 	if err != nil {
 		return nil, agentPKIStatus(err)
 	}
 	issued, err := pki.Renew(ctx, leaf, request.GetCsrDer())
 	if err != nil {
 		return nil, agentPKIStatus(err)
+	}
+	if time.Now().After(leaf.NotAfter) {
+		slog.Info("agent renewed an expired certificate", "component", "agent-pki", "node", issued.Identity.Node.String(),
+			"expired_serial", modulepki.SerialString(leaf.SerialNumber), "not_after", leaf.NotAfter, "serial", issued.Serial)
 	}
 	return &agentv1pb.RenewAgentCertificateResponse{Certificate: agentCertificateMessage(issued)}, nil
 }

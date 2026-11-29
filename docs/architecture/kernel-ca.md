@@ -53,8 +53,15 @@ listener (`grpc.*`, port 50051).
 - **Issuer and lifetime.** The kernel CA, with its `current`/`next`
   rotation. Agent certificates last 7 days (decision D9) and are renewed at
   two thirds of the lifetime with `AgentEnrollment.Renew`, authenticated by
-  the current certificate. Retired CAs stay trusted for agent certificates
-  until the last one they signed has expired.
+  the current certificate. A node that was offline past its certificate's
+  end renews with the expired certificate for 90 days after it
+  (`agentpki.ExpiredRenewalGrace`) when it is not revoked and the node is
+  enabled; an expired certificate authenticates nothing else. Retired CAs
+  stay trusted for agent certificates until the last one they signed is past
+  that grace, and certificate records are pruned only after it. Behind an
+  nginx edge (`ssl_verify_client optional_no_ca`) nginx itself refuses an
+  expired client certificate, so there such a node needs a new enrollment
+  token as before.
 - **Forward link CA (H28).** The same `module_runtime.ca_kek` also seals
   a second, separate root: the forward link CA
   (`v4_kernel_forward_link_ca`, `internal/agentpki/link.go`), created at

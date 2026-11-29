@@ -7,7 +7,9 @@
 // first certificate with a bootstrap credential: the node credential they
 // already have (a proxy node's API key or a forward node's token), or a
 // one-time anixagt_ enrollment credential bound to a node. They renew with
-// the current certificate at two thirds of its lifetime.
+// the current certificate at two thirds of its lifetime, and a node that was
+// offline past its certificate's end renews with the expired certificate
+// within ExpiredRenewalGrace (VerifyRenewalPeer).
 //
 // Every certificate is recorded in v4_kernel_agent_certificate and every
 // way in in v4_kernel_agent_enrollment. Revoking, replacing or disabling a
@@ -42,6 +44,10 @@ const (
 	// DefaultCertificateLifetime is the lifetime of agent certificates
 	// (decision D9): nodes can be offline longer than modules.
 	DefaultCertificateLifetime = 7 * 24 * time.Hour
+	// ExpiredRenewalGrace is how long after its end an unrevoked agent
+	// certificate may still renew itself: a node offline for longer than
+	// the certificate lifetime comes back without a new credential.
+	ExpiredRenewalGrace = 90 * 24 * time.Hour
 	// MaxEnrollmentCredentialTTL bounds a one-time enrollment credential.
 	MaxEnrollmentCredentialTTL = 7 * 24 * time.Hour
 	// DefaultEnrollmentCredentialTTL is used when a request names none.
@@ -182,10 +188,10 @@ func (s *Service) Cluster() string { return s.cluster }
 // Lifetime returns the lifetime of issued certificates.
 func (s *Service) Lifetime() time.Duration { return s.lifetime }
 
-// TrustBundle returns every CA that may have signed a valid agent
-// certificate.
+// TrustBundle returns every CA that may have signed an agent certificate
+// that is valid or still renewable (ExpiredRenewalGrace).
 func (s *Service) TrustBundle(ctx context.Context) ([]*x509.Certificate, error) {
-	return s.authority.TrustBundleRetaining(ctx, s.lifetime)
+	return s.authority.TrustBundleRetaining(ctx, s.lifetime+ExpiredRenewalGrace)
 }
 
 // Roots returns TrustBundle as a pool, reloaded at most every minute; a
@@ -216,6 +222,18 @@ func (s *Service) Roots(ctx context.Context) (*x509.CertPool, error) {
 // agent identity of a node of this cluster, and not be revoked. Module and
 // kernel certificates of the same CA are refused.
 func (s *Service) VerifyPeer(ctx context.Context, rawCerts [][]byte) (agentcontrol.AgentIdentity, *x509.Certificate, error) {
+	return s.verifyPeer(ctx, rawCerts, 0)
+}
+
+// VerifyRenewalPeer is VerifyPeer for AgentEnrollment.Renew: it also accepts
+// a certificate that expired at most ExpiredRenewalGrace ago, checked as of
+// its last valid second. Revocation, the node and the cluster are checked
+// as for a valid one.
+func (s *Service) VerifyRenewalPeer(ctx context.Context, rawCerts [][]byte) (agentcontrol.AgentIdentity, *x509.Certificate, error) {
+	return s.verifyPeer(ctx, rawCerts, ExpiredRenewalGrace)
+}
+
+func (s *Service) verifyPeer(ctx context.Context, rawCerts [][]byte, grace time.Duration) (agentcontrol.AgentIdentity, *x509.Certificate, error) {
 	if len(rawCerts) == 0 {
 		return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w: no certificate", ErrInvalidCertificate)
 	}
@@ -248,12 +266,16 @@ func (s *Service) VerifyPeer(ctx context.Context, rawCerts [][]byte) (agentcontr
 		// An expired certificate of this CA is told apart from any other
 		// invalid one: it chains to the trust bundle at its last valid
 		// second.
-		if now.After(leaf.NotAfter) && !leaf.NotAfter.Before(leaf.NotBefore) && verify(leaf.NotAfter) == nil {
-			if _, identityErr := agentcontrol.AgentIdentityFromCertificate(leaf); identityErr == nil {
-				return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w (not_after %s)", ErrCertificateExpired, leaf.NotAfter.UTC().Format(time.RFC3339))
-			}
+		expired := now.After(leaf.NotAfter) && !leaf.NotAfter.Before(leaf.NotBefore) && verify(leaf.NotAfter) == nil
+		if !expired {
+			return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w: %v", ErrInvalidCertificate, err)
 		}
-		return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w: %v", ErrInvalidCertificate, err)
+		if _, identityErr := agentcontrol.AgentIdentityFromCertificate(leaf); identityErr != nil {
+			return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w: %v", ErrInvalidCertificate, err)
+		}
+		if now.Sub(leaf.NotAfter) > grace {
+			return agentcontrol.AgentIdentity{}, nil, fmt.Errorf("%w (not_after %s)", ErrCertificateExpired, leaf.NotAfter.UTC().Format(time.RFC3339))
+		}
 	}
 	identity, err := agentcontrol.AgentIdentityFromCertificate(leaf)
 	if err != nil {
