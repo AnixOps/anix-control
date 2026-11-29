@@ -347,6 +347,8 @@ describe('mesh addresses', () => {
   })
 
   it('shows the refusal of a bridge node that does not run Linux', async () => {
+    // The first bridge of region eu asks about redundancy; accepting it sends the request the server refuses.
+    const confirms = answerConfirms(true)
     api.addKernelMeshLegacyBridge.mockRejectedValue({ response: { status: 400, data: { error: { code: 'invalid_request', message: 'legacy bridge nodes must run Linux (node reports windows)' } } } })
     api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork({ bridges: [] })])
     const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
@@ -358,6 +360,7 @@ describe('mesh addresses', () => {
     wrapper.vm.bridgeForm.address = '10.126.0.9'
     document.querySelector('[data-testid="mesh-legacy-bridge-save"]').click()
     await flushPromises()
+    expect(confirms.calls).toHaveLength(1)
     expect(document.body.textContent).toContain('legacy bridge nodes must run Linux (node reports windows)')
   })
 
