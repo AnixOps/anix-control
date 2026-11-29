@@ -82,6 +82,19 @@ func holdOverRoutePrefixes(node string, region model.MeshRegion, count int) erro
 // more than maxRoutePrefixes prefixes in a network of its memberships, in the
 // transaction of the change. A node whose legacy network key does not open is
 // not counted here: its configuration is held anyway.
+//
+// It counts the host groups by node ref, which is conservative: a node that
+// has not reported an instance id is named by no group in the built
+// configuration (groupsOfInstance), but it will once it reports one, so a
+// save must not let it get there over the limit. The list of the nodes that
+// are held (nodesOverRoutePrefixes) counts as the build does.
+//
+// Concurrent saves: the host group saves lock the home membership rows of the
+// gateway and the standby (checkGateways, forUpdate) before they count, so two
+// saves for the same node run one after the other on PostgreSQL and the second
+// counts the first. Saves that touch other rows (a new region, a legacy
+// bridge) are not serialized against each other; the build-time hold
+// (holdOverRoutePrefixes) is the backstop for such a race.
 func checkRoutePrefixes(tx *gorm.DB, nodeRefs ...string) error {
 	done := map[string]bool{}
 	for _, ref := range nodeRefs {
@@ -89,14 +102,24 @@ func checkRoutePrefixes(tx *gorm.DB, nodeRefs ...string) error {
 			continue
 		}
 		done[ref] = true
-		if err := checkNodeRoutePrefixes(tx, ref); err != nil {
+		if err := checkNodeRoutePrefixes(tx, ref, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkNodeRoutePrefixes(tx *gorm.DB, ref string) error {
+// checkNodeRoutePrefixes counts one node. built false counts the host groups
+// by node ref (a save); built true counts them as the build of the node's
+// configuration does, only when the node has reported an instance id (the
+// list of held nodes).
+//
+// The advertise of the legacy network item of a bridged node (1 + the enabled
+// regions, legacyItems) is not counted: it is a separate network of the node,
+// and reaching the limit would take 255 enabled regions, which the region
+// ranges (a /8 to /24 each inside the private blocks) do not allow in
+// practice.
+func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 	var own []model.MeshMember
 	if err := tx.Where("node_ref = ?", ref).Find(&own).Error; err != nil {
 		return err
@@ -115,6 +138,15 @@ func checkNodeRoutePrefixes(tx *gorm.DB, ref string) error {
 	var groups []model.MeshHostGroup
 	if err := tx.Where("gateway_ref = ? OR standby_ref = ?", ref, ref).Find(&groups).Error; err != nil {
 		return err
+	}
+	if built {
+		instances, err := instanceIDs(tx, []string{ref})
+		if err != nil {
+			return err
+		}
+		if instances[ref] == "" {
+			groups = nil
+		}
 	}
 	homes, err := homeRegions(tx)
 	if err != nil {
@@ -162,7 +194,9 @@ func checkNodeRoutePrefixes(tx *gorm.DB, ref string) error {
 // configuration is held for carrying too many prefixes. An upper bound that
 // needs no further query (every other region, every legacy range and business
 // subnet of the networks the node bridges, every host group it is named in)
-// leaves out the nodes that cannot be over; the rest are counted exactly.
+// leaves out the nodes that cannot be over; the rest are counted exactly, as
+// the build of their configuration does: the host groups count only for a node
+// that has reported an instance id.
 func nodesOverRoutePrefixes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMember) (map[string]bool, error) {
 	enabled := 0
 	for _, region := range regions {
@@ -201,7 +235,7 @@ func nodesOverRoutePrefixes(db *gorm.DB, regions []model.MeshRegion, members []m
 		if over[member.NodeRef] || enabled+bound[member.NodeRef] <= maxRoutePrefixes {
 			continue
 		}
-		err := checkNodeRoutePrefixes(db, member.NodeRef)
+		err := checkNodeRoutePrefixes(db, member.NodeRef, true)
 		if errors.Is(err, ErrRoutePrefixesExceeded) {
 			over[member.NodeRef] = true
 		} else if err != nil {
@@ -209,4 +243,11 @@ func nodesOverRoutePrefixes(db *gorm.DB, regions []model.MeshRegion, members []m
 		}
 	}
 	return over, nil
+}
+
+// boundaryNodeRefs are the nodes that are boundary nodes of their home region.
+func boundaryNodeRefs(tx *gorm.DB) ([]string, error) {
+	var refs []string
+	err := tx.Model(&model.MeshMember{}).Where("home = ? AND boundary = ?", true, true).Order("id ASC").Pluck("node_ref", &refs).Error
+	return refs, err
 }

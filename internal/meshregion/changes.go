@@ -251,6 +251,11 @@ func move(tx *gorm.DB, row model.MeshRegionChange, now time.Time) (string, error
 				return "", err
 			}
 		}
+		// The node counts the host groups of its new region (and, as a
+		// boundary node, the ranges of the other regions).
+		if err := checkRoutePrefixes(tx, home.NodeRef); err != nil {
+			return "", err
+		}
 		return moved.Address, nil
 	}
 	var device model.MeshDevice

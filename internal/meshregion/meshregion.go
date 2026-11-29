@@ -460,9 +460,20 @@ func CreateRegion(ctx context.Context, db *gorm.DB, input RegionInput, now time.
 				return err
 			}
 		}
-		return nil
+		// Every boundary node advertises the range of the new region.
+		return checkBoundaryRoutePrefixes(tx)
 	})
 	return row, err
+}
+
+// checkBoundaryRoutePrefixes checks the route prefixes of every boundary node
+// (and so refuses a change of the regions that would put one over the limit).
+func checkBoundaryRoutePrefixes(tx *gorm.DB) error {
+	refs, err := boundaryNodeRefs(tx)
+	if err != nil {
+		return err
+	}
+	return checkRoutePrefixes(tx, refs...)
 }
 
 // UpdateRegion changes a region. Its range changes only while it has no
@@ -521,8 +532,17 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 		}
 		// The old plaintext column stays empty (0061_mesh_secret_sealing).
 		row.PlainSecret = ""
+		changesAdvertise := input.Enabled && (!row.Enabled || input.CIDR != row.CIDR)
 		row.Code, row.Name, row.CIDR, row.Enabled, row.Sort, row.UpdatedAt = input.Code, input.Name, input.CIDR, input.Enabled, input.Sort, now
-		return saveExisting(tx, &row, "region")
+		if err := saveExisting(tx, &row, "region"); err != nil {
+			return err
+		}
+		// Enabling a region or changing its range changes what every
+		// boundary node advertises.
+		if changesAdvertise {
+			return checkBoundaryRoutePrefixes(tx)
+		}
+		return nil
 	})
 	return row, err
 }
@@ -623,7 +643,11 @@ func addNode(ctx context.Context, db *gorm.DB, regionID uint, node agentcontrol.
 			return err
 		}
 		if boundary {
-			return joinOthers(tx, node.String(), regionID, now)
+			if err := joinOthers(tx, node.String(), regionID, now); err != nil {
+				return err
+			}
+			// A boundary node advertises the range of every other region.
+			return checkRoutePrefixes(tx, node.String())
 		}
 		return nil
 	})
@@ -648,7 +672,8 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 			return err
 		}
 		row = home
-		if regionID != 0 && regionID != home.RegionID {
+		moved := regionID != 0 && regionID != home.RegionID
+		if moved {
 			if row, err = moveNode(tx, home, regionID, boundary, model.MeshBasisAdmin, now); err != nil {
 				return err
 			}
@@ -664,10 +689,15 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 			if err := joinOthers(tx, home.NodeRef, row.RegionID, now); err != nil {
 				return err
 			}
-			// A boundary node advertises the range of every other region.
+		} else if err := tx.Where("node_ref = ? AND home = ?", home.NodeRef, false).Delete(&model.MeshMember{}).Error; err != nil {
+			return err
+		}
+		// A boundary node advertises the range of every other region, and a
+		// node that moved counts the host groups of its new region.
+		if boundary || moved {
 			return checkRoutePrefixes(tx, home.NodeRef)
 		}
-		return tx.Where("node_ref = ? AND home = ?", home.NodeRef, false).Delete(&model.MeshMember{}).Error
+		return nil
 	})
 	return row, err
 }

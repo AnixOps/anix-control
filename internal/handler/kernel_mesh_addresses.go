@@ -678,7 +678,7 @@ func (h *MeshHandler) CreateMeshChange(c *gin.Context) {
 
 // ApproveMeshChange godoc
 // @Summary Approve a region change
-// @Description Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve).
+// @Description Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the host groups it is gateway or backup gateway of).
 // @Tags Kernel
 // @Accept json
 // @Produce json
