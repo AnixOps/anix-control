@@ -125,7 +125,8 @@ func TestMeshAddressesAPI(t *testing.T) {
 	var actions []string
 	require.NoError(t, env.db.Model(&model.OperationLog{}).Where("module = ?", "mesh").Order("id").Pluck("action", &actions).Error)
 	assert.Equal(t, []string{
-		"mesh_region_create", "mesh_region_create", "mesh_member_add", "mesh_settings_update", "mesh_device_create", "mesh_device_update",
+		"mesh_region_create", "mesh_region_create", "mesh_member_add", "mesh_settings_update", "mesh_settings_update", "mesh_settings_update",
+		"mesh_device_create", "mesh_device_update",
 		"mesh_host_group_create", "mesh_device_name_create", "mesh_change_request", "mesh_change_approve", "mesh_device_move",
 		"mesh_host_group_delete", "mesh_device_delete",
 	}, actions)
