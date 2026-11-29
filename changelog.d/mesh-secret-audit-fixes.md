@@ -9,3 +9,7 @@
 
 - Mesh: the configuration hashes an Agent reports (`v4_kernel_node_config_status.reported_hash` and `applied_hash`) are stored as `h1:` and the HMAC-SHA256 of the hash under a key derived from the root key (label `anixops config hash mac v1`), instead of the raw hash of a document that holds network keys, which a database reader could use to guess a weak legacy network key offline. A reported hash is compared by taking the MAC of the freshly computed hash; the hash of each stored row is kept in a small in-memory cache so a verdict or a list does not unseal the keys again. The two columns are not returned by any API. Migration 0062 converts the stored values in place and fails clearly when there is a value to convert and no root key. The previous changelog entry said the delivered hash is never stored; the hash an Agent reports was, and no longer is.
 - Mesh: a database backup taken before migration 0061 holds the network keys in plaintext; see `docs/manual-intervention.md`.
+
+### Added
+
+- Mesh: a node whose report lists the Agent feature `mesh_hold` and whose mesh network key cannot be unsealed now holds only its mesh configuration. The panel sends the mesh member as `{"hold": true}` with the usual region object and no `networks`; the other sections (protocols, users, routes, QoS) are built and pushed as usual, and the stored hash is that of the delivered bytes. Nodes that do not report `mesh_hold` keep the whole-node hold (no new snapshot). The member list shows 「组网配置暂缓中」 (`mesh_held`) while an Agent reports `held: true`.

@@ -234,3 +234,12 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 - 构建期望配置时返回错误（`meshregion.ErrConfigHeld`），不保存新行，已保存的行（修订号、哈希、文档）原样保留，也不推送；日志只含地区或旧网络代码与节点，不含密钥。
 - 推送时（`kernelnodeops.DeliveredDocument`）任一引用无法解封，不发送快照，不发送缺项的部分文档；该文档按未应用处理。
 - 列表：地区（旧网络）带 `secret_unavailable`，受影响节点的成员警告为 `mesh_config_held`（中文「组网配置暂缓下发：密钥无法解封」，英文 "Mesh configuration held: a network key cannot be unsealed"）。密钥恢复后下一次构建照常保存并推送。
+
+### 只暂缓组网部分（`mesh_hold`）
+
+上报的 `features` 含 `mesh_hold`（Agent 自有功能，所有平台）的节点，组网密钥无法解封时只暂缓组网部分：
+
+- 成员 `mesh` 下发为 `{"hold": true, "region": {...}}`，`region` 对象照常（家庭地区、目录、探测应答），**不带 `networks`**（Agent 在 `hold` 为真时忽略 `networks`，保留当前组网状态，不撤下任何项）。其余成员（协议、用户、出口路由、QoS、临时代理、中继路由等）照常构建并推送，期望配置行照常更新，哈希按实际下发的字节计算（保存的文档里没有引用，下发字节等于保存字节）。
+- `hold` 只发给上报了 `mesh_hold` 的节点。旧版 Agent 不认识该标志，会按没有网络项处理而撤下全部网络，所以未上报 `mesh_hold`（含尚无上报）的节点仍整份暂缓：不保存新行，不推送。
+- Agent 暂缓期间在 `mesh.status` 顶层上报 `held: true`；界面成员警告 `mesh_held`（「组网配置暂缓中」，英文 "Mesh configuration on hold"）。密钥恢复后的下一次构建恢复正常的 `networks`，不再带 `hold`。
+- 设备（无 Agent）读取配置时密钥无法解封，面板答 503 与错误码 `mesh_config_held`（消息不含密钥），绝不答空 `networks`，也绝不答 401：设备把 401 当作令牌被拒并停网，把其他非 200 当作读取失败并保留上一份配置、稍后重试。
