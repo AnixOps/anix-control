@@ -244,4 +244,9 @@
 //     (v4_kernel_node_config_status) are stored as "h1:" and the HMAC of the
 //     hash, and the two columns are widened. A Go step; it needs the root key
 //     (meshsecret.KEK) only when there is a value to convert.
+//   - 0063_mesh_legacy_ports: 0060 gave every legacy network the listen port
+//     11011; by id, the first network keeps it and each later one with the
+//     same port gets the next free one that is not the region network port,
+//     the transition port or the responder port
+//     (v5_mesh_legacy_network.listen_port, internal/meshregion). A Go step.
 package migrations

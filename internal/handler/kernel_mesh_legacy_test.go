@@ -98,6 +98,11 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 
 	response = serveJSON(router, http.MethodPost, base+"/bridges", `{"node":"forward-5","address":"10.150.0.9"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
+	// A node that has reported nothing about its platform is refused with its own message.
+	response = serveJSON(router, http.MethodPost, base+"/bridges", `{"node":"forward-5","address":"10.126.0.5"}`)
+	assert.Equal(t, "invalid_request", errorCode(t, response))
+	assert.Contains(t, response.Body.String(), "legacy_bridge_platform_unknown")
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-5", Payload: `{"platform":"linux","networks":[]}`, ObservedAt: now, ReceivedAt: now}).Error)
 	response = serveJSON(router, http.MethodPost, base+"/bridges", `{"node":"forward-5","address":"10.126.0.5"}`)
 	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 	var bridge model.MeshLegacyBridge
@@ -136,6 +141,9 @@ func TestMeshLegacyNetworksAPI(t *testing.T) {
 	assert.True(t, updated.SecureMode)
 	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Old","secret":"","cipher":"aes-gcm","listen_port":11010,"cidr":"10.126.0.0/16"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
+	response = serveJSON(router, http.MethodPut, base, `{"code":"old","name":"Renamed","secret":"","cipher":"aes-gcm","listen_port":11012,"cidr":"10.126.0.0/16"}`)
+	assert.Equal(t, "invalid_request", errorCode(t, response))
+	assert.Contains(t, response.Body.String(), "never changes")
 	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"legacy-local","name":"Other","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11013,"cidr":"10.131.0.0/16"}`)
 	assert.Equal(t, "invalid_request", errorCode(t, response))
 	assert.NotContains(t, response.Body.String(), secret)

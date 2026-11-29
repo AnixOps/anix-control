@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,9 @@ func meshKeys(t *testing.T, db *gorm.DB) meshKeysEnv {
 		Code: "old", Name: "Old", Secret: meshLegacyKey, Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011,
 	}, now)
 	require.NoError(t, err)
+	// The node recorded a Linux system when it joined: a bridge needs a known
+	// platform.
+	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "linux/amd64").Error)
 	_, err = meshregion.AddLegacyBridge(ctx, db, legacy.ID, meshregion.LegacyBridgeInput{Node: node.String(), Address: "10.126.0.5"}, now)
 	require.NoError(t, err)
 	return meshKeysEnv{db: db, node: node, region: region, legacy: legacy, now: now}
@@ -453,4 +457,47 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, regionKey, meshSecrets(t, snapshot.GetConfigJson())["cn"])
 	})
+}
+
+// A bridge node that turns out not to run Linux keeps the legacy item it was
+// given: the rebuilt document is the stored one, byte for byte, with the same
+// hash and no new revision, and the item is never replaced by an empty or
+// partial network list (the Agent would retire it). A node that never had the
+// item does not get it.
+func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		cfg, stored := env.build(t)
+		assert.Contains(t, string(cfg.JSON), `"kind":"legacy"`)
+
+		// The record and the report now say Windows.
+		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "windows/amd64").Error)
+		again, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		assert.Equal(t, string(cfg.JSON), string(again.JSON))
+		assert.Equal(t, cfg.Hash, again.Hash)
+		next, changed, err := StoreDesiredConfig(context.Background(), db, again, env.now)
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Equal(t, stored.Revision, next.Revision)
+		assert.Equal(t, stored.ConfigJSON, next.ConfigJSON)
+		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, []byte(next.ConfigJSON)))
+
+		// The same node, with no stored item, is not given it.
+		require.NoError(t, db.Where("node_id = ?", 1).Delete(&model.KernelNodeDesiredConfig{}).Error)
+		fresh, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cn"}, meshNetworkIDs(t, fresh.JSON))
+		assert.NotContains(t, string(fresh.JSON), meshLegacyKey)
+	})
+}
+
+func meshNetworkIDs(t *testing.T, document []byte) []string {
+	t.Helper()
+	ids := []string{}
+	for id := range meshSecrets(t, document) {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
 }

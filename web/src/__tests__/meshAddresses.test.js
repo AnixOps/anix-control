@@ -280,7 +280,7 @@ describe('mesh addresses', () => {
         bridges: [{ id: 3, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.5', region_id: 1, online: true }],
         bridges_by_region: [{ region_id: 1, region_code: 'cn', total: 1, online: 1 }, { region_id: 2, region_code: 'eu', total: 0, online: 0 }],
         bridge_alerts: [{ code: 'legacy_bridge_insufficient', region_id: 1, region_code: 'cn', online: 1, total: 1 }],
-        warnings: ['bridge_address_conflict', 'legacy_bridge_platform_unsupported']
+        warnings: ['bridge_address_conflict', 'legacy_bridge_platform_unsupported', 'legacy_bridge_platform_unknown']
       }),
       { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11012, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
     ])
@@ -297,6 +297,7 @@ describe('mesh addresses', () => {
     expect(text).toContain('cn：在线桥接节点不足 2 台（在线 1 / 指定 1）')
     expect(text).toContain('桥接地址与其他节点冲突')
     expect(text).toContain('桥接节点须为 Linux')
+    expect(text).toContain('桥接节点平台未知')
     expect(text).toContain('未指定桥接节点')
 
     const table = wrapper.findComponent(UiDataTable)
@@ -305,6 +306,8 @@ describe('mesh addresses', () => {
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
     expect(form.querySelector('input[type="password"]').value).toBe('')
     expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11011')
+    // The name is the existing network's and does not change.
+    expect(form.querySelector('[data-testid="mesh-legacy-name"]').disabled).toBe(true)
     document.querySelector('[data-testid="mesh-legacy-save"]').click()
     await flushPromises()
     expect(api.saveKernelMeshLegacyNetwork).toHaveBeenCalledWith(1, {
@@ -334,7 +337,7 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
-  it('suggests the first unused port from 11011 for a new network and sends it', async () => {
+  it('suggests the first unused port from 11011 that is not 11010, 11012 or 11013 for a new network and sends it', async () => {
     api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork({ listen_port: 11011 }), legacyNetwork({ id: 2, code: 'two', name: 'Two', listen_port: 11012 })])
     api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 3 })
     const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
@@ -342,7 +345,18 @@ describe('mesh addresses', () => {
     wrapper.get('[data-testid="mesh-legacy-add"]').trigger('click')
     await flushPromises()
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
-    expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11013')
+    expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11014')
+    expect(form.querySelector('[data-testid="mesh-legacy-name"]').disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('suggests 11011 while no network exists and skips the used ports after it', async () => {
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+    await flushPromises()
+    wrapper.get('[data-testid="mesh-legacy-add"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11011')
     wrapper.unmount()
   })
 

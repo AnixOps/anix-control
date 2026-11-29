@@ -67,7 +67,7 @@
   <UiSheet :open="Boolean(form)" size="md" :title="form?.id ? t('meshAddr.legacy.editTitle', { name: form.original }) : t('meshAddr.legacy.addTitle')" :dismissible="!saving" @update:open="value => { if (!value) form = null }">
     <form v-if="form" class="mesh-form" novalidate data-testid="mesh-legacy-form" @submit.prevent="save">
       <UiTextField v-model="form.code" size="md" :label="t('meshAddr.legacy.code')" :help="t('meshAddr.legacy.codeHelp')" :disabled="Boolean(form.id)" required :error="form.errors.code" placeholder="old" />
-      <UiTextField v-model="form.name" size="md" :label="t('meshAddr.legacy.name')" :help="t('meshAddr.legacy.nameHelp')" required :error="form.errors.name" />
+      <UiTextField v-model="form.name" size="md" :label="t('meshAddr.legacy.name')" :help="form.id ? t('meshAddr.legacy.nameFixedHelp') : t('meshAddr.legacy.nameHelp')" :disabled="Boolean(form.id)" required :error="form.errors.name" data-testid="mesh-legacy-name" />
       <UiPasswordField v-model="form.secret" size="md" autocomplete="new-password" :label="t('meshAddr.legacy.secret')" :help="form.id ? t('meshAddr.legacy.secretEditHelp') : t('meshAddr.legacy.secretHelp')" :required="!form.id" :error="form.errors.secret" data-testid="mesh-legacy-secret" />
       <UiTextField v-model="form.listen_port" size="md" type="number" inputmode="numeric" :label="t('meshAddr.legacy.listenPort')" :help="t('meshAddr.legacy.listenPortHelp')" required :error="form.errors.listen_port" data-testid="mesh-legacy-port" />
       <UiSwitch v-model="form.secure_mode" :label="t('meshAddr.legacy.secureMode')" :description="t('meshAddr.legacy.secureModeHelp')" />
@@ -119,6 +119,7 @@ const toast = useToast()
 const confirm = useConfirm()
 
 const DEFAULT_LISTEN_PORT = 11011
+const RESERVED_PORTS = [11010, 11012, 11013]
 const CIPHERS = ['aes-gcm', 'aes-256-gcm', 'chacha20', 'none']
 const networks = ref(null)
 const loadError = ref(null)
@@ -173,11 +174,14 @@ async function load() {
   }
 }
 
-// The first port from 11011 no other legacy network listens on.
+// The first port from 11011 that no other legacy network listens on and that
+// is not the region network port (11010), the transition port (11012) or the
+// default responder port (11013); it is the choice of meshregion
+// SuggestLegacyListenPort.
 function freePort() {
-  const used = new Set((networks.value || []).map(network => network.listen_port))
+  const taken = new Set([...RESERVED_PORTS, ...(networks.value || []).map(network => network.listen_port)])
   let port = DEFAULT_LISTEN_PORT
-  while (used.has(port) && port < 65535) port += 1
+  while (taken.has(port) && port < 65535) port += 1
   return port
 }
 

@@ -20,7 +20,8 @@ import (
 // an audit record, an error message or a stored desired configuration: that
 // holds a reference to the sealed key (meshsecret.Reference), and the key is
 // put back into the document in memory, when it is sent to the node
-// (kernelnodeops).
+// (kernelnodeops). Zeroing the opened bytes is best effort: Go strings and
+// the runtime may keep copies (meshsecret).
 
 // errNoKEK is the refusal to save a network key without a usable
 // key-encryption key.
