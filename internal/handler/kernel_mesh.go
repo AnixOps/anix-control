@@ -408,22 +408,9 @@ func (h *MeshHandler) RemoveMember(c *gin.Context) {
 		return
 	}
 	// The custom paths that name the node go with it; the audit counts
-	// them.
-	paths := 0
-	var members []model.MeshMember
-	if err := db.WithContext(c.Request.Context()).Where("id = ?", id).Limit(1).Find(&members).Error; err != nil {
-		meshError(c, err)
-		return
-	}
-	if len(members) > 0 {
-		count, err := meshregion.MemberPaths(c.Request.Context(), db, meshregion.NodeEntry(members[0].NodeRef))
-		if err != nil {
-			meshError(c, err)
-			return
-		}
-		paths = count
-	}
-	if err := meshregion.RemoveNode(c.Request.Context(), db, id); err != nil {
+	// the ones the removal deleted.
+	paths, err := meshregion.RemoveNodeWithPaths(c.Request.Context(), db, id)
+	if err != nil {
 		meshError(c, err)
 		return
 	}

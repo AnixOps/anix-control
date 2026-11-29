@@ -513,12 +513,14 @@ func memberPathIDs(tx *gorm.DB, entry string) ([]uint, error) {
 // deleteMemberPaths deletes every path that names entry, a node removed
 // from the mesh or a device deleted: a node or device that later comes
 // back under the same identity is not given the old paths.
-func deleteMemberPaths(tx *gorm.DB, entry string) error {
+// It answers how many it deleted.
+func deleteMemberPaths(tx *gorm.DB, entry string) (int, error) {
 	ids, err := memberPathIDs(tx, entry)
 	if err != nil || len(ids) == 0 {
-		return err
+		return 0, err
 	}
-	return tx.Where("id IN ?", ids).Delete(&model.MeshPath{}).Error
+	result := tx.Where("id IN ?", ids).Delete(&model.MeshPath{})
+	return int(result.RowsAffected), result.Error
 }
 
 // MemberPaths answers how many paths name the member entry (node:<node
