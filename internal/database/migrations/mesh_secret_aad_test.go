@@ -195,14 +195,23 @@ func TestMeshSecretAADStepResealsAndConvertsHashes(t *testing.T) {
 		assert.Equal(t, [2]string{key.ConfigHashMAC(strings.Repeat("c", 64)), ""}, after.Statuses[2])
 		assert.True(t, strings.HasPrefix(after.Statuses[1][0], "h1:"))
 
-		// A second run finds nothing to do, with or without a root key.
-		for _, kek := range []string{meshsecrettest.KEK, ""} {
-			meshsecrettest.Use(t, kek)
-			require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-				return migrations.RewriteMeshSecretsAAD(ctx, tx, dialectName(db))
-			}))
-			assert.Equal(t, after, readAAD(t, db), "idempotent")
+		// A second run finds nothing to do.
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			return migrations.RewriteMeshSecretsAAD(ctx, tx, dialectName(db))
+		}))
+		assert.Equal(t, after, readAAD(t, db), "idempotent")
+		// Without the root key it cannot tell a value already in the new
+		// form from one to convert (only opening it tells), so it refuses
+		// and changes nothing.
+		meshsecrettest.Use(t, "")
+		err = db.Transaction(func(tx *gorm.DB) error {
+			return migrations.RewriteMeshSecretsAAD(ctx, tx, dialectName(db))
+		})
+		require.Error(t, err)
+		for _, plain := range []string{aadCNKey, aadEUKey, aadLegacyKey, aadOrphanKey} {
+			assert.NotContains(t, err.Error(), plain)
 		}
+		assert.Equal(t, after, readAAD(t, db), "unchanged")
 	})
 }
 

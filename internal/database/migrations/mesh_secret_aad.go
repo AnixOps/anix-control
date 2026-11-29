@@ -19,7 +19,7 @@ const meshSecretAADVersion = 62
 
 // errMeshSecretAADKEK is the refusal to convert without the root key, when
 // there is a sealed key or a stored hash to convert. It holds no key.
-var errMeshSecretAADKEK = errors.New("the sealed mesh network keys or the stored configuration hashes need converting and the root key is not available or not valid: " +
+var errMeshSecretAADKEK = errors.New("the sealed mesh network keys or the stored configuration hashes need the root key to be checked or converted, and it is not available or not valid: " +
 	"start Control with its root.key (data_dir) or module_runtime.ca_kek, then migrate again")
 
 // rewriteMeshSecretsAAD is 0062_mesh_secret_aad. Under the root key
@@ -45,9 +45,10 @@ var errMeshSecretAADKEK = errors.New("the sealed mesh network keys or the stored
 //
 // A sealed value that opens in neither form (sealed under another root key,
 // or corrupt) is kept as it is with one warning naming the row: it was held
-// before and stays held, and the panel starts. Without a value to convert it
-// needs no root key; otherwise a missing or invalid root key fails the
-// step. A second run finds nothing to do.
+// before and stays held, and the panel starts. With no sealed value and no
+// hash to convert it needs no root key; otherwise a missing or invalid root
+// key fails the step (whether a sealed value is already in the new form is
+// told only by opening it). A second run finds nothing to do.
 func rewriteMeshSecretsAAD(ctx context.Context, tx *gorm.DB, _ string) error {
 	tx = tx.WithContext(ctx)
 	var kek string
