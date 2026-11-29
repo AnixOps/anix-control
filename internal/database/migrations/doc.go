@@ -253,4 +253,7 @@
 //     networks an administrator registers for a node
 //     (v5_mesh_node_local_legacy), and the transition port setting
 //     (v5_mesh_settings.transition_port, internal/meshregion).
+//   - 0065_mesh_legacy_members: the nodes of a legacy network's delivery set
+//     that do not bridge (v5_mesh_legacy_member, internal/meshregion): node
+//     reference, virtual address, state and dates; never a key.
 package migrations

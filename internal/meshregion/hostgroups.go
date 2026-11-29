@@ -394,5 +394,15 @@ func checkGatewayStays(tx *gorm.DB, nodeRef string) error {
 	if legacy {
 		return conflict("the node bridges a legacy network; remove the bridge first")
 	}
+	// A node that gets a legacy network item as a member of its delivery set
+	// leaves it only by migrating out: moving it out of its region would drop
+	// the item.
+	members, err := deliveredMemberRows(tx, nodeRef, 0)
+	if err != nil {
+		return err
+	}
+	if len(members) > 0 {
+		return conflict("the node is a member of a legacy network's delivery set; migrate it out first")
+	}
 	return nil
 }

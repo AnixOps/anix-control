@@ -55,7 +55,7 @@
 | `external_bridge` | 外部网络桥接（R36，规范 §15.12，内核能力 `mesh_external_bridge`）：只在桥接节点所属地区的网络中出现，非桥接节点不带该节。`interface` 为节点在外部网络中的网卡名；`routes` 为管理员配置的外部地址（单个地址写作 `/32`、`/128`）与白名单内子网，面板已按规范校验；`allow` 为允许经桥接访问的来源，由面板按成员身份（节点、持有地址与静态公钥的设备、网关属于本地区的宿主组）展开为当前的虚拟地址 `/32` 与宿主组地址段，按地址排序。成员地址变更、移出地区、撤销或删除时面板立即重新下发 |
 | `takeover` | 部署层数据，由管理员在面板设置（后续阶段），仅用于第三方原程序；仓库中无默认值，为空时省略。面板不下发本方安装器的 `anixops-mesh`：Agent 在主机上发现 `/etc/systemd/system/anixops-mesh.service` 或 `/etc/init.d/anixops-mesh` 时，自行将其加入检测清单。检测只上报 `takeover_pending`；停止由部署工具在节点上执行 `anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh` 完成，Agent 绝不删除配置文件。 |
 
-旧网络项（迁移 0059，规范 §15.11.3）：担任旧网络桥接的节点，`networks` 在其归属地区的网络项之后多一项旧网络，每个旧网络一项。字段只有 `id`、`name`、`kind`、`secret`、`secure_mode`、`cipher`、`address`、`role`、`listen`、`peers`、`subnets`，不含 `native_keys`、`routing`、`dns`、`host_groups`、`external_bridge`、`region_request`：
+旧网络项（迁移 0059，规范 §15.11.3）：担任旧网络桥接的节点，以及下发集合中的成员（迁移 0065，不转发：`subnets.advertise` 为空，归属地区网络项不追加旧网网段），`networks` 在其归属地区的网络项之后多一项旧网络，每个旧网络一项。字段只有 `id`、`name`、`kind`、`secret`、`secure_mode`、`cipher`、`address`、`role`、`listen`、`peers`、`subnets`，不含 `native_keys`、`routing`、`dns`、`host_groups`、`external_bridge`、`region_request`：
 
 ```json
 {

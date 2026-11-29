@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -90,6 +90,15 @@ describe('mesh model', () => {
     // A missing or non-boolean field is unknown.
     expect(securityBadges({ status: { networks: [{ running: true }, { running: true, forward_secrecy: 'no' }] } })).toEqual([])
     expect(securityBadges({ status: { networks: [{ running: true, forward_secrecy: true }, { running: true, forward_secrecy: false }] } })).toEqual(['no_forward_secrecy'])
+  })
+
+  it('reads the batch of a legacy delivery set, one node and address per line', () => {
+    expect(parseLegacyMemberLines('proxy-3 10.126.0.20\n\n  proxy-4,\t10.126.0.21  \n')).toEqual([
+      { node_ref: 'proxy-3', address: '10.126.0.20' }, { node_ref: 'proxy-4', address: '10.126.0.21' }
+    ])
+    expect(parseLegacyMemberLines('')).toEqual([])
+    expect(parseLegacyMemberLines('proxy-3')).toBeNull()
+    expect(parseLegacyMemberLines('proxy-3 10.126.0.20 extra')).toBeNull()
   })
 
   it('recognizes the local legacy network ids', () => {

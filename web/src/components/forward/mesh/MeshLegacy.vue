@@ -66,6 +66,8 @@
 
   <MeshLocalLegacy :members="members" @changed="emit('changed')" />
 
+  <MeshLegacyMembers :network="membersFor" :members="members" @close="membersForId = null" @changed="onMembersChanged" />
+
   <UiSheet :open="Boolean(form)" size="md" :title="form?.id ? t('meshAddr.legacy.editTitle', { name: form.original }) : t('meshAddr.legacy.addTitle')" :dismissible="!saving" @update:open="value => { if (!value) form = null }">
     <form v-if="form" class="mesh-form" novalidate data-testid="mesh-legacy-form" @submit.prevent="save">
       <UiTextField v-model="form.code" size="md" :label="t('meshAddr.legacy.code')" :help="t('meshAddr.legacy.codeHelp')" :disabled="Boolean(form.id)" required :error="form.errors.code" placeholder="old" />
@@ -104,11 +106,12 @@
 // and kept sealed; only the bridge nodes chosen here are given it. An empty
 // key on an edit leaves it unchanged, and no answer ever carries it.
 import { computed, onMounted, ref } from 'vue'
-import { Link2, Pencil, Plus, Trash2, Unlink } from '@lucide/vue'
+import { Link2, Pencil, Plus, Trash2, Unlink, Users } from '@lucide/vue'
 import { UiBadge, UiButton, UiDataTable, UiPasswordField, UiSection, UiSelect, UiSheet, UiSwitch, UiTextarea, UiTextField, useConfirm, useToast } from '@/ui'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { addKernelMeshLegacyBridge, deleteKernelMeshLegacyNetwork, listKernelMeshLegacyNetworks, removeKernelMeshLegacyBridge, saveKernelMeshLegacyNetwork } from '@/api/kernel'
 import { meshErrorMessage } from '../meshModel'
+import MeshLegacyMembers from './MeshLegacyMembers.vue'
 import MeshLocalLegacy from './MeshLocalLegacy.vue'
 
 const props = defineProps({
@@ -130,6 +133,9 @@ const networks = ref(null)
 const loadError = ref(null)
 const form = ref(null)
 const bridgeForm = ref(null)
+// The legacy network whose delivery set the members sheet shows (its id; the row is read again after a reload).
+const membersForId = ref(null)
+const membersFor = computed(() => (membersForId.value === null ? null : networks.value?.find(network => network.id === membersForId.value) || null))
 const saving = ref(false)
 const saveError = ref('')
 
@@ -206,6 +212,11 @@ function openNetwork(network) {
     peers: (network?.peers || []).join('\n'),
     errors: {}
   }
+}
+
+async function onMembersChanged() {
+  await load()
+  emit('changed')
 }
 
 function openBridge(network) {
@@ -291,6 +302,7 @@ function actions(row) {
   return [
     { key: 'edit', label: t('meshAddr.legacy.edit'), icon: Pencil, onSelect: () => openNetwork(row) },
     { key: 'bridge', label: t('meshAddr.legacy.addBridge'), icon: Link2, onSelect: () => openBridge(row) },
+    { key: 'members', label: t('meshAddr.legacy.members.open'), icon: Users, onSelect: () => { membersForId.value = row.id } },
     ...(row.bridges || []).map(bridge => ({
       key: `remove-${bridge.id}`,
       label: t('meshAddr.legacy.removeBridge', { name: bridge.node_name || bridge.node_ref }),

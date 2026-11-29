@@ -84,6 +84,14 @@ func meshError(c *gin.Context, err error) {
 		kernelError(c, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, meshregion.ErrConflict):
 		kernelError(c, http.StatusConflict, "mesh_conflict", err.Error())
+	case errors.Is(err, meshregion.ErrBridgeCannotMigrate):
+		kernelError(c, http.StatusBadRequest, "legacy_bridge_cannot_migrate", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateRegionNotRunning):
+		kernelError(c, http.StatusConflict, "legacy_migrate_region_not_running", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateNeedsKeep):
+		kernelError(c, http.StatusConflict, "legacy_migrate_needs_keep", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateNameAmbiguous):
+		kernelError(c, http.StatusConflict, "legacy_migrate_name_ambiguous", err.Error())
 	case errors.Is(err, meshregion.ErrFull):
 		kernelError(c, http.StatusConflict, "segment_full", err.Error())
 	case errors.Is(err, meshregion.ErrPoolFull):

@@ -172,6 +172,21 @@ export function nameSuffixProblem(raw) {
   return ''
 }
 
+// parseLegacyMemberLines reads the batch of a legacy network's delivery set:
+// one node per line, "<node ref> <address>" with spaces, a comma or a tab
+// between. Empty lines are skipped. It answers [{ node_ref, address }], or
+// null when a line does not have exactly the two parts.
+export function parseLegacyMemberLines(text) {
+  const entries = []
+  for (const line of String(text ?? '').split('\n')) {
+    if (!line.trim()) continue
+    const parts = line.trim().split(/[\s,]+/).filter(Boolean)
+    if (parts.length !== 2) return null
+    entries.push({ node_ref: parts[0], address: parts[1] })
+  }
+  return entries
+}
+
 export function meshErrorMessage(error) {
   const answer = error?.response?.data
   return answer?.error?.message || answer?.message || error?.message || String(error)

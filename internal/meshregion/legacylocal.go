@@ -161,7 +161,7 @@ func localLegacy(payload string, delivered map[string]bool) (items []LocalLegacy
 
 // deliveredIDs answers, by node, the ids of the networks the panel
 // delivers to it: the codes of its enabled regions and the codes of the
-// legacy networks it bridges, which are delivered only while the node's home
+// legacy networks it bridges or is a delivered member of, which are delivered only while the node's home
 // region is enabled (as NodeMember does).
 func deliveredIDs(db *gorm.DB, members []model.MeshMember, regions []model.MeshRegion) (map[string]map[string]bool, error) {
 	answer := map[string]map[string]bool{}
@@ -201,6 +201,15 @@ func deliveredIDs(db *gorm.DB, members []model.MeshMember, regions []model.MeshR
 	for _, bridge := range bridges {
 		if homeEnabled[bridge.NodeRef] {
 			add(bridge.NodeRef, legacyCodes[bridge.LegacyNetworkID])
+		}
+	}
+	delivering, err := deliveredMemberRows(db, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range delivering {
+		if homeEnabled[row.NodeRef] {
+			add(row.NodeRef, legacyCodes[row.LegacyID])
 		}
 	}
 	return answer, nil

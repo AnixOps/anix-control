@@ -233,3 +233,117 @@ func TestMeshLocalLegacyAPI(t *testing.T) {
 		assert.Contains(t, entry.Content, "Old Net")
 	}
 }
+
+// The delivery set of a legacy network: adding nodes with their address, the
+// migration out with its own error codes, and the operation log (no key in
+// any of it).
+func TestMeshLegacyMembersAPI(t *testing.T) {
+	const secret = "legacy-key-do-not-leak"
+	before := config.Get()
+	cfg := &config.Config{}
+	cfg.ModuleRuntime.CAKEK = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32))
+	config.Set(cfg)
+	t.Cleanup(func() {
+		if before != nil {
+			config.Set(before)
+		}
+	})
+	env := newDiagnosticsEnv(t)
+	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
+	require.NoError(t, env.db.Create(&[]model.ForwardNode{
+		{ID: 6, Name: "relay-6", Host: "192.0.2.6", Port: 22, Enabled: true},
+		{ID: 7, Name: "relay-7", Host: "192.0.2.7", Port: 22, Enabled: true},
+	}).Error)
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(7)); c.Set("email", "root@example.com") })
+	router.POST("/mesh/regions", handler.CreateRegion)
+	router.POST("/mesh/regions/:id/members", handler.AddMember)
+	router.POST("/mesh/legacy-networks", handler.CreateMeshLegacyNetwork)
+	router.POST("/mesh/legacy-networks/:legacy_id/bridges", handler.AddMeshLegacyBridge)
+	router.GET("/mesh/legacy/:legacy_id/members", handler.ListMeshLegacyMembers)
+	router.POST("/mesh/legacy/:legacy_id/members", handler.AddMeshLegacyMembers)
+	router.POST("/mesh/legacy/:legacy_id/members/migrate-out", handler.MigrateOutMeshLegacyMembers)
+
+	features.SetVersion("5.0.13")
+	assert.Equal(t, "feature_disabled", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/legacy/1/members", "")))
+	features.SetVersion("5.0.13.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+
+	response := serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var region model.MeshRegion
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &region))
+	for _, node := range []string{"forward-5", "forward-6", "forward-7"} {
+		response = serveJSON(router, http.MethodPost, "/mesh/regions/"+strconv.FormatUint(uint64(region.ID), 10)+"/members", `{"node":"`+node+`"}`)
+		require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	}
+	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"old","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11011,"cidr":"10.126.0.0/16"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var network meshregion.LegacyNetworkView
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &network))
+	base := "/mesh/legacy/" + strconv.FormatUint(uint64(network.ID), 10)
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-5", Payload: `{"platform":"linux","networks":[]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks/"+strconv.FormatUint(uint64(network.ID), 10)+"/bridges", `{"node":"forward-5","address":"10.126.0.5"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+
+	// Adding: one node with its address, or several; a bridge, a bad address and
+	// a bad body are refused.
+	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":"forward-5","address":"10.126.0.9"}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":"forward-6","address":"10.127.0.9"}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/members", `{}`)))
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodPost, "/mesh/legacy/99/members", `{"node_ref":"forward-6","address":"10.126.0.9"}`)))
+	response = serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":"forward-6","address":"10.126.0.9"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), secret)
+	response = serveJSON(router, http.MethodPost, base+"/members", `{"members":[{"node_ref":"forward-7","address":"10.126.0.10"}]}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	response = serveJSON(router, http.MethodGet, base+"/members", "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), secret)
+	var listed []meshregion.LegacyMemberView
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &listed))
+	require.Len(t, listed, 2)
+	assert.Equal(t, "forward-6", listed[0].NodeRef)
+	assert.Equal(t, meshregion.MemberActive, listed[0].State)
+	assert.Equal(t, "10.126.0.9", listed[0].Address)
+	assert.Equal(t, "cn", listed[0].RegionCode)
+
+	// Migrating out: a bridge is a 400 of its own, the region network must run
+	// in a fresh report, a node that is no member is not found.
+	migrate := base + "/members/migrate-out"
+	response = serveJSON(router, http.MethodPost, migrate, `{"node_ref":"forward-5"}`)
+	assert.Equal(t, http.StatusBadRequest, response.Code)
+	assert.Equal(t, "legacy_bridge_cannot_migrate", errorCode(t, response))
+	response = serveJSON(router, http.MethodPost, migrate, `{"node_ref":"forward-6"}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_migrate_region_not_running", errorCode(t, response))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, migrate, `{}`)))
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-6", Payload: `{"networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	response = serveJSON(router, http.MethodPost, migrate, `{"node_refs":["forward-6"]}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var results []meshregion.LegacyMigrateResult
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &results))
+	require.Len(t, results, 1)
+	assert.Equal(t, meshregion.MemberMigratingOut, results[0].Member.State)
+	assert.False(t, results[0].Replacing)
+
+	// A local network of the name without mesh_legacy_keep cannot be replaced.
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-7", Payload: `{"features":["mesh_region_probe"],"networks":[{"id":"cn","running":true},{"id":"legacy-local","name":"Old","running":true}]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	response = serveJSON(router, http.MethodPost, migrate, `{"node_ref":"forward-7"}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_migrate_needs_keep", errorCode(t, response))
+	assert.NotContains(t, response.Body.String(), secret)
+
+	var logs []model.OperationLog
+	require.NoError(t, env.db.Where("module = ? AND action LIKE ?", "mesh", "mesh_legacy_member_%").Order("id").Find(&logs).Error)
+	actions := make([]string, len(logs))
+	for i, entry := range logs {
+		actions[i] = entry.Action
+		assert.NotContains(t, entry.Content, secret)
+		assert.NotContains(t, entry.Content, "secret")
+	}
+	assert.Equal(t, []string{"mesh_legacy_member_add", "mesh_legacy_member_add", "mesh_legacy_member_migrate_out"}, actions)
+}
