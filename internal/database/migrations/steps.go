@@ -73,6 +73,7 @@ var goSteps = map[int]func(ctx context.Context, tx *gorm.DB, dialect string) err
 	tablePrefixVersion:       renameTablePrefixObjects, // 0040_table_prefix
 	ss2022ServerKeysVersion:  storeSS2022ServerKeys,    // 0041_ss2022_server_keys
 	meshSecretSealingVersion: sealMeshSecrets,          // 0061_mesh_secret_sealing
+	meshSecretAADVersion:     rewriteMeshSecretsAAD,    // 0062_mesh_secret_aad
 }
 
 // minProgramVersions are the MinProgramVersion of steps, by version.

@@ -363,3 +363,20 @@ func TestCreateExclusiveKeepsTheFirstKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, entries, 1, "no temporary file is left behind")
 }
+
+// The stored form of a reported configuration hash: "h1:" and 64 hex
+// characters, the same for the same input under one key, another under
+// another key or for another input, and never the input itself.
+func TestConfigHashMAC(t *testing.T) {
+	key := vectorKey(t)
+	reported := strings.Repeat("ab", 32)
+	mac := key.ConfigHashMAC(reported)
+	assert.True(t, strings.HasPrefix(mac, ConfigHashPrefix))
+	assert.Len(t, mac, len(ConfigHashPrefix)+64)
+	assert.NotContains(t, mac, reported)
+	assert.Equal(t, mac, key.ConfigHashMAC(reported))
+	assert.NotEqual(t, mac, key.ConfigHashMAC(strings.Repeat("cd", 32)))
+	other, err := FromBytes(make([]byte, Size))
+	require.NoError(t, err)
+	assert.NotEqual(t, mac, other.ConfigHashMAC(reported))
+}

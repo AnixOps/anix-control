@@ -1,8 +1,10 @@
 package kernelnodeops
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
+	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -57,15 +60,126 @@ func documentHash(document string) string {
 // WireHash is the hash of the document row is delivered as (DeliveredDocument):
 // what the snapshot carries and what the Agent reports back. The stored hash
 // covers the reference form; the two are equal when the document holds no
-// reference. It is computed from the stored row each time, so that the
-// delivered document, which holds keys, is never stored; it is not a secret
-// (a SHA-256 over a document holding a random 256-bit key does not reveal it).
+// reference. It is computed from the stored row, which opens the sealed
+// keys, so the answer is kept in memory per stored row (wireHashes: the
+// row's id, revision and stored hash, and the root key's version; the hash
+// alone, never a document), and a verdict or a list does not open the keys
+// again. The delivered document is never stored. The hash is not stored
+// either, as the Agent reported it: see StoredHash.
 func WireHash(row model.KernelNodeDesiredConfig) (string, error) {
+	cacheKey := wireHashKeyOf(row)
+	if hash, ok := wireHashes.get(cacheKey); ok {
+		return hash, nil
+	}
 	document, err := DeliveredDocument(row.ConfigJSON)
 	if err != nil {
 		return "", fmt.Errorf("desired configuration revision %d: %w", row.Revision, err)
 	}
-	return documentHash(document), nil
+	hash := documentHash(document)
+	wireHashes.put(cacheKey, hash)
+	return hash, nil
+}
+
+// StoredHash is the form in which a configuration hash an Agent reported is
+// stored (v4_kernel_node_config_status.reported_hash and applied_hash):
+// "h1:" and the HMAC-SHA256 of it under the key derived from the root key
+// (rootkey.Key.ConfigHashMAC). The reported hash is the SHA-256 of a
+// document that holds network keys; stored as it is, it would let a reader
+// of the database guess a weak key offline. It answers an error without a
+// usable root key, and the caller then stores no hash at all.
+func StoredHash(reported string) (string, error) {
+	key, err := rootkey.ParseKEK(meshsecret.KEK())
+	if err != nil {
+		return "", errors.New("the configuration hash cannot be stored: no usable root key")
+	}
+	return key.ConfigHashMAC(reported), nil
+}
+
+// StoredHashMatches tells whether stored, a value of the reported_hash or
+// applied_hash columns, is the stored form of the hash row is delivered
+// with: the MAC of the wire hash (WireHash) equals it. A value that is not
+// an "h1:" value (empty, or one a migration did not convert) never matches,
+// and neither does a row whose document cannot be delivered.
+func StoredHashMatches(row model.KernelNodeDesiredConfig, stored string) bool {
+	if !strings.HasPrefix(stored, rootkey.ConfigHashPrefix) {
+		return false
+	}
+	wire, err := WireHash(row)
+	if err != nil {
+		return false
+	}
+	want, err := StoredHash(wire)
+	if err != nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(want), []byte(stored)) == 1
+}
+
+// wireHashKey names a stored desired configuration for the cache of its wire
+// hash: the row's id, revision and stored hash, the SHA-256 of its document
+// (a row edited without its hash is another key) and the root key's version
+// (another root key opens other keys).
+type wireHashKey struct {
+	id       uint64
+	revision uint64
+	stored   string
+	document [sha256.Size]byte
+	kekID    string
+}
+
+func wireHashKeyOf(row model.KernelNodeDesiredConfig) wireHashKey {
+	key := wireHashKey{id: row.ID, revision: row.Revision, stored: row.ConfigHash, document: sha256.Sum256([]byte(row.ConfigJSON))}
+	if kek, err := rootkey.ParseKEK(meshsecret.KEK()); err == nil {
+		key.kekID = kek.KEKID()
+	}
+	return key
+}
+
+// hashCache is a least-recently-used cache of wire hashes. It holds hashes
+// only, never a document or a key.
+type hashCache struct {
+	mu      sync.Mutex
+	limit   int
+	order   *list.List
+	entries map[wireHashKey]*list.Element
+}
+
+type hashCacheEntry struct {
+	key  wireHashKey
+	hash string
+}
+
+// wireHashesLimit bounds the rows whose wire hash is kept: a node has one
+// desired configuration, and a panel has a few thousand nodes.
+const wireHashesLimit = 4096
+
+var wireHashes = &hashCache{limit: wireHashesLimit, order: list.New(), entries: map[wireHashKey]*list.Element{}}
+
+func (c *hashCache) get(key wireHashKey) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	element, ok := c.entries[key]
+	if !ok {
+		return "", false
+	}
+	c.order.MoveToFront(element)
+	return element.Value.(*hashCacheEntry).hash, true
+}
+
+func (c *hashCache) put(key wireHashKey, hash string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if element, ok := c.entries[key]; ok {
+		element.Value.(*hashCacheEntry).hash = hash
+		c.order.MoveToFront(element)
+		return
+	}
+	c.entries[key] = c.order.PushFront(&hashCacheEntry{key: key, hash: hash})
+	for c.order.Len() > c.limit {
+		oldest := c.order.Back()
+		c.order.Remove(oldest)
+		delete(c.entries, oldest.Value.(*hashCacheEntry).key)
+	}
 }
 
 // ErrKeyUnavailable reports a stored document that cannot be delivered
@@ -129,7 +243,9 @@ const maxConfigStatusError = 1024
 // the desired revision and hash, stale when it names an older revision,
 // mismatch otherwise (the desired revision with another hash, a revision
 // the kernel never stored, or no desired configuration). The hash is
-// compared with the wire hash (WireHash), not the stored one.
+// compared with the wire hash (WireHash), not the stored one. The hash the
+// agent sent is compared as it came; what is recorded is its MAC
+// (RecordConfigStatus).
 func ConfigVerdict(desired model.KernelNodeDesiredConfig, found bool, status *agentv1pb.ConfigStatus) string {
 	if !found {
 		return model.ConfigVerdictMismatch
@@ -178,7 +294,13 @@ func RecordConfigStatus(ctx context.Context, db *gorm.DB, node agentcontrol.Agen
 	now = now.UTC()
 	reportedError := truncateUTF8(status.GetError(), maxConfigStatusError)
 	reportedErrorCode := ConfigStatusErrorCode(status)
-	reportedHash := truncateUTF8(status.GetConfigHash(), 64)
+	// The hash is stored as a MAC of it (StoredHash), never as reported;
+	// without a usable root key none is stored.
+	reportedHash, hashErr := StoredHash(truncateUTF8(status.GetConfigHash(), 64))
+	if hashErr != nil {
+		slog.Warn("agent config: the reported configuration hash is not stored", "node", node.String(), "error", hashErr)
+		reportedHash = ""
+	}
 	row := model.KernelNodeConfigStatus{
 		NodeKind: node.Kind, NodeID: uint64(node.ID), SessionID: truncateUTF8(sessionID, 64),
 		ReportedRevision: status.GetConfigRevision(), ReportedHash: reportedHash, ReportedApplied: status.GetApplied(),
@@ -239,11 +361,7 @@ func appliedDesired(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNod
 	if err != nil || !found {
 		return false, err
 	}
-	wire, err := WireHash(row)
-	if err != nil {
-		return false, nil
-	}
-	return status.AppliedRevision == row.Revision && status.AppliedHash == wire, nil
+	return status.AppliedRevision == row.Revision && StoredHashMatches(row, status.AppliedHash), nil
 }
 
 func truncateUTF8(text string, limit int) string {

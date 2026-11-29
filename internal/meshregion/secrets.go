@@ -10,11 +10,12 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 )
 
-// The network keys are sealed (internal/meshsecret, migration 0061): a
-// region's under rootkey.LabelMeshRegionSecret with the additional data
-// "region:<row id>" (the code can change, the id does not), a legacy
+// The network keys are sealed (internal/meshsecret, migrations 0061 and
+// 0062): a region's under rootkey.LabelMeshRegionSecret with the additional
+// data "region:<row id>" (the code can change, the id does not), a legacy
 // network's under rootkey.LabelMeshLegacySecret with "legacy:<code>" (the
-// code never changes). The key-encryption key is the root key
+// code never changes); meshsecret adds the format version and the kek_id to
+// the additional data (meshsecret.AssociatedData). The key-encryption key is the root key
 // (module_runtime.ca_kek, meshsecret.KEK). A key is never written to a log,
 // an audit record, an error message or a stored desired configuration: that
 // holds a reference to the sealed key (meshsecret.Reference), and the key is
@@ -90,8 +91,8 @@ func sealLegacySecret(code, secret string) (string, error) {
 	return sealWithLabel(rootkey.LabelMeshLegacySecret, "legacy:"+code, secret)
 }
 
-// openLegacySecret opens a sealed network key (the form of 0059, without a
-// prefix, opens too). Its error never holds the key or the sealed text.
+// openLegacySecret opens a sealed network key (only the current sealed form
+// opens). Its error never holds the key or the sealed text.
 func openLegacySecret(code, sealedValue string) (string, error) {
 	secret, err := meshsecret.Open(rootkey.LabelMeshLegacySecret, "legacy:"+code, sealedValue)
 	if err != nil {

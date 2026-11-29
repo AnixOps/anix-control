@@ -35,6 +35,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -91,6 +92,9 @@ const (
 	// identifier (Key.KEKID): sealed values name the root key they were
 	// sealed under without revealing anything about it.
 	LabelKEKID = "anixops kek id v1"
+	// LabelConfigHashMAC derives the key of the MAC under which the
+	// configuration hashes an Agent reports are stored (Key.ConfigHashMAC).
+	LabelConfigHashMAC = "anixops config hash mac v1"
 )
 
 const (
@@ -169,6 +173,24 @@ func (k Key) Fingerprint() string {
 // corrupt one, and reveals nothing about the key.
 func (k Key) KEKID() string {
 	return hex.EncodeToString(k.Derive(LabelKEKID)[:8])
+}
+
+// ConfigHashPrefix starts a stored configuration hash (ConfigHashMAC).
+const ConfigHashPrefix = "h1:"
+
+// ConfigHashMAC is the form in which a configuration hash an Agent reported
+// is stored: "h1:" and the hex HMAC-SHA256 of reported under the key derived
+// with LabelConfigHashMAC (67 characters). The reported hash is the SHA-256
+// of a document that may hold a network key; stored raw it would let a
+// reader of the database guess a weak key offline. Equal inputs give equal
+// outputs under one root key, so a stored hash is compared with the MAC of
+// the freshly computed hash.
+func (k Key) ConfigHashMAC(reported string) string {
+	derived := k.Derive(LabelConfigHashMAC)
+	defer clear(derived)
+	mac := hmac.New(sha256.New, derived)
+	mac.Write([]byte(reported))
+	return ConfigHashPrefix + hex.EncodeToString(mac.Sum(nil))
 }
 
 // Generate returns a new random root key.

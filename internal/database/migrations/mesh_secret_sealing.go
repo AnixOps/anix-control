@@ -112,7 +112,7 @@ func sealMeshSecrets(ctx context.Context, tx *gorm.DB, _ string) error {
 				return err
 			}
 			aad := "legacy:" + network.Code
-			plain, err := meshsecret.OpenWith(key, rootkey.LabelMeshLegacySecret, aad, network.SecretSealed)
+			plain, err := meshsecret.OpenUnprefixed(key, aad, network.SecretSealed)
 			if err != nil {
 				return fmt.Errorf("legacy network %s: the network key does not open under the root key: %w", network.Code, err)
 			}

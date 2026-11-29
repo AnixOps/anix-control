@@ -1,0 +1,6 @@
+-- 0062_mesh_secret_aad (SQLite): the sealed mesh network keys are sealed
+-- again with additional data that covers the format version and the root
+-- key's version, and the configuration hashes an Agent reported are stored
+-- as a MAC of the hash instead of the hash. The Go step does both. SQLite
+-- does not enforce the length of the two hash columns, which now hold 67
+-- characters ("h1:" and 64 hex).

@@ -21,6 +21,7 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/chacha20poly1305"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -136,8 +137,10 @@ func TestCorruptValuesAreRefused(t *testing.T) {
 }
 
 // The legacy network keys of migration 0059 are unprefixed AES-256-GCM
-// under the legacy label: they still open, and no other label has the form.
-func TestLegacyUnprefixedValueStillOpens(t *testing.T) {
+// under the legacy label. The runtime refuses the form (migration 0061
+// wrote every such value again); OpenUnprefixed, for that migration, still
+// reads it.
+func TestUnprefixedValueFailsAtRuntime(t *testing.T) {
 	meshsecrettest.Use(t)
 	key := keyOf(t, meshsecrettest.KEK)
 	derived := key.Derive(rootkey.LabelMeshLegacySecret)
@@ -151,13 +154,76 @@ func TestLegacyUnprefixedValueStillOpens(t *testing.T) {
 	old := base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), []byte("legacy:old")))
 
 	assert.False(t, meshsecret.IsSealed(old))
-	opened, err := meshsecret.Open(rootkey.LabelMeshLegacySecret, "legacy:old", old)
+	_, err = meshsecret.Open(rootkey.LabelMeshLegacySecret, "legacy:old", old)
+	require.ErrorIs(t, err, meshsecret.ErrCorrupt)
+	require.ErrorIs(t, meshsecret.Check(rootkey.LabelMeshLegacySecret, "legacy:old", old), meshsecret.ErrCorrupt)
+	_, err = meshsecret.OpenWith(meshsecrettest.KEK, rootkey.LabelMeshLegacySecret, "legacy:old", old)
+	require.ErrorIs(t, err, meshsecret.ErrCorrupt)
+	assert.NotContains(t, err.Error(), plain)
+
+	opened, err := meshsecret.OpenUnprefixed(meshsecrettest.KEK, "legacy:old", old)
+	require.NoError(t, err, "only the migration's reader opens it")
+	assert.Equal(t, plain, opened)
+	_, err = meshsecret.OpenUnprefixed(meshsecrettest.KEK, "legacy:other", old)
+	require.ErrorIs(t, err, meshsecret.ErrUnseal)
+}
+
+// The additional data covers the format version and the root key's version
+// (kek_id): a value whose ciphertext is intact but was sealed for another
+// version, another kek_id, or without them does not open, and it is
+// ErrUnseal, not just the parse layer's ErrOtherKEK.
+func TestAdditionalDataCoversVersionAndKEKID(t *testing.T) {
+	meshsecrettest.Use(t)
+	key := keyOf(t, meshsecrettest.KEK)
+	kekID := key.KEKID()
+	assert.Equal(t, "v1|"+kekID+"|region:12", meshsecret.AssociatedData(kekID, "region:12"))
+
+	// sealWith seals plain with exactly the additional data data, in the
+	// "v1:<kek_id>:" form.
+	sealWith := func(data string) string {
+		derived := key.Derive(rootkey.LabelMeshRegionSecret)
+		aead, err := chacha20poly1305.NewX(derived)
+		require.NoError(t, err)
+		nonce := make([]byte, aead.NonceSize())
+		_, err = rand.Read(nonce)
+		require.NoError(t, err)
+		return "v1:" + kekID + ":" + base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), []byte(data)))
+	}
+	good := sealWith("v1|" + kekID + "|region:12")
+	opened, err := meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:12", good)
+	require.NoError(t, err, "the helper seals as Seal does")
+	assert.Equal(t, plain, opened)
+
+	for name, value := range map[string]string{
+		"another version":    sealWith("v2|" + kekID + "|region:12"),
+		"another kek_id":     sealWith("v1|" + strings.Repeat("0", len(kekID)) + "|region:12"),
+		"no version":         sealWith(kekID + "|region:12"),
+		"the old data alone": sealWith("region:12"),
+		"old release value":  meshsecrettest.SealOldAAD(t, meshsecrettest.KEK, rootkey.LabelMeshRegionSecret, "region:12", plain),
+	} {
+		_, err := meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:12", value)
+		require.ErrorIs(t, err, meshsecret.ErrUnseal, name)
+		require.ErrorIs(t, meshsecret.Check(rootkey.LabelMeshRegionSecret, "region:12", value), meshsecret.ErrUnseal, name)
+		assert.NotContains(t, err.Error(), plain, name)
+	}
+
+	// Seal's own value has the version and the kek_id in its data: it does
+	// not open when the text says another kek_id and the data is rebuilt
+	// for it, nor when the version prefix changes.
+	sealed, err := meshsecret.Seal(rootkey.LabelMeshRegionSecret, "region:12", plain)
+	require.NoError(t, err)
+	_, err = meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:12", strings.Replace(sealed, "v1:", "v2:", 1))
+	require.Error(t, err, "a changed version prefix")
+	_, err = meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:12", strings.Replace(sealed, ":"+kekID+":", ":"+strings.Repeat("0", len(kekID))+":", 1))
+	require.Error(t, err, "a changed kek_id")
+
+	// The migration's reader opens the old form, and only that form.
+	old := meshsecrettest.SealOldAAD(t, meshsecrettest.KEK, rootkey.LabelMeshRegionSecret, "region:12", plain)
+	opened, err = meshsecret.OpenOldAAD(meshsecrettest.KEK, rootkey.LabelMeshRegionSecret, "region:12", old)
 	require.NoError(t, err)
 	assert.Equal(t, plain, opened)
-	_, err = meshsecret.Open(rootkey.LabelMeshLegacySecret, "legacy:other", old)
+	_, err = meshsecret.OpenOldAAD(meshsecrettest.KEK, rootkey.LabelMeshRegionSecret, "region:12", sealed)
 	require.ErrorIs(t, err, meshsecret.ErrUnseal)
-	_, err = meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:1", old)
-	require.ErrorIs(t, err, meshsecret.ErrCorrupt)
 }
 
 func TestReference(t *testing.T) {

@@ -154,6 +154,28 @@ func TestDesiredConfigNeverStoresMeshKeys(t *testing.T) {
 		for _, key := range []string{regionKey, meshLegacyKey} {
 			assert.NotContains(t, fmt.Sprint(columns), key)
 		}
+		// The columns hold the MAC of the wire hash, never the hash an Agent
+		// reported: a hash of a document with the keys cannot be guessed
+		// offline from them.
+		stored, found, err := LoadConfigStatus(context.Background(), db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.NotContains(t, fmt.Sprint(columns), wire)
+		assert.True(t, strings.HasPrefix(stored.ReportedHash, "h1:"), stored.ReportedHash)
+		assert.True(t, strings.HasPrefix(stored.AppliedHash, "h1:"), stored.AppliedHash)
+		assert.True(t, StoredHashMatches(row, stored.AppliedHash))
+		assert.False(t, StoredHashMatches(row, wire), "the raw wire hash is not a stored hash")
+		assert.False(t, StoredHashMatches(row, row.ConfigHash))
+		// The wire hash is kept in memory per row; the answer is the same,
+		// and a row whose key no longer opens is not answered from it.
+		again, err := WireHash(row)
+		require.NoError(t, err)
+		assert.Equal(t, wire, again)
+		meshsecrettest.Use(t, meshsecrettest.Other)
+		_, err = WireHash(row)
+		require.ErrorIs(t, err, ErrKeyUnavailable, "another root key: not the cached hash")
+		assert.False(t, StoredHashMatches(row, stored.AppliedHash))
+		meshsecrettest.Use(t)
 		var rowsText string
 		require.NoError(t, db.Raw("SELECT config_json FROM v4_kernel_node_desired_config").Scan(&rowsText).Error)
 		assert.NotContains(t, rowsText, regionKey)
