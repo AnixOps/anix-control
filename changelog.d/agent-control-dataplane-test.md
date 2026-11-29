@@ -1,3 +1,3 @@
 ### Fixed
 
-- Agent Control now registers a session before it sends the HelloAck, so an Agent that received its ack is already reachable for operations (this also stops TestAgentControlServerAdvertisesTheDataPlane from failing at random); this is a product fix.
+- TestAgentControlServerAdvertisesTheDataPlane and the other Agent Control tests that read the manager right after the HelloAck no longer fail at random: they now wait for the session, which the server registers just after the ack by design (test-only fix, no product change).

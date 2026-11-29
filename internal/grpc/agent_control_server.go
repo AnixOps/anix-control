@@ -649,25 +649,10 @@ func (m *AgentControlManager) removeDesiredLocked(nodeID uint32, operationID str
 }
 
 func (m *AgentControlManager) registerAndReplay(connection *AgentControlConnection) error {
-	return m.registerAckAndReplay(connection, nil)
-}
-
-// registerAckAndReplay publishes the connection, then sends the HelloAck (when
-// given), then replays the desired operations, all under sendMu. The Agent
-// therefore never holds a HelloAck for a session the manager does not know,
-// the ack is still the first message on the stream, and a dispatcher that
-// finds the connection waits on sendMu until the replay is done.
-func (m *AgentControlManager) registerAckAndReplay(connection *AgentControlConnection, ack *agentv1pb.ControlToAgent) error {
 	connection.sendMu.Lock()
 	defer connection.sendMu.Unlock()
 
 	m.register(connection)
-	if ack != nil {
-		if err := connection.send(ack); err != nil {
-			m.unregister(connection)
-			return err
-		}
-	}
 	if err := m.replayDesiredLocked(connection); err != nil {
 		m.unregister(connection)
 		return err
@@ -974,7 +959,7 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 	s.recordForwardHello(stream.Context(), connection, agentNode, hello)
 	s.recordNetworkHello(stream.Context(), connection, agentNode, hello)
 
-	helloAckMessage := &agentv1pb.ControlToAgent{
+	if err := connection.send(&agentv1pb.ControlToAgent{
 		RequestId:    first.RequestId,
 		NodeId:       nodeID,
 		Revision:     desiredRevision,
@@ -988,10 +973,10 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 				ServerCapabilities:       cloneCapabilities(connection.ServerCapabilities),
 			},
 		},
+	}); err != nil {
+		return err
 	}
-	// Registered before the Agent can see its HelloAck, so an Agent that got
-	// its ack is reachable for operations.
-	if err := manager.registerAckAndReplay(connection, helloAckMessage); err != nil {
+	if err := manager.registerAndReplay(connection); err != nil {
 		return err
 	}
 	defer manager.unregister(connection)
