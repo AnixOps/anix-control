@@ -114,6 +114,12 @@ func TestAgentCertificateLifetimeAdministration(t *testing.T) {
 		c.Set("email", "admin@example.com")
 	})
 	router.PUT("/certificate-lifetime", (&AgentPKIHandler{db: func() *gorm.DB { return db }}).SetCertificateLifetime)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{ID: 7, Email: "admin@example.com", Token: "t7", UUID: "u7", IsAdmin: 1}).Error)
+	require.NoError(t, db.Create(&model.User{ID: 8, Email: "staff@example.com", Token: "t8", UUID: "u8", IsAdmin: 1, IsStaff: 1}).Error)
+	staff := gin.New()
+	staff.Use(func(c *gin.Context) { c.Set("user_id", uint(8)) })
+	staff.PUT("/certificate-lifetime", (&AgentPKIHandler{db: func() *gorm.DB { return db }}).SetCertificateLifetime)
 	nodeName := "proxy-" + strconv.FormatUint(uint64(node.ID), 10)
 
 	for body, code := range map[string]int{
@@ -127,6 +133,7 @@ func TestAgentCertificateLifetimeAdministration(t *testing.T) {
 	} {
 		assert.Equal(t, code, serveModuleRequest(router, http.MethodPut, "/certificate-lifetime", body).Code, body)
 	}
+	assert.Equal(t, http.StatusForbidden, serveModuleRequest(staff, http.MethodPut, "/certificate-lifetime", `{"node":"`+nodeName+`","days":60}`).Code, "not a super administrator")
 	assert.Equal(t, http.StatusOK, serveModuleRequest(router, http.MethodPut, "/certificate-lifetime", `{"node":"`+nodeName+`","days":45}`).Code)
 	var stored model.Node
 	require.NoError(t, db.First(&stored, node.ID).Error)

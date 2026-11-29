@@ -222,10 +222,21 @@ type setAgentCertificateLifetimeRequest struct {
 
 // SetCertificateLifetime gives a node's Agent certificates a longer
 // lifetime (7 to 90 days) for machines that are expected to be offline for
-// long periods. Any administrator; it takes effect at the node's next
+// long periods. Super administrators only, like the credential rotation (a
+// longer lifetime is as sensitive); it takes effect at the node's next
 // enrollment or renewal and is audited as agent_certificate_lifetime_set
 // (written by agentpki). Forward link certificates keep their lifetime.
 func (h *AgentPKIHandler) SetCertificateLifetime(c *gin.Context) {
+	db := h.database()
+	ok, err := service.IsSuperAdmin(db, kernelActorID(c))
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
+	if !ok {
+		kernelError(c, http.StatusForbidden, "super_admin_required", "only a super administrator may change a node's certificate lifetime")
+		return
+	}
 	var request setAgentCertificateLifetimeRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
 		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
@@ -236,14 +247,13 @@ func (h *AgentPKIHandler) SetCertificateLifetime(c *gin.Context) {
 		kernelError(c, http.StatusBadRequest, "invalid_request", "node must be proxy-<id> or forward-<id>")
 		return
 	}
-	if request.Days < agentpki.MinCertificateDays || request.Days > agentpki.MaxCertificateDays {
-		kernelError(c, http.StatusBadRequest, "invalid_request", "days must be between 7 and 90")
-		return
-	}
-	err = agentpki.SetCertificateDays(c.Request.Context(), h.database(), agentpki.LifetimeRequest{
+	err = agentpki.SetCertificateDays(c.Request.Context(), db, agentpki.LifetimeRequest{
 		Node: node, Days: request.Days, CreatedBy: kernelActorID(c), Actor: c.GetString("email"), IP: c.ClientIP(),
 	})
 	switch {
+	case errors.Is(err, agentpki.ErrInvalidLifetime):
+		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
+		return
 	case errors.Is(err, agentpki.ErrInvalidNode):
 		kernelError(c, http.StatusNotFound, "node_not_found", "the node does not exist")
 		return
