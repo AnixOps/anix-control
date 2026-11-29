@@ -282,7 +282,7 @@ describe('mesh addresses', () => {
         bridge_alerts: [{ code: 'legacy_bridge_insufficient', region_id: 1, region_code: 'cn', online: 1, total: 1 }],
         warnings: ['bridge_address_conflict', 'legacy_bridge_platform_unsupported', 'legacy_bridge_platform_unknown']
       }),
-      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11012, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
+      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11022, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
     ])
     api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 1 })
     const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
@@ -347,6 +347,16 @@ describe('mesh addresses', () => {
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
     expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11014')
     expect(form.querySelector('[data-testid="mesh-legacy-name"]').disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('skips the saved responder and transition ports when it suggests a port', async () => {
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS, settings: { responder_port: 11011, transition_port: 11012 } }, attachTo: document.body })
+    await flushPromises()
+    wrapper.get('[data-testid="mesh-legacy-add"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11013')
     wrapper.unmount()
   })
 

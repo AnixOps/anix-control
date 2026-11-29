@@ -64,6 +64,8 @@
     </UiDataTable>
   </UiSection>
 
+  <MeshLocalLegacy :members="members" @changed="emit('changed')" />
+
   <UiSheet :open="Boolean(form)" size="md" :title="form?.id ? t('meshAddr.legacy.editTitle', { name: form.original }) : t('meshAddr.legacy.addTitle')" :dismissible="!saving" @update:open="value => { if (!value) form = null }">
     <form v-if="form" class="mesh-form" novalidate data-testid="mesh-legacy-form" @submit.prevent="save">
       <UiTextField v-model="form.code" size="md" :label="t('meshAddr.legacy.code')" :help="t('meshAddr.legacy.codeHelp')" :disabled="Boolean(form.id)" required :error="form.errors.code" placeholder="old" />
@@ -107,11 +109,14 @@ import { UiBadge, UiButton, UiDataTable, UiPasswordField, UiSection, UiSelect, U
 import { useAppI18n } from '@/composables/useAppI18n'
 import { addKernelMeshLegacyBridge, deleteKernelMeshLegacyNetwork, listKernelMeshLegacyNetworks, removeKernelMeshLegacyBridge, saveKernelMeshLegacyNetwork } from '@/api/kernel'
 import { meshErrorMessage } from '../meshModel'
+import MeshLocalLegacy from './MeshLocalLegacy.vue'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
   // The nodes in the mesh: home memberships with node_ref, node_name and region.
-  members: { type: Array, default: () => [] }
+  members: { type: Array, default: () => [] },
+  // The saved mesh settings; their responder and transition ports are not offered as a listen port.
+  settings: { type: Object, default: null }
 })
 const emit = defineEmits(['changed'])
 const { t, te } = useAppI18n()
@@ -119,7 +124,7 @@ const toast = useToast()
 const confirm = useConfirm()
 
 const DEFAULT_LISTEN_PORT = 11011
-const RESERVED_PORTS = [11010, 11012, 11013]
+const REGION_PORT = 11010
 const CIPHERS = ['aes-gcm', 'aes-256-gcm', 'chacha20', 'none']
 const networks = ref(null)
 const loadError = ref(null)
@@ -179,7 +184,7 @@ async function load() {
 // default responder port (11013); it is the choice of meshregion
 // SuggestLegacyListenPort.
 function freePort() {
-  const taken = new Set([...RESERVED_PORTS, ...(networks.value || []).map(network => network.listen_port)])
+  const taken = new Set([REGION_PORT, props.settings?.transition_port || 11012, props.settings?.responder_port || 11013, ...(networks.value || []).map(network => network.listen_port)])
   let port = DEFAULT_LISTEN_PORT
   while (taken.has(port) && port < 65535) port += 1
   return port

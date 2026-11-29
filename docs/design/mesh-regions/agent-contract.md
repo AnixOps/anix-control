@@ -245,3 +245,9 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 - `hold` 只发给上报了 `mesh_hold` 的节点。旧版 Agent 不认识该标志，会按没有网络项处理而撤下全部网络，所以未上报 `mesh_hold`（含尚无上报）的节点仍整份暂缓：不保存新行，不推送。
 - Agent 暂缓期间在 `mesh.status` 顶层上报 `held: true`；界面成员警告 `mesh_held`（「组网配置暂缓中」，英文 "Mesh configuration on hold"）。密钥恢复后的下一次构建恢复正常的 `networks`，不再带 `hold`。
 - 设备（无 Agent）读取配置时密钥无法解封，面板答 503 与错误码 `mesh_config_held`（消息不含密钥），绝不答空 `networks`，也绝不答 401：设备把 401 当作令牌被拒并停网，把其他非 200 当作读取失败并保留上一份配置、稍后重试。
+
+### 过渡端口与本地旧网登记的扣下（面板 PR-G2）
+
+- 过渡端口：旧网来自本机的节点，其地区网络项 `listen` 端口为设置 `transition_port`（缺省 11012），指向它的其他节点的 `peers` 同用该端口；判断依据与回切条件见 [README.md](README.md)。
+- 等待成员：已登记本地旧网、但面板从未收到 `features` 的节点，只得到 `{"networks": [], "region": {…}}`（与等待分配的节点相同的形态）。空 `networks` 会使 Agent 撤下它已下发的全部网络，所以已有 `mesh` 段的节点永不收到它。
+- 扣下：节点有未录入的登记名称且未上报 `mesh_legacy_keep` 时，期望配置的 `mesh` 段保持与已保存的逐字节一致，不重建、不发空 `networks`、不去掉成员（成员缺失时 Agent 会停掉全部网络，包括本机保留的 `legacy-local`）；其他段照常更新。已保存配置没有 `mesh` 段则同样不加。这与 `mesh_hold` 的 `hold` 成员互不相干。

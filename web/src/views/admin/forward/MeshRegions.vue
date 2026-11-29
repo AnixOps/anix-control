@@ -103,6 +103,11 @@
             {{ item.address || item.id }} · {{ item.running ? t('mesh.page.status.running') : t('mesh.page.status.stopped') }}<template v-if="item.refused"> · {{ t('mesh.page.localLegacy.refused') }}</template>.
             {{ item.name ? t('mesh.page.localLegacy.help', { name: item.name }) : t('mesh.page.localLegacy.helpNoName') }}
           </span>
+          <UiBadge v-if="row.on_transition_port" tone="info" :label="t('mesh.page.transitionPort')" data-testid="mesh-transition-port" />
+          <span v-if="heldForLocalLegacy(row).length" class="fwd-muted" data-testid="mesh-held-local-legacy">
+            {{ t('mesh.page.heldForLocalLegacy', { name: heldForLocalLegacy(row).join(', ') }) }}
+            <template v-if="lacksRegionProbe(row)"> {{ t('mesh.page.regionProbeHint') }}</template>
+          </span>
           <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
             {{ t('mesh.page.takeoverHelp') }}
           </span>
@@ -118,7 +123,7 @@
       </template>
       <MeshHostGroups v-else-if="section === 'hostGroups'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshBridges v-else-if="section === 'bridges'" :regions="regions" :members="members" @changed="refreshAll" />
-      <MeshLegacy v-else-if="section === 'legacy'" :regions="regions" :members="members" @changed="refreshAll" />
+      <MeshLegacy v-else-if="section === 'legacy'" :regions="regions" :members="members" :settings="meshSummary?.settings || null" @changed="refreshAll" />
       <MeshPaths v-else-if="section === 'paths'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshNames v-else-if="section === 'names'" :members="members" />
       <MeshChanges v-else-if="section === 'changes'" :regions="regions" :members="members" @changed="refreshAll" />
@@ -150,7 +155,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, heldForLocalLegacy, isFeatureDisabled, lacksRegionProbe, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'

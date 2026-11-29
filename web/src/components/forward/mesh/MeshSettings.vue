@@ -5,6 +5,8 @@
       <UiTextField v-model="form.nameSuffix" size="md" :label="t('meshAddr.settings.nameSuffix')" :help="t('meshAddr.settings.nameSuffixHelp')" :error="suffixError" data-testid="mesh-settings-suffix" />
       <UiTextField v-model="form.hostGroupSupernet" size="md" :label="t('meshAddr.settings.hostGroupSupernet')" :help="supernetHelp" />
       <UiNumberField v-model="form.hostGroupPrefix" size="md" :label="t('meshAddr.settings.hostGroupPrefix')" :min="8" :max="30" />
+      <UiNumberField v-model="form.responderPort" size="md" :label="t('meshAddr.settings.responderPort')" :help="t('meshAddr.settings.responderPortHelp')" :min="1024" :max="65535" data-testid="mesh-settings-responder-port" />
+      <UiNumberField v-model="form.transitionPort" size="md" :label="t('meshAddr.settings.transitionPort')" :help="t('meshAddr.settings.transitionPortHelp')" :min="1024" :max="65535" data-testid="mesh-settings-transition-port" />
       <UiTextarea v-model="form.reserved" :rows="3" :label="t('meshAddr.settings.reservedRanges')" :help="t('meshAddr.settings.reservedRangesHelp')" data-testid="mesh-settings-reserved" />
       <p v-if="error" class="mesh-error" role="alert">{{ error }}</p>
       <div>
@@ -30,7 +32,7 @@ const emit = defineEmits(['changed'])
 const { t } = useAppI18n()
 const toast = useToast()
 
-const form = reactive({ nameSuffix: '', hostGroupSupernet: '', hostGroupPrefix: 24, reserved: '' })
+const form = reactive({ nameSuffix: '', hostGroupSupernet: '', hostGroupPrefix: 24, reserved: '', responderPort: 11013, transitionPort: 11012, preferredRegion: '' })
 const saving = ref(false)
 const error = ref('')
 const suffixError = ref('')
@@ -43,6 +45,9 @@ watch(() => props.settings, settings => {
   form.hostGroupSupernet = settings.host_group_supernet || ''
   form.hostGroupPrefix = settings.host_group_prefix || 24
   form.reserved = (settings.reserved_ranges || []).join('\n')
+  form.responderPort = settings.responder_port || 11013
+  form.transitionPort = settings.transition_port || 11012
+  form.preferredRegion = settings.preferred_region || ''
 }, { immediate: true })
 
 async function save() {
