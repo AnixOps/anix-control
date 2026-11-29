@@ -239,6 +239,7 @@ export default {
       addTitle: 'Add device name',
       editTitle: 'Edit {name}',
       edit: 'Edit…',
+      gatewayHelp: 'For a device of an external network, select the bridge node that advertises its address.',
       addressHelp: 'A host of a host group uses an address in the group\'s segment. A local device uses a private address outside the region ranges and the host group range.',
       deleteTitle: 'Delete name {name}',
       deleteMessage: 'The name is no longer published.'
@@ -252,6 +253,7 @@ export default {
       fqdn: 'Name',
       source: 'Source',
       duplicate: 'Duplicate',
+      bridgedBy: 'Bridged by {nodes}',
       unnamed: 'These nodes have no intranet name because their names are not valid DNS labels: {names}',
       sources: {
         node: 'Node',

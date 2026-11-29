@@ -75,8 +75,9 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   key.
   External bridge nodes (R36, spec section 15.12): the panel side is
   done for nodes with an Agent (0051_mesh_external_bridges). Still open:
-  bridges on full nodes without an Agent (0.5 installer); IPv6 allow
-  entries once members have IPv6 addresses; members of other regions in
+  bridges on full nodes without an Agent (0.5 installer); intranet names
+  of IPv6 external devices (device names take IPv4 addresses only);
+  IPv6 allow entries once members have IPv6 addresses; members of other regions in
   an allow list (the external routes are advertised in the bridge's
   region only). The Agent gives `external_bridge` only to kernels listing
   `mesh_external_bridge` and passes the kernel status's `externalBridge`

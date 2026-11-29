@@ -109,7 +109,7 @@
       <MeshHostGroups v-else-if="section === 'hostGroups'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshBridges v-else-if="section === 'bridges'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshPaths v-else-if="section === 'paths'" :regions="regions" :members="members" @changed="refreshAll" />
-      <MeshNames v-else-if="section === 'names'" />
+      <MeshNames v-else-if="section === 'names'" :members="members" />
       <MeshChanges v-else-if="section === 'changes'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshSettings v-else-if="section === 'settings'" :settings="meshSummary?.settings || null" @changed="refreshAll" />
     </template>

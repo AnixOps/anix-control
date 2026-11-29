@@ -238,6 +238,7 @@ export default {
       addTitle: '添加设备命名',
       editTitle: '编辑 {name}',
       edit: '编辑…',
+      gatewayHelp: '外部网络中的设备请选择通告其地址的桥接节点。',
       addressHelp: '宿主组中的主机使用该组地址段内的地址；局域网设备使用地区网段与宿主组地址段之外的私有地址。',
       deleteTitle: '删除命名 {name}',
       deleteMessage: '该名称不再发布。'
@@ -251,6 +252,7 @@ export default {
       fqdn: '域名',
       source: '来源',
       duplicate: '重名',
+      bridgedBy: '经 {nodes} 桥接',
       unnamed: '以下节点的名称不是有效的 DNS 标签，未生成域名：{names}',
       sources: {
         node: '节点',
