@@ -132,7 +132,7 @@ func TestLegacyBridgeCountsTheLegacyRanges(t *testing.T) {
 	db, cn, _ := routeEnv(t)
 	ctx := context.Background()
 	linux := "linux/amd64"
-	require.NoError(t, db.Create(&model.Node{ID: 1, Name: "n1", Host: "n1.example.com", ServerOS: &linux}).Error)
+	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", linux).Error)
 	row := newLegacy(t, db)
 
 	// The range and one business subnet are two prefixes: 254 groups fill the rest.
@@ -157,7 +157,7 @@ func TestLegacyBridgeCountsTheLegacyRanges(t *testing.T) {
 	// Two bridges of the network: the subnets are checked for both nodes, and
 	// unchanged subnets are no more prefixes.
 	seedGroups(t, db, maxRoutePrefixes-2, "proxy-2", nil)
-	require.NoError(t, db.Create(&model.Node{ID: 2, Name: "n2", Host: "n2.example.com", ServerOS: &linux}).Error)
+	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 2).Update("server_os", linux).Error)
 	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-2", Address: "10.126.0.6"}, now)
 	require.NoError(t, err)
 	input.Subnets = legacyInput().Subnets
