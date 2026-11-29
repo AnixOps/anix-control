@@ -186,6 +186,19 @@ export default {
       deleteTitle: '删除 {name} 的桥接',
       deleteMessage: '节点不再桥接外部网络。名单中的地址在节点确认前不分配给其他成员。'
     },
+    localLegacy: {
+      title: '本地旧网络登记',
+      description: '登记节点上由安装器自行运行的旧网络名称。在「旧网络」中录入同名旧网络之前，不向该节点下发组网配置。',
+      node: '节点',
+      name: '网络名称',
+      nameHelp: '1 至 64 字节，不含控制字符。仅保存名称。',
+      add: '登记',
+      empty: '该节点尚无登记的本地旧网络',
+      remove: '移除 {name}',
+      removeTitle: '移除登记',
+      removeMessage: '确定移除 {name} 的登记吗？其余条件均不再扣下时，将重新向该节点下发组网配置。',
+      problems: { required: '请输入网络名称。', length: '名称不超过 64 字节。', control: '名称不含控制字符。' }
+    },
     legacy: {
       title: '旧网络',
       description: '为迁移登记现有网络的名称、密钥与网段，并指定桥接节点。密钥加密保存，仅下发给桥接节点。',
@@ -226,7 +239,8 @@ export default {
         secret_unavailable: '密钥不可用',
         bridge_address_conflict: '桥接地址与其他节点冲突',
         legacy_bridge_platform_unsupported: '桥接节点须为 Linux',
-        legacy_bridge_platform_unknown: '桥接节点平台未知'
+        legacy_bridge_platform_unknown: '桥接节点平台未知',
+        legacy_port_conflict: '监听端口与桥接节点上的其他服务冲突'
       },
       alerts: {
         legacy_bridge_missing: '{region}：无在线桥接节点（在线 {online} / 指定 {total}）',
@@ -366,6 +380,13 @@ export default {
     settings: {
       title: '设置',
       nameSuffix: '域名后缀',
+      responderPort: '探测响应端口',
+      responderPortHelp: '边界节点探测响应器的 UDP 端口，1024 至 65535，不得与地区网络端口 11010 及过渡端口相同。',
+      transitionPort: '过渡端口',
+      transitionPortHelp: '本地旧网络占用地区网络端口的节点，其地区网络改用此端口，1024 至 65535，不得与地区网络端口、探测响应端口及任一旧网络监听端口相同。',
+      portChangeTitle: '确认修改端口？',
+      portChangeMessage: '修改{ports}后，相关节点将切换端口。各节点应用新配置之前，节点之间的连接会短暂不对称。是否继续？',
+      portChangeNames: { responder: '探测响应端口', transition: '过渡端口', both: '探测响应端口和过渡端口' },
       nameSuffixHelp: '名称格式为 名称.地区代码.后缀。后缀须位于 internal 之下且至少两级，例如 mesh.internal。',
       savedSuffixInvalid: '当前保存的域名后缀不符合规则，节点暂不启用内网域名。请改为 internal 之下的后缀后保存。',
       suffixProblems: {

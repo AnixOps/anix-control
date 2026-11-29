@@ -21,6 +21,7 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   server keys (`docs/manual-intervention.md`). Random user keys exist since
   5.0.2; server keys are still derived.
 
+- [ ] Mesh (PR-G2 follow-up): a node that acts only as a connecting side of a local legacy network still switches to the transition port; skip it when the Agent reports no listen. A held node with no stored mesh section on an old Agent gets a memberless snapshot on any other push, which may stop its kept legacy network: confirm the Agent's behaviour. The suggested-port helper `SuggestListenPort` has no endpoint yet.
 - [ ] Intranet mesh (组网, `docs/design/mesh-regions`), after the first
   step (regions, fixed addresses, boundary nodes, configuration and status;
   gated feature `mesh`) and the second (device pool, host groups and

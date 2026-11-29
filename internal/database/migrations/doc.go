@@ -249,4 +249,8 @@
 //     same port gets the next free one that is not the region network port,
 //     the transition port or the responder port
 //     (v5_mesh_legacy_network.listen_port, internal/meshregion). A Go step.
+//   - 0064_mesh_local_legacy_transition_port: the names of the local legacy
+//     networks an administrator registers for a node
+//     (v5_mesh_node_local_legacy), and the transition port setting
+//     (v5_mesh_settings.transition_port, internal/meshregion).
 package migrations

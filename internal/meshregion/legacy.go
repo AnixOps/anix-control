@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -45,10 +44,9 @@ const (
 	minLegacyListenPort     = 1024
 	maxLegacyListenPort     = 65535
 	DefaultLegacyListenPort = 11011
-	// DefaultTransitionPort is the port of the region network while a node
-	// still keeps a local network of the previous implementation on the
-	// region port. It is a constant until the setting exists; a suggested
-	// legacy port keeps off it.
+	// DefaultTransitionPort is the default of the transition port setting:
+	// the port of the region network while a node still keeps a local
+	// network of the previous implementation on the region port (R3).
 	DefaultTransitionPort = 11012
 	// minBridgesPerRegion is the number of online bridge nodes a legacy
 	// network needs in each region.
@@ -85,6 +83,12 @@ const (
 	// node nor the system recorded when it joined says what it runs. The
 	// network item is delivered all the same.
 	WarningLegacyBridgePlatformUnknown = "legacy_bridge_platform_unknown"
+	// WarningLegacyPortConflict: the network's listen port is also used on
+	// a bridge node by something else the panel knows (port_conflicts says
+	// what and where). It covers a port the migration of the first release
+	// assigned, and a port another feature took after the bridge was
+	// designated. The item is delivered all the same.
+	WarningLegacyPortConflict = "legacy_port_conflict"
 )
 
 // legacyCiphers are the encryption modes a legacy network may use.
@@ -105,8 +109,8 @@ type LegacyInput struct {
 	Peers      []string `json:"peers"`
 	// ListenPort is the port of the legacy item at the bridge nodes and of
 	// the peers that point to the network's other bridge nodes: 1024 to
-	// 65535, not the region network port or the responder port, unique among
-	// the legacy networks. Required.
+	// 65535, not the region network port, the transition port or the
+	// responder port, unique among the legacy networks. Required.
 	ListenPort int `json:"listen_port"`
 }
 
@@ -123,14 +127,19 @@ type LegacyBridgeView struct {
 	NodeName   string `json:"node_name"`
 	RegionID   uint   `json:"region_id"`
 	RegionCode string `json:"region_code"`
-	// Online: the node's last status was received within the freshness
-	// window and reports both the legacy network and the network of the
-	// node's home region (id = the region code) running.
+	// Online: the node runs Linux, its last status was received within the
+	// freshness window and reports both the legacy network and the network
+	// of the node's home region (id = the region code) running.
 	Online bool `json:"online"`
 	// Platform is the operating system of the node as GOOS names it: the
 	// reported "platform", else the system recorded when the node joined,
 	// empty when neither says.
 	Platform string `json:"platform"`
+	// Forwards: the node can bridge, that is, its platform is Linux. A
+	// node of another or an unknown platform is never online, and its home
+	// region network does not advertise the legacy ranges; its legacy item
+	// is still delivered (an item that is dropped is retired for good).
+	Forwards bool `json:"forwards"`
 }
 
 // LegacyRegionBridges counts the bridges of a network in a region.
@@ -155,6 +164,15 @@ type LegacyBridgeAlert struct {
 	Total      int    `json:"total"`
 }
 
+// LegacyPortConflict is a use of the legacy network's listen port by
+// something else on one of its bridge nodes.
+type LegacyPortConflict struct {
+	NodeRef string `json:"node_ref"`
+	Port    int    `json:"port"`
+	// Use names what else listens on the port.
+	Use string `json:"use"`
+}
+
 // LegacyNetworkView is a legacy network with its bridges. The network key
 // is never part of it.
 type LegacyNetworkView struct {
@@ -167,8 +185,12 @@ type LegacyNetworkView struct {
 	// than two online, or the one without a region when there is no bridge.
 	BridgeAlerts []LegacyBridgeAlert `json:"bridge_alerts"`
 	// Warnings (network level): WarningLegacySecretUnavailable,
-	// WarningLegacyBridgeAddressConflict.
+	// WarningLegacyBridgeAddressConflict, WarningLegacyPortConflict, the
+	// platform warnings.
 	Warnings []string `json:"warnings"`
+	// PortConflicts: the stored listen_port against the other known
+	// listening ports of each bridge node (see nodeListenPorts).
+	PortConflicts []LegacyPortConflict `json:"port_conflicts"`
 }
 
 // parsePeer reads a legacy peer, host:port with a domain name or an IP
@@ -218,11 +240,8 @@ func normalizeLegacy(input *LegacyInput, create bool) (netip.Prefix, []string, [
 	if input.ListenPort == Port {
 		return none, nil, nil, invalid("listen_port: not %d (the region network port)", Port)
 	}
-	if n := len(input.Name); n == 0 || n > 64 {
-		return none, nil, nil, invalid("name: 1 to 64 bytes")
-	}
-	if strings.IndexFunc(input.Name, unicode.IsControl) >= 0 {
-		return none, nil, nil, invalid("name: no control characters")
+	if err := checkLegacyName(input.Name); err != nil {
+		return none, nil, nil, err
 	}
 	if create && input.Secret == "" {
 		return none, nil, nil, invalid("secret: the network key is required")
@@ -338,7 +357,8 @@ func checkLegacyOverlap(tx *gorm.DB, field string, ranges ...netip.Prefix) error
 	return nil
 }
 
-// checkLegacyPort refuses a listen port that is the responder port, or that
+// checkLegacyPort refuses a listen port that is the responder port or the
+// transition port, or that
 // another legacy network (not id) has: one node may bridge several legacy
 // networks, so the ports differ across all of them.
 func checkLegacyPort(tx *gorm.DB, id uint, port int) error {
@@ -348,6 +368,9 @@ func checkLegacyPort(tx *gorm.DB, id uint, port int) error {
 	}
 	if port == settings.ResponderPort {
 		return invalid("listen_port: not %d (the responder port)", port)
+	}
+	if port == settings.TransitionPort {
+		return invalid("listen_port: not %d (the transition port)", port)
 	}
 	var count int64
 	if err := tx.Model(&model.MeshLegacyNetwork{}).Where("id <> ? AND listen_port = ?", id, port).Count(&count).Error; err != nil {
@@ -911,7 +934,7 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 	answer := make([]LegacyNetworkView, 0, len(rows))
 	for _, row := range rows {
 		view := LegacyNetworkView{MeshLegacyNetwork: row, Subnets: splitSubnets(row.Subnets), Peers: splitSubnets(row.Peers),
-			Bridges: []LegacyBridgeView{}, BridgesByRegion: []LegacyRegionBridges{}, BridgeAlerts: []LegacyBridgeAlert{}, Warnings: []string{}}
+			Bridges: []LegacyBridgeView{}, BridgesByRegion: []LegacyRegionBridges{}, BridgeAlerts: []LegacyBridgeAlert{}, Warnings: []string{}, PortConflicts: []LegacyPortConflict{}}
 		perRegion := map[uint]*LegacyRegionBridges{}
 		for _, bridge := range bridges {
 			if bridge.LegacyNetworkID != row.ID {
@@ -926,15 +949,18 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 				infos[bridge.NodeRef] = info
 			}
 			item := LegacyBridgeView{MeshLegacyBridge: bridge, NodeName: info.name, RegionID: homes[bridge.NodeRef], Platform: platforms[bridge.NodeRef]}
+			item.Forwards = item.Platform == platformLinux
 			for _, region := range regions {
 				if region.ID == item.RegionID {
 					item.RegionCode = region.Code
 				}
 			}
-			// Online: a fresh report in which both the legacy item and the
-			// network of the node's home region (id = the region code) run.
+			// Online: a Linux node (one of another or an unknown platform
+			// does not forward), with a fresh report in which both the legacy
+			// item and the network of the node's home region (id = the region
+			// code) run.
 			status, ok := statusOf[bridge.NodeRef]
-			item.Online = ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
+			item.Online = item.Forwards && ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
 				legacyRunning(status.Payload, row.Code) && legacyRunning(status.Payload, item.RegionCode)
 			view.Bridges = append(view.Bridges, item)
 			if item.RegionID != 0 {
@@ -994,6 +1020,20 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 		if unknown {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgePlatformUnknown)
 		}
+		for _, bridge := range view.Bridges {
+			uses, err := nodeListenPorts(db, bridge.NodeRef)
+			if err != nil {
+				return nil, err
+			}
+			for _, use := range uses {
+				if use.Port == row.ListenPort {
+					view.PortConflicts = append(view.PortConflicts, LegacyPortConflict{NodeRef: bridge.NodeRef, Port: use.Port, Use: use.Use})
+				}
+			}
+		}
+		if len(view.PortConflicts) > 0 {
+			view.Warnings = append(view.Warnings, WarningLegacyPortConflict)
+		}
 		if legacyAddressConflict(row, view.Bridges, statusOf, now) {
 			view.Warnings = append(view.Warnings, WarningLegacyBridgeAddressConflict)
 		}
@@ -1017,6 +1057,10 @@ func contains(list []string, item string) bool {
 type legacyDelivery struct {
 	network model.MeshLegacyNetwork
 	bridge  model.MeshLegacyBridge
+	// forwards: the node runs Linux, so it bridges. Only such a node's home
+	// region network advertises the legacy ranges (legacyHomeAdvertise); the
+	// item is delivered to a node that does not all the same.
+	forwards bool
 }
 
 // legacyDeliveries answers the legacy networks nodeRef bridges, each with a
@@ -1067,7 +1111,7 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
 			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
-		answer = append(answer, legacyDelivery{network: network, bridge: bridge})
+		answer = append(answer, legacyDelivery{network: network, bridge: bridge, forwards: platforms[nodeRef] == platformLinux})
 	}
 	return answer, nil
 }
@@ -1125,10 +1169,15 @@ func mergeAdvertise(base, extra []string) []string {
 }
 
 // legacyHomeAdvertise are the legacy ranges and business subnets the home
-// region network advertises for the delivered legacy networks.
+// region network advertises for the delivered legacy networks. A node that
+// does not forward (its platform is not Linux or is unknown) advertises
+// none: others would send it traffic that it drops.
 func legacyHomeAdvertise(deliveries []legacyDelivery) []string {
 	list := []string{}
 	for _, delivery := range deliveries {
+		if !delivery.forwards {
+			continue
+		}
 		list = append(list, delivery.network.CIDR)
 		list = append(list, splitSubnets(delivery.network.Subnets)...)
 	}
@@ -1156,6 +1205,13 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 	items := make([]map[string]any, 0, len(deliveries))
 	for _, delivery := range deliveries {
 		network := delivery.network
+		// A node that does not forward still gets the item, but advertises
+		// no region range through it: legacy nodes would route to it and be
+		// dropped.
+		itemAdvertise := advertise
+		if !delivery.forwards {
+			itemAdvertise = []string{}
+		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("legacy network %q: %w", network.Code, err)
@@ -1188,7 +1244,7 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 			"address": fmt.Sprintf("%s/%d", delivery.bridge.Address, prefix.Bits()), "role": "full",
 			"listen":  []map[string]any{{"transport": "tcp", "port": network.ListenPort}, {"transport": "udp", "port": network.ListenPort}},
 			"peers":   peers,
-			"subnets": map[string]any{"accept": []string{}, "advertise": advertise},
+			"subnets": map[string]any{"accept": []string{}, "advertise": itemAdvertise},
 		})
 	}
 	return items, nil

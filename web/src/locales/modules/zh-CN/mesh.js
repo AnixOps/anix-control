@@ -56,6 +56,9 @@ export default {
       },
       // 命令固定为本方安装器的服务与进程名，面板具备 takeover 设置之前保持如此；之后按名单生成。
       takeoverHelp: '节点上仍有原组网程序在运行，Agent 暂不应用组网配置。请由部署工具在该节点以 root 执行 anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh 停止原程序。',
+      transitionPort: '过渡端口',
+      heldForLocalLegacy: '请先在「旧网络」中录入旧网络 {name}，录入前不向该节点下发组网配置',
+      regionProbeHint: '节点内核未上报 mesh_region_probe：请升级内核，或先录入旧网络。',
       localLegacy: {
         badge: '本地保留的旧网络',
         help: '请在「旧网络」中录入同名旧网络（网络名：{name}）。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。',

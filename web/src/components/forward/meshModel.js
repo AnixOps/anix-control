@@ -76,6 +76,21 @@ export function localLegacy(member) {
   return Array.isArray(member?.local_legacy) ? member.local_legacy : []
 }
 
+// heldForLocalLegacy lists the names of the local legacy networks registered
+// for a node that are not yet entered under "Legacy networks" while its Agent
+// does not report mesh_legacy_keep: the panel sends such a node no mesh
+// configuration (internal/meshregion localhold.go).
+export function heldForLocalLegacy(member) {
+  return Array.isArray(member?.held_for_local_legacy) ? member.held_for_local_legacy : []
+}
+
+// lacksRegionProbe tells whether a node that reported its features does not
+// list mesh_region_probe, so its kernel needs an upgrade.
+export function lacksRegionProbe(member) {
+  const features = member?.status?.features
+  return Array.isArray(features) && !features.includes('mesh_region_probe')
+}
+
 // statusSummary answers { state, alerts } of a member: state is none,
 // lost, running, pending (a network the kernel holds until the admission
 // list names its key, failure native_keys_pending) or stopped; alerts the

@@ -460,27 +460,29 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 }
 
 // A bridge node that turns out not to run Linux keeps the legacy item it was
-// given: the rebuilt document is the stored one, byte for byte, with the same
-// hash and no new revision, and the item is never replaced by an empty or
-// partial network list (the Agent would retire it). A node that never had the
-// item does not get it.
+// given: the item in the rebuilt document is the stored one, byte for byte,
+// and the item is never replaced by an empty or partial network list (the
+// Agent would retire it). The node no longer forwards, so its region network
+// stops advertising the legacy range. A node that never had the item does
+// not get it.
 func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		env := meshKeys(t, db)
 		cfg, stored := env.build(t)
 		assert.Contains(t, string(cfg.JSON), `"kind":"legacy"`)
+		assert.Contains(t, string(meshNetworkItems(t, cfg.JSON)["cn"]), `"10.126.0.0/16"`)
 
 		// The record and the report now say Windows.
 		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "windows/amd64").Error)
 		again, err := BuildDesiredConfig(db, env.node)
 		require.NoError(t, err)
-		assert.Equal(t, string(cfg.JSON), string(again.JSON))
-		assert.Equal(t, cfg.Hash, again.Hash)
+		assert.Equal(t, withoutAdvertise(t, string(meshNetworkItems(t, cfg.JSON)["old"])), withoutAdvertise(t, string(meshNetworkItems(t, again.JSON)["old"])))
+		assert.Contains(t, string(meshNetworkItems(t, again.JSON)["old"]), `"advertise":[]`, "it forwards nothing, so it advertises nothing")
+		assert.NotContains(t, string(meshNetworkItems(t, again.JSON)["cn"]), `"10.126.0.0/16"`)
 		next, changed, err := StoreDesiredConfig(context.Background(), db, again, env.now)
 		require.NoError(t, err)
-		assert.False(t, changed)
-		assert.Equal(t, stored.Revision, next.Revision)
-		assert.Equal(t, stored.ConfigJSON, next.ConfigJSON)
+		assert.True(t, changed)
+		assert.Equal(t, stored.Revision+1, next.Revision)
 		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, []byte(next.ConfigJSON)))
 
 		// The same node, with no stored item, is not given it.
@@ -492,6 +494,27 @@ func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 	})
 }
 
+// meshNetworkItems answers the networks of the member mesh of document, by id,
+// each as it is written in it.
+func meshNetworkItems(t *testing.T, document []byte) map[string]json.RawMessage {
+	t.Helper()
+	var parsed struct {
+		Mesh struct {
+			Networks []json.RawMessage `json:"networks"`
+		} `json:"mesh"`
+	}
+	require.NoError(t, json.Unmarshal(document, &parsed))
+	items := map[string]json.RawMessage{}
+	for _, raw := range parsed.Mesh.Networks {
+		var head struct {
+			ID string `json:"id"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &head))
+		items[head.ID] = raw
+	}
+	return items
+}
+
 func meshNetworkIDs(t *testing.T, document []byte) []string {
 	t.Helper()
 	ids := []string{}
@@ -500,4 +523,155 @@ func meshNetworkIDs(t *testing.T, document []byte) []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// meshOf answers the member "mesh" of a desired configuration document as it
+// is written, false when there is none.
+func meshOf(t *testing.T, document []byte) (json.RawMessage, bool) {
+	t.Helper()
+	var parts map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(document, &parts))
+	mesh, ok := parts[meshregion.Member]
+	return mesh, ok
+}
+
+// A node held for a registered local legacy network is not given a new mesh
+// member: whatever changes in the region settings, the rebuilt document has
+// the mesh section of the stored one byte for byte (so nothing of the mesh is
+// pushed), and the other members still follow their rows. It is never given
+// an empty "networks" list or a document without the member it had. The hold
+// ends when its Agent reports mesh_legacy_keep.
+func TestDesiredConfigOfANodeHeldForALocalLegacyNetwork(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		cfg, stored := env.build(t)
+		storedMesh, ok := meshOf(t, cfg.JSON)
+		require.True(t, ok)
+
+		_, err := meshregion.AddLocalLegacy(ctx, db, env.node.String(), "Other", env.now)
+		require.NoError(t, err)
+		_, err = meshregion.SaveSettings(ctx, db, meshregion.SettingsInput{NameSuffix: "changed.internal", HostGroupSupernet: "10.127.0.0/16", HostGroupPrefix: 24, ReservedRanges: []string{}}, env.now)
+		require.NoError(t, err)
+
+		// Held: the document is the stored one, and storing it again changes
+		// nothing, so there is no snapshot to push.
+		again, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		assert.Equal(t, string(cfg.JSON), string(again.JSON))
+		assert.Equal(t, cfg.Hash, again.Hash)
+		next, changed, err := StoreDesiredConfig(ctx, db, again, env.now)
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Equal(t, stored.Revision, next.Revision)
+		assert.NotContains(t, string(again.JSON), `"networks":[]`)
+
+		// Another member changes: the document follows, the mesh section does
+		// not.
+		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("name", "renamed").Error)
+		renamed, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		assert.NotEqual(t, cfg.Hash, renamed.Hash)
+		renamedMesh, ok := meshOf(t, renamed.JSON)
+		require.True(t, ok)
+		assert.Equal(t, string(storedMesh), string(renamedMesh))
+		next, changed, err = StoreDesiredConfig(ctx, db, renamed, env.now)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		delivered, err := DeliveredDocument(next.ConfigJSON)
+		require.NoError(t, err)
+		deliveredBefore, err := DeliveredDocument(stored.ConfigJSON)
+		require.NoError(t, err)
+		sentMesh, _ := meshOf(t, []byte(delivered))
+		sentBefore, _ := meshOf(t, []byte(deliveredBefore))
+		assert.Equal(t, string(sentBefore), string(sentMesh), "what the Agent is sent of the mesh does not change")
+
+		// Not held, the same rows make another member.
+		require.NoError(t, db.Where("1 = 1").Delete(&model.MeshNodeLocalLegacy{}).Error)
+		free, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		freeMesh, _ := meshOf(t, free.JSON)
+		assert.NotEqual(t, string(storedMesh), string(freeMesh))
+
+		// Held again; the capability ends the hold.
+		_, err = meshregion.AddLocalLegacy(ctx, db, env.node.String(), "Other", env.now)
+		require.NoError(t, err)
+		again, err = BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		heldMesh, _ := meshOf(t, again.JSON)
+		assert.Equal(t, string(storedMesh), string(heldMesh))
+		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: env.node.String(), Payload: `{"platform":"linux","features":["mesh_legacy_keep"],"networks":[]}`, ObservedAt: env.now, ReceivedAt: env.now}).Error)
+		built, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		builtMesh, _ := meshOf(t, built.JSON)
+		assert.NotEqual(t, string(storedMesh), string(builtMesh))
+		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, built.JSON))
+	})
+}
+
+// A registered node that never had a mesh section and never reported
+// features gets only the waiting member, to learn its features; after a
+// report without mesh_legacy_keep it gets no mesh member at all; after one
+// with it, the normal member.
+func TestDesiredConfigOfAHeldNodeThatNeverHadMesh(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		_, err := meshregion.AddLocalLegacy(ctx, db, env.node.String(), "Other", env.now)
+		require.NoError(t, err)
+
+		first, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		member, ok := meshOf(t, first.JSON)
+		require.True(t, ok)
+		var parsed struct {
+			Networks []json.RawMessage `json:"networks"`
+			Region   map[string]any    `json:"region"`
+			Hold     bool              `json:"hold"`
+		}
+		require.NoError(t, json.Unmarshal(member, &parsed))
+		assert.NotNil(t, parsed.Networks)
+		assert.Empty(t, parsed.Networks)
+		assert.NotNil(t, parsed.Region)
+		assert.False(t, parsed.Hold)
+		assert.NotContains(t, string(first.JSON), meshLegacyKey)
+		_, _, err = StoreDesiredConfig(ctx, db, first, env.now)
+		require.NoError(t, err)
+
+		// Features, no capability: the member stays as it was stored.
+		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: env.node.String(), Payload: `{"platform":"linux","features":["mesh_region_probe"],"networks":[]}`, ObservedAt: env.now, ReceivedAt: env.now}).Error)
+		held, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		heldMesh, ok := meshOf(t, held.JSON)
+		require.True(t, ok)
+		assert.Equal(t, string(member), string(heldMesh))
+
+		// No stored configuration at all and features without the capability:
+		// no mesh member is made.
+		require.NoError(t, db.Where("node_id = ?", 1).Delete(&model.KernelNodeDesiredConfig{}).Error)
+		none, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		_, ok = meshOf(t, none.JSON)
+		assert.False(t, ok)
+
+		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: env.node.String(), Payload: `{"platform":"linux","features":["mesh_region_probe","mesh_legacy_keep"],"networks":[]}`, ObservedAt: env.now, ReceivedAt: env.now}).Error)
+		built, err := BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, built.JSON))
+	})
+}
+
+// withoutAdvertise answers a network item with its subnets.advertise empty,
+// re-encoded: a bridge node that does not forward keeps its legacy item
+// with nothing else changed but no range advertised.
+func withoutAdvertise(t *testing.T, item string) string {
+	t.Helper()
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
+	if subnets, ok := parsed["subnets"].(map[string]any); ok {
+		subnets["advertise"] = []any{}
+	}
+	encoded, err := json.Marshal(parsed)
+	require.NoError(t, err)
+	return string(encoded)
 }

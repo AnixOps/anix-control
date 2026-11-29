@@ -829,7 +829,7 @@ export async function getKernelMeshSummary() {
   return unwrap(await v4({ url: meshPath('summary'), method: 'get' }))
 }
 
-export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, hostGroupPrefix, reservedRanges }) {
+export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, hostGroupPrefix, reservedRanges, responderPort, transitionPort, preferredRegion }) {
   return unwrap(await v4({
     url: meshPath('settings'),
     method: 'put',
@@ -837,9 +837,26 @@ export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, ho
       name_suffix: String(nameSuffix || '').trim(),
       host_group_supernet: String(hostGroupSupernet || '').trim(),
       host_group_prefix: Number(hostGroupPrefix) || 0,
-      reserved_ranges: (reservedRanges || []).map(item => String(item).trim()).filter(Boolean)
+      reserved_ranges: (reservedRanges || []).map(item => String(item).trim()).filter(Boolean),
+      // The panel always sends both ports; 0 is the default. A request body
+      // without a port keeps the saved one.
+      responder_port: Number(responderPort) || 0,
+      transition_port: Number(transitionPort) || 0,
+      preferred_region: String(preferredRegion || '').trim()
     }
   }))
+}
+
+export async function listKernelMeshLocalLegacy(nodeRef) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy'), method: 'get' }))
+}
+
+export async function addKernelMeshLocalLegacy(nodeRef, name) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy'), method: 'post', data: { name: String(name || '') } }))
+}
+
+export async function removeKernelMeshLocalLegacy(nodeRef, id) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy', id), method: 'delete' }))
 }
 
 export async function listKernelMeshDevices() {

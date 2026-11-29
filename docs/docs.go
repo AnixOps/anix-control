@@ -6930,7 +6930,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region, platform (the reported platform, else the system recorded when the node joined, empty when neither says) and whether they are online (the last status was received within 3 minutes and reports both the legacy network and the network of the node's home region running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node does not run Linux; a node that never got the network item is not given it, one that has it keeps it until the network is migrated out; legacy_bridge_platform_unknown: neither a report nor the join record of a bridge node says what it runs, the item is delivered all the same). The network key is never answered.",
+                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region, platform (the reported platform, else the system recorded when the node joined, empty when neither says) and whether they are online (the last status was received within 3 minutes and reports both the legacy network and the network of the node's home region running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node does not run Linux; a node that never got the network item is not given it, one that has it keeps it until the network is migrated out; legacy_bridge_platform_unknown: neither a report nor the join record of a bridge node says what it runs, the item is delivered all the same; legacy_port_conflict: the network's listen_port is also used on a bridge node by something else the panel knows, port_conflicts says where and by what). A bridge node that does not run Linux or of which the platform is unknown (forwards false) is never online and its home region network does not advertise the legacy ranges; its network item is delivered all the same. The network key is never answered.",
                 "produces": [
                     "application/json"
                 ],
@@ -6956,7 +6956,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given and compared byte for byte; unique among the legacy networks, not mesh-\u003cregion code\u003e of any region; never changes after registration), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port or the responder port, 409 mesh_conflict when another legacy network has it; a changed port is compared with the known listening ports of the network's bridge nodes), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
+                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given and compared byte for byte; unique among the legacy networks, not mesh-\u003cregion code\u003e of any region; never changes after registration), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port, the transition port or the responder port, 409 mesh_conflict when another legacy network has it; a changed port is compared with the known listening ports of the network's bridge nodes), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
                 "consumes": [
                     "application/json"
                 ],
@@ -7243,6 +7243,125 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/meshregion.NameList"
                         }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/nodes/{node_ref}/local-legacy": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The names an administrator registered for the node: the legacy networks the installer of the previous implementation configured on the host. Each has id, node_ref, name, created_at and entered (a legacy network of the panel has the name). A node with a registration no legacy network has is held, that is, it gets no new mesh configuration, until its Agent reports mesh_legacy_keep (the member row says held_for_local_legacy). Names only, never a key. 404 not_found for a node that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The local legacy networks registered for a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LocalLegacyRegistration"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "name (the legacy network's name: 1 to 64 bytes without control characters, kept as given). While no legacy network of the panel has the name and the node's Agent has not reported mesh_legacy_keep, the panel does not send the node a new mesh configuration (the one it has stays as it is); a node that never reported features gets only the waiting member. A node has at most 16 registrations. 400 invalid_request for a bad node or name, 404 not_found for a node that does not exist, 409 mesh_conflict for a name the node has already. Audited (module mesh, action mesh_local_legacy_add).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Register a local legacy network of a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "name",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LocalLegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LocalLegacyRegistration"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/nodes/{node_ref}/local-legacy/{local_legacy_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the registration; a node without one is no longer held. 404 not_found when the node has no such registration. Audited (module mesh, action mesh_local_legacy_remove).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Remove a local legacy network registration of a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "registration id",
+                        "name": "local_legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 }
             }
@@ -7657,7 +7776,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap), preferred_region (a region code, empty for none: the default preferred region of the automatic region choice, whose latency counts 0.8 times; 400 for an unknown code). 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).",
+                "description": "name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap), preferred_region (a region code, empty for none: the default preferred region of the automatic region choice, whose latency counts 0.8 times; 400 for an unknown code), responder_port (the UDP port of the border nodes' probe responders; 0 for the default; omitted keeps the saved port) and transition_port (the port of the region network at a node that keeps a local legacy network on the region port, and of the peers that point to it; 1024 to 65535, 0 for the default 11012, omitted keeps the saved port; not the region network port, the responder port or the listen port of a legacy network, and not a port that something else listens on at such a node; 400 invalid_request, 409 mesh_conflict for a legacy network's port). The settings answer has both ports. 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).",
                 "consumes": [
                     "application/json"
                 ],
@@ -11804,6 +11923,10 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "forwards": {
+                    "description": "Forwards: the node can bridge, that is, its platform is Linux. A\nnode of another or an unknown platform is never online, and its home\nregion network does not advertise the legacy ranges; its legacy item\nis still delivered (an item that is dropped is retired for good).",
+                    "type": "boolean"
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -11817,7 +11940,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "online": {
-                    "description": "Online: the node's last status was received within the freshness\nwindow and reports both the legacy network and the network of the\nnode's home region (id = the region code) running.",
+                    "description": "Online: the node runs Linux, its last status was received within the\nfreshness window and reports both the legacy network and the network\nof the node's home region (id = the region code) running.",
                     "type": "boolean"
                 },
                 "platform": {
@@ -11845,7 +11968,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "listen_port": {
-                    "description": "ListenPort is the port of the legacy item at the bridge nodes and of\nthe peers that point to the network's other bridge nodes: 1024 to\n65535, not the region network port or the responder port, unique among\nthe legacy networks. Required.",
+                    "description": "ListenPort is the port of the legacy item at the bridge nodes and of\nthe peers that point to the network's other bridge nodes: 1024 to\n65535, not the region network port, the transition port or the\nresponder port, unique among the legacy networks. Required.",
                     "type": "integer"
                 },
                 "name": {
@@ -11921,6 +12044,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "port_conflicts": {
+                    "description": "PortConflicts: the stored listen_port against the other known\nlistening ports of each bridge node (see nodeListenPorts).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyPortConflict"
+                    }
+                },
                 "secure_mode": {
                     "type": "boolean"
                 },
@@ -11934,11 +12064,26 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings (network level): WarningLegacySecretUnavailable,\nWarningLegacyBridgeAddressConflict.",
+                    "description": "Warnings (network level): WarningLegacySecretUnavailable,\nWarningLegacyBridgeAddressConflict, WarningLegacyPortConflict, the\nplatform warnings.",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "meshregion.LegacyPortConflict": {
+            "type": "object",
+            "properties": {
+                "node_ref": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "use": {
+                    "description": "Use names what else listens on the port.",
+                    "type": "string"
                 }
             }
         },
@@ -12006,6 +12151,39 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LocalLegacyInput": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name is the name of the legacy network the host runs: 1 to 64 bytes\nwithout control characters, kept as given.",
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LocalLegacyRegistration": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "entered": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: the node is a member and something else known\nlistens on the transition port there (the registration is kept, the\nregion network of the node would clash); empty otherwise.",
+                    "type": "string"
+                }
+            }
+        },
         "meshregion.MemberView": {
             "type": "object",
             "properties": {
@@ -12029,6 +12207,13 @@ const docTemplate = `{
                     "description": "ExternalBridge: the node is an external network bridge of its home\nregion (R36).",
                     "type": "boolean"
                 },
+                "held_for_local_legacy": {
+                    "description": "HeldForLocalLegacy: on the home row, the registered names of local\nlegacy networks no legacy network of the panel has, while the node's\nmesh member is held for them (it has such a registration and its report\ndoes not list mesh_legacy_keep); empty otherwise.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "home": {
                     "type": "boolean"
                 },
@@ -12051,6 +12236,10 @@ const docTemplate = `{
                 "node_ref": {
                     "description": "NodeRef is the node (\"proxy-\u003cid\u003e\" or \"forward-\u003cid\u003e\").",
                     "type": "string"
+                },
+                "on_transition_port": {
+                    "description": "OnTransitionPort: on the home row, the node's region network listens on\nthe transition port, because its legacy network comes from the machine (a\nheld node keeps the member it has, so it is false there).",
+                    "type": "boolean"
                 },
                 "region_basis": {
                     "description": "RegionBasis is, on a home row, why the node is in its region\n(0057_mesh_region_basis): the MeshBasis values; NULL counts as admin.",
@@ -12079,6 +12268,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status_received_at": {
+                    "type": "string"
+                },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: with OnTransitionPort, what else listens on\nthe transition port at the node (a phrase naming the use); empty when\nnothing known does.",
                     "type": "string"
                 },
                 "warnings": {
@@ -12389,6 +12582,10 @@ const docTemplate = `{
                     "description": "ResponderPort is the UDP port of the border nodes' probe responders\n(appendix D.9.3), DefaultResponderPort until saved.",
                     "type": "integer"
                 },
+                "transition_port": {
+                    "description": "TransitionPort is the port of the region network at a node that keeps\na local legacy network on the region port, and of the peers that point\nto it (R3), DefaultTransitionPort until saved.",
+                    "type": "integer"
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -12425,6 +12622,10 @@ const docTemplate = `{
                 },
                 "responder_port": {
                     "description": "ResponderPort is the UDP port of the border nodes' probe\nresponders, 1 to 65535 other than the network port; 0 for the\ndefault.",
+                    "type": "integer"
+                },
+                "transition_port": {
+                    "description": "TransitionPort is the port of the region network at a node that keeps\na local legacy network on the region port: 1024 to 65535, not the\nnetwork port, the responder port or the port of a legacy network; 0\nfor the default.",
                     "type": "integer"
                 }
             }

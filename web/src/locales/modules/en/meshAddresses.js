@@ -187,6 +187,19 @@ export default {
       deleteTitle: 'Delete the bridge of {name}',
       deleteMessage: 'The node no longer bridges the external network. The addresses of its list are not given to other members until the node confirms.'
     },
+    localLegacy: {
+      title: 'Local legacy networks',
+      description: 'Register the name of a legacy network that a node already runs from its own installer. Until a legacy network with that name is entered under "Legacy networks", no mesh configuration is sent to the node.',
+      node: 'Node',
+      name: 'Network name',
+      nameHelp: '1 to 64 bytes, with no control characters. Only the name is stored.',
+      add: 'Register',
+      empty: 'No local legacy network registered for this node',
+      remove: 'Remove {name}',
+      removeTitle: 'Remove registration',
+      removeMessage: 'Remove the registration of {name}? The node is sent its mesh configuration again once nothing else holds it.',
+      problems: { required: 'Enter a network name.', length: 'The name has at most 64 bytes.', control: 'The name has no control characters.' }
+    },
     legacy: {
       title: 'Legacy networks',
       description: 'Register the name, key and ranges of an existing network for a migration, and choose its bridge nodes. The key is stored encrypted and given only to the bridge nodes.',
@@ -227,7 +240,8 @@ export default {
         secret_unavailable: 'Key unavailable',
         bridge_address_conflict: 'A bridge address conflicts with another node',
         legacy_bridge_platform_unsupported: 'Bridge nodes must run Linux',
-        legacy_bridge_platform_unknown: 'Bridge node platform unknown'
+        legacy_bridge_platform_unknown: 'Bridge node platform unknown',
+        legacy_port_conflict: 'The listen port is also used by another service on a bridge node'
       },
       alerts: {
         legacy_bridge_missing: '{region}: no bridge node online ({online} of {total} designated)',
@@ -367,6 +381,13 @@ export default {
     settings: {
       title: 'Settings',
       nameSuffix: 'Domain suffix',
+      responderPort: 'Responder port',
+      responderPortHelp: 'UDP port of the probe responder on border nodes, 1024 to 65535. It differs from the region port 11010 and from the transition port.',
+      transitionPort: 'Transition port',
+      transitionPortHelp: 'Port of the region network on a node that keeps a local legacy network on the region port, 1024 to 65535. It differs from the region port, the responder port and every legacy listen port.',
+      portChangeTitle: 'Change the port?',
+      portChangeMessage: 'Changing the {ports} makes the affected nodes switch ports. Until each node has applied its new configuration, connections between nodes are briefly asymmetric. Continue?',
+      portChangeNames: { responder: 'responder port', transition: 'transition port', both: 'responder port and the transition port' },
       nameSuffixHelp: 'Names take the form name.region-code.suffix. The suffix has at least two labels and lies under internal, such as mesh.internal.',
       savedSuffixInvalid: 'The saved domain suffix does not meet the rules, so nodes do not use intranet names. Save a suffix under internal.',
       suffixProblems: {

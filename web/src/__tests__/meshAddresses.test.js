@@ -175,6 +175,54 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
+  describe('changing the transition or responder port', () => {
+    const saved = { name_suffix: 'mesh.internal', host_group_supernet: '10.127.0.0/16', host_group_prefix: 24, reserved_ranges: [], responder_port: 11013, transition_port: 11012 }
+    async function submitWith(field, value, answer) {
+      api.saveKernelMeshSettings.mockResolvedValue({})
+      const confirms = answerConfirms(answer)
+      const wrapper = mount(MeshSettings, { props: { settings: saved }, attachTo: document.body })
+      await flushPromises()
+      if (field) {
+        wrapper.vm.form[field] = value
+        await wrapper.vm.$nextTick()
+      }
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      return { wrapper, confirms }
+    }
+
+    it('saves without asking while the ports stay', async () => {
+      const { wrapper, confirms } = await submitWith(null, null, true)
+      expect(confirms.calls).toHaveLength(0)
+      expect(api.saveKernelMeshSettings).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('asks a second time for a new transition port and saves only when confirmed', async () => {
+      const declined = await submitWith('transitionPort', 12000, false)
+      expect(declined.confirms.calls).toHaveLength(1)
+      expect(declined.confirms.last().message).toContain('过渡端口')
+      expect(api.saveKernelMeshSettings).not.toHaveBeenCalled()
+      declined.wrapper.unmount()
+      declined.confirms.stop()
+
+      api.saveKernelMeshSettings.mockReset()
+      const accepted = await submitWith('transitionPort', 12000, true)
+      expect(accepted.confirms.calls).toHaveLength(1)
+      expect(api.saveKernelMeshSettings).toHaveBeenCalledTimes(1)
+      expect(api.saveKernelMeshSettings.mock.calls[0][0].transitionPort).toBe(12000)
+      accepted.wrapper.unmount()
+    })
+
+    it('asks for a new responder port as well', async () => {
+      const { wrapper, confirms } = await submitWith('responderPort', 12001, false)
+      expect(confirms.calls).toHaveLength(1)
+      expect(confirms.last().message).toContain('探测响应端口')
+      expect(api.saveKernelMeshSettings).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+  })
+
   it('refuses a domain suffix outside internal before saving and flags a saved one', async () => {
     const wrapper = mount(MeshSettings, {
       props: { settings: { name_suffix: 'mesh.home.arpa', host_group_supernet: '10.127.0.0/16', host_group_prefix: 24, reserved_ranges: [], warnings: ['name_suffix_invalid'] } },
@@ -282,7 +330,7 @@ describe('mesh addresses', () => {
         bridge_alerts: [{ code: 'legacy_bridge_insufficient', region_id: 1, region_code: 'cn', online: 1, total: 1 }],
         warnings: ['bridge_address_conflict', 'legacy_bridge_platform_unsupported', 'legacy_bridge_platform_unknown']
       }),
-      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11012, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
+      { id: 2, code: 'ok', name: 'Fine Net', secure_mode: true, cipher: 'chacha20', listen_port: 11022, cidr: '10.130.0.0/16', subnets: [], peers: [], bridges: [], bridges_by_region: [], bridge_alerts: [{ code: 'legacy_bridge_missing', region_id: null, region_code: '', online: 0, total: 0 }], warnings: [] }
     ])
     api.saveKernelMeshLegacyNetwork.mockResolvedValue({ id: 1 })
     const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
@@ -347,6 +395,16 @@ describe('mesh addresses', () => {
     const form = document.querySelector('[data-testid="mesh-legacy-form"]')
     expect(form.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11014')
     expect(form.querySelector('[data-testid="mesh-legacy-name"]').disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('skips the saved responder and transition ports when it suggests a port', async () => {
+    api.listKernelMeshLegacyNetworks.mockResolvedValue([])
+    const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS, settings: { responder_port: 11011, transition_port: 11012 } }, attachTo: document.body })
+    await flushPromises()
+    wrapper.get('[data-testid="mesh-legacy-add"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="mesh-legacy-port"]').value).toBe('11013')
     wrapper.unmount()
   })
 

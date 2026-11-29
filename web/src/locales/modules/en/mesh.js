@@ -57,6 +57,9 @@ export default {
       },
       // The command is fixed to the installer's service and process names until the panel has a takeover setting; then it follows that list.
       takeoverHelp: 'The original mesh program is still running on this node, so the Agent holds the mesh configuration. Run anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh as root on the node, from the deployment tool, to stop it.',
+      transitionPort: 'Transition port',
+      heldForLocalLegacy: 'Enter the legacy network {name} under "Legacy networks" first. No mesh configuration is sent to this node until it is entered.',
+      regionProbeHint: 'The node kernel does not report mesh_region_probe: upgrade the kernel, or enter the legacy network first.',
       localLegacy: {
         badge: 'Local legacy network kept',
         help: 'Register a legacy network with the same name under "Legacy networks" (network name: {name}). Until delivery sets are available, add the node as a bridge only when it is certain to act as one; otherwise leave it as it is and the legacy network keeps running.',

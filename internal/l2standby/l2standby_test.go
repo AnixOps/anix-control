@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/egressroute"
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -207,4 +208,23 @@ func TestPrepareRemovesStaleInactiveChannels(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, res.Removed)
 	require.Empty(t, res.Overview.Stale)
+}
+
+// The relay port keeps off the mesh's ports on the exit node: the listen
+// port of a legacy network it bridges.
+func TestFreePortKeepsOffTheMeshPorts(t *testing.T) {
+	s := newService(t)
+	require.NoError(t, s.DB.AutoMigrate(model.MeshModels()...))
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	// PortFirst is taken on jp (node 50) by a protocol; the next one by a
+	// legacy network.
+	network := model.MeshLegacyNetwork{Code: "old", Name: "Old", SecretSealed: "x", Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: PortFirst + 1, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, s.DB.Create(&network).Error)
+	require.NoError(t, s.DB.Create(&model.MeshLegacyBridge{LegacyNetworkID: network.ID, NodeRef: "proxy-50", Address: "10.126.0.5", CreatedAt: now}).Error)
+	port, err := freePort(s.DB, 50)
+	require.NoError(t, err)
+	require.Equal(t, PortFirst+2, port)
+	port, err = freePort(s.DB, 29)
+	require.NoError(t, err)
+	require.Equal(t, PortFirst, port, "another node is not affected")
 }

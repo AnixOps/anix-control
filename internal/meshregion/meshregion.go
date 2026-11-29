@@ -170,6 +170,19 @@ type MemberView struct {
 	// LocalLegacy: the local legacy networks the node's Agent keeps
 	// (legacylocal.go), on the home row only.
 	LocalLegacy []LocalLegacy `json:"local_legacy"`
+	// HeldForLocalLegacy: on the home row, the registered names of local
+	// legacy networks no legacy network of the panel has, while the node's
+	// mesh member is held for them (it has such a registration and its report
+	// does not list mesh_legacy_keep); empty otherwise.
+	HeldForLocalLegacy []string `json:"held_for_local_legacy"`
+	// OnTransitionPort: on the home row, the node's region network listens on
+	// the transition port, because its legacy network comes from the machine (a
+	// held node keeps the member it has, so it is false there).
+	OnTransitionPort bool `json:"on_transition_port"`
+	// TransitionPortConflict: with OnTransitionPort, what else listens on
+	// the transition port at the node (a phrase naming the use); empty when
+	// nothing known does.
+	TransitionPortConflict string `json:"transition_port_conflict,omitempty"`
 	// DeliveredIDs: the ids of the networks the panel delivers to the node
 	// (its enabled regions and the legacy networks it bridges); a reported
 	// id outside them that has the form legacy-local[-N] is a kept local
@@ -225,6 +238,14 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
+	memberRefs := make([]string, 0, len(infos))
+	for ref := range infos {
+		memberRefs = append(memberRefs, ref)
+	}
+	holds, err := localHolds(db, memberRefs, payloads)
+	if err != nil {
+		return nil, err
+	}
 	resolvers, err := resolverAddresses(db, regions)
 	if err != nil {
 		return nil, err
@@ -277,6 +298,18 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 			view.Warnings = append(view.Warnings, WarningMeshConfigHeld)
 		}
 		view.LocalLegacy = []LocalLegacy{}
+		view.HeldForLocalLegacy = []string{}
+		if hold := holds[member.NodeRef]; member.Home {
+			view.OnTransitionPort = hold.Machine && !hold.Held
+			if view.OnTransitionPort {
+				if view.TransitionPortConflict, err = transitionPortConflict(db, member.NodeRef); err != nil {
+					return nil, err
+				}
+			}
+			if hold.Held {
+				view.HeldForLocalLegacy = hold.Unmatched
+			}
+		}
 		view.DeliveredIDs = make([]string, 0, len(delivered[member.NodeRef]))
 		for id := range delivered[member.NodeRef] {
 			view.DeliveredIDs = append(view.DeliveredIDs, id)
@@ -982,11 +1015,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if err != nil || !wait {
 			return nil, err
 		}
-		directory, err := defaultDirectory(db)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"networks": []map[string]any{}, "region": regionObject(directory, nil, "", nil)}, nil
+		return waitingMember(db)
 	}
 	boundary := false
 	ids := make([]uint, 0, len(own))
@@ -1009,6 +1038,17 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		Order("id ASC").Find(&boundaries).Error; err != nil {
 		return nil, err
 	}
+	// The port of the region network at each node that is a peer, and at
+	// this one: the transition port where the node keeps a local legacy
+	// network on the region port (localhold.go).
+	portRefs := []string{node.String()}
+	for _, peer := range boundaries {
+		portRefs = append(portRefs, peer.NodeRef)
+	}
+	ports, err := regionPorts(db, portRefs)
+	if err != nil {
+		return nil, err
+	}
 	peers := map[uint][]map[string]any{}
 	hosts := map[string]string{}
 	for _, peer := range boundaries {
@@ -1021,7 +1061,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			host, hosts[peer.NodeRef] = info.host, info.host
 		}
 		if host != "" {
-			peers[peer.RegionID] = append(peers[peer.RegionID], map[string]any{"server": host, "port": Port, "transport": "tcp"})
+			peers[peer.RegionID] = append(peers[peer.RegionID], map[string]any{"server": host, "port": ports[peer.NodeRef], "transport": "tcp"})
 		}
 	}
 	dns, err := dnsSection(db)
@@ -1098,7 +1138,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
 			"secret": regionSecretReference(region), "secure_mode": true, "cipher": networkCipher,
 			"address": fmt.Sprintf("%s/%d", member.Address, prefix.Bits()), "role": "full",
-			"listen":      []map[string]any{{"transport": "tcp", "port": Port}, {"transport": "udp", "port": Port}},
+			"listen":      []map[string]any{{"transport": "tcp", "port": ports[node.String()]}, {"transport": "udp", "port": ports[node.String()]}},
 			"peers":       regionPeers,
 			"subnets":     map[string]any{"accept": []string{}, "advertise": advertise},
 			"routing":     map[string]any{"policy": policy, "paths": []any{}},
@@ -1234,6 +1274,7 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	// that, an earlier observedAt is the node's clock set back, and the
 	// report is taken.
 	dropped := false
+	previousPayload := ""
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var previous []model.MeshStatus
 		if err := forUpdate(tx).Where("node_ref = ?", node.String()).Limit(1).Find(&previous).Error; err != nil {
@@ -1242,6 +1283,7 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 		var last *model.MeshStatus
 		if len(previous) > 0 {
 			last = &previous[0]
+			previousPayload = last.Payload
 			if observedAt.Before(last.ObservedAt) && receivedAt.Sub(last.ReceivedAt) < reorderWindow {
 				droppedReports.Add(1)
 				slog.Warn("mesh: dropped a status report observed before the stored one", "node", node.String(),
@@ -1268,6 +1310,9 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 		return releaseHolds(tx, node.String(), last, row.Payload, receivedAt)
 	})
 	if err != nil || dropped {
+		return err
+	}
+	if err := localReportChanged(ctx, db, node, members > 0, previousPayload, string(payload)); err != nil {
 		return err
 	}
 	if memberless {

@@ -116,7 +116,7 @@ func TestLegacyNetworkValidation(t *testing.T) {
 		"legacy cidr": func(in *LegacyInput) { in.Code = "other"; in.Name = "Another"; in.CIDR = "10.126.0.0/16" },
 	} {
 		input := legacyInput()
-		input.ListenPort = 11012
+		input.ListenPort = 11022
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -395,7 +395,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 	input.Code, input.Name, input.CIDR, input.Subnets = "foo", "x", "10.140.0.0/16", nil
 	input.Name = "mesh-ap"
 	input.Code = "bar"
-	input.ListenPort = 11012
+	input.ListenPort = 11022
 	_, err = CreateLegacyNetwork(ctx, db, input, now)
 	require.NoError(t, err)
 	_, err = CreateRegion(ctx, db, RegionInput{Code: "ap", Name: "x", CIDR: "10.141.0.0/16"}, now)
@@ -420,7 +420,7 @@ func TestLegacyOverlapBothWays(t *testing.T) {
 		},
 	} {
 		input := legacyInput()
-		input.ListenPort = 11012
+		input.ListenPort = 11022
 		change(&input)
 		_, err := CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrConflict, name)
@@ -673,7 +673,7 @@ func TestLegacyReservedCodes(t *testing.T) {
 		_, err := CreateRegion(ctx, db, RegionInput{Code: code, Name: "x", CIDR: "10.160.0.0/16"}, now)
 		require.ErrorIs(t, err, ErrInvalid, "region "+code)
 		input := legacyInput()
-		input.Code, input.Name, input.CIDR, input.ListenPort = code, "Other", "10.131.0.0/16", 11012
+		input.Code, input.Name, input.CIDR, input.ListenPort = code, "Other", "10.131.0.0/16", 11022
 		_, err = CreateLegacyNetwork(ctx, db, input, now)
 		require.ErrorIs(t, err, ErrInvalid, "legacy "+code)
 		// Updates are checked too: the legacy code never changes, so a
@@ -716,7 +716,7 @@ func TestLegacySubnetOverlapBothOrders(t *testing.T) {
 	require.NoError(t, err)
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24"}, now)
 	require.NoError(t, err)
-	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11012, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
+	require.ErrorIs(t, create("a1", "10.130.0.0/16", 11022, "192.168.0.0/16"), ErrConflict, "F first, subnets around it")
 	require.NoError(t, create("a2", "10.130.0.0/16", 11023, "172.20.0.0/16"))
 	_, err = SetDeviceSubnets(ctx, db, enrolled.DeviceID, []string{"192.168.77.0/24", "172.20.5.0/24"}, now)
 	require.ErrorIs(t, err, ErrConflict, "subnets first, F inside them")
@@ -1007,8 +1007,23 @@ func TestLegacyDeliveryByPlatform(t *testing.T) {
 		require.NoError(t, db.Create(&model.KernelNodeDesiredConfig{NodeKind: "proxy", NodeID: uint64(node), Revision: 3, ConfigHash: "stored", Format: "f",
 			ConfigJSON: document, BuiltAt: now, CreatedAt: now, UpdatedAt: now}).Error)
 	}
+	// itemOf is the legacy network item of the node's member as JSON.
+	itemOf := func(node uint32) string {
+		t.Helper()
+		member, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		for _, network := range member["networks"].([]map[string]any) {
+			if network["kind"] == KindLegacy {
+				encoded, err := json.Marshal(network)
+				require.NoError(t, err)
+				return string(encoded)
+			}
+		}
+		return ""
+	}
 	// proxy-2 and proxy-4 were delivered the item as Linux nodes.
 	deliveredBefore := map[uint32]string{2: encode(2), 4: encode(4)}
+	itemBefore := map[uint32]string{2: itemOf(2), 4: itemOf(4)}
 	for node, document := range deliveredBefore {
 		require.Contains(t, document, `"kind":"legacy"`)
 		store(node, document)
@@ -1030,13 +1045,25 @@ func TestLegacyDeliveryByPlatform(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{}, member["networks"].([]map[string]any)[0]["subnets"].(map[string]any)["advertise"])
 	require.Equal(t, []string{"cn"}, legacyIDs(5))
-	// Had the item: kept byte for byte, with the ranges it advertised.
+	// Had the item: the item is kept byte for byte (it is never withdrawn),
+	// but its region network no longer advertises the legacy ranges, as the
+	// node does not forward.
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(2))
-	require.Equal(t, deliveredBefore[2], encode(2))
+	require.Equal(t, withoutAdvertise(t, itemBefore[2]), withoutAdvertise(t, itemOf(2)))
+	require.Contains(t, itemOf(2), `"advertise":[]`)
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(4))
-	require.Equal(t, deliveredBefore[4], encode(4))
-	// Unknown platform: delivered.
+	require.Equal(t, withoutAdvertise(t, itemBefore[4]), withoutAdvertise(t, itemOf(4)))
+	require.Contains(t, itemOf(4), `"advertise":[]`)
+	for _, node := range []uint32{2, 4} {
+		member, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		require.Equal(t, []string{}, member["networks"].([]map[string]any)[0]["subnets"].(map[string]any)["advertise"], "proxy-%d", node)
+	}
+	// Unknown platform: delivered, but it advertises nothing either.
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(3))
+	member, err = NodeMember(db, proxy(3))
+	require.NoError(t, err)
+	require.Equal(t, []string{}, member["networks"].([]map[string]any)[0]["subnets"].(map[string]any)["advertise"])
 
 	// The list says so: the platforms and both alerts, the unknown one as an
 	// alert only.
@@ -1049,6 +1076,9 @@ func TestLegacyDeliveryByPlatform(t *testing.T) {
 		platforms[bridge.NodeRef] = bridge.Platform
 	}
 	require.Equal(t, map[string]string{"proxy-1": "windows", "proxy-2": "windows", "proxy-3": "", "proxy-4": "freebsd", "proxy-5": "darwin"}, platforms)
+	for _, bridge := range views[0].Bridges {
+		require.False(t, bridge.Forwards, bridge.NodeRef)
+	}
 
 	// Nothing is ever replaced by an empty or partial member: a stored
 	// document that cannot be read builds nothing instead of a guess.
@@ -1146,24 +1176,156 @@ func TestLegacyListenPortAgainstTheNodesPorts(t *testing.T) {
 }
 
 func TestSuggestLegacyListenPort(t *testing.T) {
-	require.Equal(t, 11011, SuggestLegacyListenPort(nil, DefaultResponderPort))
-	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011}, DefaultResponderPort), "11012 transition, 11013 responder")
-	require.Equal(t, 11015, SuggestLegacyListenPort([]int{11011, 11014}, DefaultResponderPort))
-	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011, 11012}, DefaultResponderPort))
-	require.Equal(t, 11011, SuggestLegacyListenPort([]int{11010}, DefaultResponderPort), "11010 is skipped whether used or not")
-	// A saved responder port is skipped as well as the default one.
-	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011, 11014}, 11015))
+	const responder, transition = DefaultResponderPort, DefaultTransitionPort
+	require.Equal(t, 11011, SuggestLegacyListenPort(nil, responder, transition, nil))
+	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011}, responder, transition, nil), "11012 transition, 11013 responder")
+	require.Equal(t, 11015, SuggestLegacyListenPort([]int{11011, 11014}, responder, transition, nil))
+	require.Equal(t, 11014, SuggestLegacyListenPort([]int{11011, 11012}, responder, transition, nil))
+	require.Equal(t, 11011, SuggestLegacyListenPort([]int{11010}, responder, transition, nil), "11010 is skipped whether used or not")
+	// Saved responder and transition ports are skipped as well as the default ones.
+	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011, 11014}, 11015, transition, nil))
+	require.Equal(t, 11017, SuggestLegacyListenPort([]int{11011, 11014}, 11015, 11016, nil))
+	// So is every other port the bridge nodes listen on.
+	require.Equal(t, 11016, SuggestLegacyListenPort([]int{11011}, responder, transition, []int{11014, 11015}))
 	require.Equal(t, 0, SuggestLegacyListenPort(func() []int {
 		all := make([]int, 0, 65535-11011+1)
 		for port := 11011; port <= 65535; port++ {
 			all = append(all, port)
 		}
 		return all
-	}(), DefaultResponderPort))
+	}(), responder, transition, nil))
+}
+
+// The suggestion of the database: the saved legacy ports, the saved responder
+// and transition ports and what the bridge nodes listen on.
+func TestSuggestListenPortOfTheDatabase(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	port, err := SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11011, port)
+	row := newLegacy(t, db)
+	_, err = AddNode(ctx, db, cn.ID, proxy(1), false, now)
+	require.NoError(t, err)
+	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-1", Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.NodeProtocol{NodeID: 1, Name: "vless-in", Type: model.ProtocolVLESS, Port: 11014, Enable: 1}).Error)
+	port, err = SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11015, port, "11011 and 11012 to 11014 are taken: 11011 by the network, 11012 and 11013 reserved, 11014 by the node")
+	save := baseSettings()
+	save.TransitionPort, save.ResponderPort = 11015, 11016
+	_, err = SaveSettings(ctx, db, save, now)
+	require.NoError(t, err)
+	port, err = SuggestListenPort(ctx, db)
+	require.NoError(t, err)
+	require.Equal(t, 11017, port)
 }
 
 func ptr(s string) *string { return &s }
 
 func forwardNode(id uint32) agentcontrol.AgentNode {
 	return agentcontrol.AgentNode{Kind: agentcontrol.NodeKindForward, ID: id}
+}
+
+// P1 of the review of the first legacy network release: a bridge node that
+// does not run Linux, or of which the platform is unknown, is not counted
+// online (so the bridge alerts fire) and does not advertise the legacy ranges
+// in its home region network; a Linux node does both. The legacy item is
+// delivered in every case.
+func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
+	db, cn, _ := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	for i, address := range []string{"10.126.0.5", "10.126.0.6", "10.126.0.7"} {
+		id := uint32(i + 1)
+		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
+		require.NoError(t, err)
+		_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: proxy(id).String(), Address: address}, now)
+		require.NoError(t, err)
+		report := `{"platform":"linux","networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`
+		require.NoError(t, db.Save(&model.MeshStatus{NodeRef: proxy(id).String(), Payload: report, ObservedAt: now, ReceivedAt: now}).Error)
+	}
+	advertiseOf := func(node uint32, items int) []string {
+		t.Helper()
+		member, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		networks := member["networks"].([]map[string]any)
+		require.Len(t, networks, items)
+		return networks[0]["subnets"].(map[string]any)["advertise"].([]string)
+	}
+	// legacyItemAdvertise is what the legacy item itself advertises.
+	legacyItemAdvertise := func(node uint32, items int) []string {
+		t.Helper()
+		member, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		networks := member["networks"].([]map[string]any)
+		require.Len(t, networks, items)
+		require.Equal(t, KindLegacy, networks[items-1]["kind"])
+		return networks[items-1]["subnets"].(map[string]any)["advertise"].([]string)
+	}
+	// The legacy item is delivered to a Linux node and to one of which the
+	// platform is unknown.
+	advertise := func(node uint32) []string { t.Helper(); return advertiseOf(node, 2) }
+	online := func() (int, []bool) {
+		t.Helper()
+		views, err := LegacyNetworks(ctx, db, now)
+		require.NoError(t, err)
+		flags := []bool{}
+		for _, bridge := range views[0].Bridges {
+			flags = append(flags, bridge.Online)
+		}
+		return views[0].BridgesByRegion[0].Online, flags
+	}
+	count, flags := online()
+	require.Equal(t, 3, count)
+	require.Equal(t, []bool{true, true, true}, flags)
+	require.Contains(t, advertise(1), "10.126.0.0/16")
+	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16", "a Linux bridge advertises the regions through the legacy item")
+	// proxy-2 had the legacy item delivered while it was a Linux node.
+	stored, err := NodeMember(db, proxy(2))
+	require.NoError(t, err)
+
+	// proxy-2 reports windows, proxy-3 reports nothing about its platform and
+	// joined without one: neither is online, neither advertises the range.
+	require.NoError(t, db.Save(&model.MeshStatus{NodeRef: "proxy-2", Payload: `{"platform":"windows","networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	require.NoError(t, db.Save(&model.MeshStatus{NodeRef: "proxy-3", Payload: `{"networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`, ObservedAt: now, ReceivedAt: now}).Error)
+	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 3).Update("server_os", nil).Error)
+	count, flags = online()
+	require.Equal(t, 1, count)
+	require.Equal(t, []bool{true, false, false}, flags)
+	require.Contains(t, advertise(1), "10.126.0.0/16")
+	require.Contains(t, advertise(1), "192.168.50.0/24")
+	// A known non-Linux node that was never given the legacy item does not
+	// get it (an item it already has is kept: see the desired configuration
+	// tests); either way it advertises no legacy range.
+	require.Equal(t, []string{}, advertiseOf(2, 1))
+	require.Equal(t, []string{}, advertise(3))
+	// Q2 of the review of #690: the legacy item that is delivered anyway (to
+	// the node of unknown platform, and to the non-Linux node that has it in
+	// its stored configuration) advertises no region range either.
+	require.Equal(t, []string{}, legacyItemAdvertise(3, 2))
+	storeMesh(t, db, 2, stored)
+	require.Equal(t, []string{}, advertiseOf(2, 2), "the item it already has is kept, advertising nothing")
+	require.Equal(t, []string{}, legacyItemAdvertise(2, 2))
+	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16")
+	views, err := LegacyNetworks(ctx, db, now)
+	require.NoError(t, err)
+	require.Equal(t, AlertLegacyBridgeInsufficient, views[0].BridgeAlerts[0].Code, "only one Linux bridge counts")
+	require.Equal(t, []bool{true, false, false}, []bool{views[0].Bridges[0].Forwards, views[0].Bridges[1].Forwards, views[0].Bridges[2].Forwards})
+}
+
+// withoutAdvertise answers a network item with its subnets.advertise empty,
+// re-encoded: a bridge node that does not forward keeps its legacy item
+// with nothing else changed but no range advertised.
+func withoutAdvertise(t *testing.T, item string) string {
+	t.Helper()
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
+	if subnets, ok := parsed["subnets"].(map[string]any); ok {
+		subnets["advertise"] = []any{}
+	}
+	encoded, err := json.Marshal(parsed)
+	require.NoError(t, err)
+	return string(encoded)
 }
