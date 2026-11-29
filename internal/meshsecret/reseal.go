@@ -55,13 +55,32 @@ func Reseal(ctx context.Context, db *gorm.DB, oldKEK, newKEK string) (Counts, er
 		if counts.Legacy, err = resealTable(tx, tableLegacy, KindLegacy, oldKEK, newKEK, blobs); err != nil {
 			return err
 		}
-		counts.Desired, err = RewriteDesiredRows(tx, `%`+ReferencePrefix+`%`, func(_ map[string]any, secret string) (string, bool, error) {
+		counts.Desired, err = RewriteDesiredRows(tx, `%`+ReferencePrefix+`%`, func(_ string, _ map[string]any, secret string) (string, bool, error) {
 			if !IsReference(secret) {
 				return secret, true, nil
 			}
 			kind, ref, _, err := ParseReference(secret)
 			if err != nil {
 				return "", false, err
+			}
+			if kind == KindOrphan {
+				// The key of a network that was gone when migration 0061
+				// ran: not in a table, sealed in the reference itself. It
+				// is sealed again like the rest and stays held.
+				label, aad, err := LabelAndAAD(kind, ref)
+				if err != nil {
+					return "", false, err
+				}
+				_, _, blob, _ := ParseReference(secret)
+				plain, err := OpenWith(oldKEK, label, aad, blob)
+				if err != nil {
+					return "", false, fmt.Errorf("orphan network key does not open under the old root key: %w", err)
+				}
+				sealed, err := SealWith(newKEK, label, aad, plain)
+				if err != nil {
+					return "", false, err
+				}
+				return Reference(kind, ref, sealed), true, nil
 			}
 			blob, ok := blobs[kind+":"+ref]
 			if !ok {
@@ -126,13 +145,14 @@ func resealTable(tx *gorm.DB, table, kind, oldKEK, newKEK string, blobs map[stri
 // once.
 const desiredBatch = 100
 
-// RewriteDesiredRows applies visit (RewriteNetworks) to the stored desired
+// RewriteDesiredRows applies visit (RewriteNetworks, given the node's
+// reference "<kind>-<id>" first) to the stored desired
 // configurations whose document matches the LIKE pattern, and stores each
 // one that changed: the hash is the SHA-256 of the new document and the
 // revision grows by one, as the kernel does for any change of the hash. It
 // answers the number of rows changed; none when the table does not exist.
 // The errors name a node and never hold a key.
-func RewriteDesiredRows(tx *gorm.DB, like string, visit func(item map[string]any, secret string) (string, bool, error)) (int, error) {
+func RewriteDesiredRows(tx *gorm.DB, like string, visit func(node string, item map[string]any, secret string) (string, bool, error)) (int, error) {
 	if !tx.Migrator().HasTable(tableDesired) {
 		return 0, nil
 	}
@@ -151,7 +171,10 @@ func RewriteDesiredRows(tx *gorm.DB, like string, visit func(item map[string]any
 		}
 		for _, row := range rows {
 			after = row.ID
-			document, changed, err := RewriteNetworks(row.ConfigJSON, visit)
+			node := fmt.Sprintf("%s-%d", row.NodeKind, row.NodeID)
+			document, changed, err := RewriteNetworks(row.ConfigJSON, func(item map[string]any, secret string) (string, bool, error) {
+				return visit(node, item, secret)
+			})
 			if err != nil {
 				return 0, fmt.Errorf("the desired configuration of %s-%d: %w", row.NodeKind, row.NodeID, err)
 			}

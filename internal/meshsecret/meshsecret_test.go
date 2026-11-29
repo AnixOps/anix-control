@@ -194,6 +194,35 @@ func TestReference(t *testing.T) {
 	}
 }
 
+// An orphan reference is parsed and has a label and additional data (the hold
+// and re-seal paths), and is never opened for delivery.
+func TestOrphanReference(t *testing.T) {
+	meshsecrettest.Use(t)
+	ref := meshsecret.OrphanRef("proxy-1", "zz:odd")
+	assert.NotContains(t, ref, ":")
+	label, aad, err := meshsecret.LabelAndAAD(meshsecret.KindOrphan, ref)
+	require.NoError(t, err)
+	assert.Equal(t, rootkey.LabelMeshOrphanSecret, label)
+	assert.Equal(t, "orphan:proxy-1:zz:odd", aad)
+	sealed, err := meshsecret.Seal(label, aad, plain)
+	require.NoError(t, err)
+	reference := meshsecret.Reference(meshsecret.KindOrphan, ref, sealed)
+	assert.True(t, strings.HasPrefix(reference, "sealed:v1:orphan:"+ref+":v1:"), reference)
+	kind, parsedRef, blob, err := meshsecret.ParseReference(reference)
+	require.NoError(t, err)
+	assert.Equal(t, meshsecret.KindOrphan, kind)
+	assert.Equal(t, ref, parsedRef)
+	assert.Equal(t, sealed, blob)
+	_, err = meshsecret.OpenReference(reference)
+	require.ErrorIs(t, err, meshsecret.ErrOrphan)
+	_, err = meshsecret.OpenReferenceWith(meshsecrettest.KEK, reference)
+	require.ErrorIs(t, err, meshsecret.ErrOrphan)
+	for _, bad := range []string{"", "!", meshsecret.OrphanRef("", "x"), "cHJveHktMQ"} {
+		_, _, err := meshsecret.LabelAndAAD(meshsecret.KindOrphan, bad)
+		require.Error(t, err, bad)
+	}
+}
+
 // RewriteNetworks changes the secrets and the items it is asked to and
 // nothing else: the result is what the builder would have encoded.
 func TestRewriteNetworks(t *testing.T) {
@@ -286,6 +315,14 @@ func TestReseal(t *testing.T) {
 		`{"id":"gone","kind":"legacy","secret":"` + meshsecret.Reference(meshsecret.KindLegacy, "gone", legacySealed) + `"}]}}`
 	require.NoError(t, db.Create(&model.KernelNodeDesiredConfig{NodeKind: "proxy", NodeID: 1, Revision: 4, ConfigHash: strings.Repeat("a", 64), Format: "f", ConfigJSON: document}).Error)
 	require.NoError(t, db.Create(&model.KernelNodeDesiredConfig{NodeKind: "proxy", NodeID: 2, Revision: 1, ConfigHash: strings.Repeat("b", 64), Format: "f", ConfigJSON: `{"kind":"proxy"}`}).Error)
+	// A held orphan key (migration 0061), sealed under the old root key.
+	orphanRef := meshsecret.OrphanRef("proxy-3", "zz")
+	orphanLabel, orphanAAD, err := meshsecret.LabelAndAAD(meshsecret.KindOrphan, orphanRef)
+	require.NoError(t, err)
+	orphanSealed, err := meshsecret.SealWith(oldKEK, orphanLabel, orphanAAD, "orphan-key")
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.KernelNodeDesiredConfig{NodeKind: "proxy", NodeID: 3, Revision: 2, ConfigHash: strings.Repeat("c", 64), Format: "f",
+		ConfigJSON: `{"kind":"proxy","mesh":{"networks":[{"id":"zz","kind":"legacy","secret":"` + meshsecret.Reference(meshsecret.KindOrphan, orphanRef, orphanSealed) + `"}]}}`}).Error)
 
 	// A key sealed under neither root key fails the whole run, and nothing
 	// changes.
@@ -310,7 +347,7 @@ func TestReseal(t *testing.T) {
 
 	counts, err := meshsecret.Reseal(ctx, db, oldKEK, newKEK)
 	require.NoError(t, err)
-	assert.Equal(t, meshsecret.Counts{Regions: 1, Legacy: 1, Desired: 1}, counts)
+	assert.Equal(t, meshsecret.Counts{Regions: 1, Legacy: 1, Desired: 2}, counts)
 
 	var region, empty model.MeshRegion
 	require.NoError(t, db.Where("code = ?", "cn").First(&region).Error)
@@ -327,6 +364,27 @@ func TestReseal(t *testing.T) {
 	opened, err = meshsecret.OpenWith(newKEK, rootkey.LabelMeshLegacySecret, "legacy:old", legacy.SecretSealed)
 	require.NoError(t, err)
 	assert.Equal(t, "legacy-key", opened)
+
+	// The orphan reference is sealed again under the new root key and stays
+	// an orphan.
+	var held model.KernelNodeDesiredConfig
+	require.NoError(t, db.Where("node_id = ?", 3).First(&held).Error)
+	assert.Equal(t, uint64(3), held.Revision)
+	assert.NotContains(t, held.ConfigJSON, orphanSealed)
+	var heldDoc struct {
+		Mesh struct {
+			Networks []struct{ Secret string } `json:"networks"`
+		} `json:"mesh"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(held.ConfigJSON), &heldDoc))
+	orphanKind, _, orphanBlob, err := meshsecret.ParseReference(heldDoc.Mesh.Networks[0].Secret)
+	require.NoError(t, err)
+	assert.Equal(t, meshsecret.KindOrphan, orphanKind)
+	opened, err = meshsecret.OpenWith(newKEK, orphanLabel, orphanAAD, orphanBlob)
+	require.NoError(t, err)
+	assert.Equal(t, "orphan-key", opened)
+	_, err = meshsecret.OpenWith(oldKEK, orphanLabel, orphanAAD, orphanBlob)
+	require.Error(t, err)
 
 	var row model.KernelNodeDesiredConfig
 	require.NoError(t, db.Where("node_id = ?", 1).First(&row).Error)

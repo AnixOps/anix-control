@@ -234,6 +234,7 @@
 //     under the root key (v5_mesh_region.secret_sealed, internal/meshsecret),
 //     the legacy network keys of 0059 are written again in the v1 sealed
 //     form, and the stored desired configurations hold references to the
-//     sealed keys instead of the keys. A Go step; it needs the root key
+//     sealed keys instead of the keys (a network that no longer exists is sealed
+//     as an orphan reference, which is held and never delivered). A Go step; it needs the root key
 //     (meshsecret.KEK) only when there is a key to seal.
 package migrations

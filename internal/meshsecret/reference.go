@@ -1,6 +1,7 @@
 package meshsecret
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +16,37 @@ const (
 	KindRegion = "region"
 	// KindLegacy: the key of a legacy network; the reference is its code.
 	KindLegacy = "legacy"
+	// KindOrphan: a plaintext key found by migration 0061 in a stored desired
+	// configuration whose network no longer exists, sealed so that no
+	// plaintext stays; the reference is OrphanRef(node, network id). It is
+	// only held and re-sealed (Reseal), never opened for delivery: see
+	// OpenReferenceWith.
+	KindOrphan = "orphan"
 )
+
+// ErrOrphan reports an orphan reference being opened for delivery, which is
+// never done: the node's stored row is held until a rebuild replaces it.
+var ErrOrphan = errors.New("meshsecret: the key of a network that no longer exists is not delivered")
+
+// OrphanRef is the colon-free reference of the orphan key of network id in
+// the stored configuration of node (such as "proxy-1"): the base64url
+// encoding of node, a NUL byte and id.
+func OrphanRef(node, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(node + "\x00" + id))
+}
+
+// orphanParts is OrphanRef undone.
+func orphanParts(ref string) (node, id string, err error) {
+	raw, err := base64.RawURLEncoding.DecodeString(ref)
+	if err != nil {
+		return "", "", ErrCorrupt
+	}
+	node, id, ok := strings.Cut(string(raw), "\x00")
+	if !ok || node == "" || id == "" {
+		return "", "", ErrCorrupt
+	}
+	return node, id, nil
+}
 
 // ReferencePrefix starts the secret of a network item in a stored desired
 // configuration: "sealed:v1:<kind>:<ref>:<blob>", blob being the row's
@@ -25,7 +56,9 @@ const (
 const ReferencePrefix = "sealed:" + Version + ":"
 
 // LabelAndAAD answers the derivation label and the additional data of the
-// key of kind and ref.
+// key of kind and ref. KindOrphan is answered for the hold and re-seal paths
+// only (the additional data "orphan:<node>:<network id>"); delivery never
+// opens it (OpenReferenceWith).
 func LabelAndAAD(kind, ref string) (label, aad string, err error) {
 	if ref == "" || strings.Contains(ref, ":") {
 		return "", "", fmt.Errorf("meshsecret: the reference of a %s key is not valid", kind)
@@ -35,6 +68,12 @@ func LabelAndAAD(kind, ref string) (label, aad string, err error) {
 		return rootkey.LabelMeshRegionSecret, "region:" + ref, nil
 	case KindLegacy:
 		return rootkey.LabelMeshLegacySecret, "legacy:" + ref, nil
+	case KindOrphan:
+		node, id, err := orphanParts(ref)
+		if err != nil {
+			return "", "", fmt.Errorf("meshsecret: the reference of a %s key is not valid", kind)
+		}
+		return rootkey.LabelMeshOrphanSecret, "orphan:" + node + ":" + id, nil
 	}
 	return "", "", errors.New("meshsecret: unknown kind of network key")
 }
@@ -63,7 +102,8 @@ func ParseReference(value string) (kind, ref, blob string, err error) {
 	return parts[0], parts[1], parts[2], nil
 }
 
-// OpenReference opens the key a reference names, under KEK.
+// OpenReference opens the key a reference names, under KEK. It never opens
+// an orphan reference (ErrOrphan).
 func OpenReference(value string) (string, error) { return OpenReferenceWith(KEK(), value) }
 
 // OpenReferenceWith is OpenReference under the key-encryption key kek.
@@ -71,6 +111,10 @@ func OpenReferenceWith(kek, value string) (string, error) {
 	kind, ref, blob, err := ParseReference(value)
 	if err != nil {
 		return "", err
+	}
+	if kind == KindOrphan {
+		// Never opened for delivery, whatever the root key: the node is held.
+		return "", ErrOrphan
 	}
 	label, aad, err := LabelAndAAD(kind, ref)
 	if err != nil {

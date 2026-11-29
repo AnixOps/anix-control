@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
@@ -32,10 +33,19 @@ var errMeshSecretKEK = errors.New("the mesh network keys need sealing and the ro
 //     the sealed key (meshsecret.Reference), and gives the row the hash and
 //     the revision of the changed document: the hash covers the references,
 //     never a key. A network that matches no region or legacy network with
-//     a sealed key fails the step, naming the node and the network and never
-//     a key; it is not left out of the document, because the Agent retires
-//     an item dropped from its configuration for good. The rows are rewritten rather than marked for a rebuild
-//     because a rebuilt row would restart at revision 1, behind the
+//     a sealed key (an orphan) does not fail the step. It is not left out of the document (the Agent
+//     retires an item dropped from its configuration for good) and its
+//     plaintext does not stay: it is sealed under the reference kind orphan
+//     (label "anixops mesh orphan secret v1", additional data
+//     "orphan:<node ref>:<network id>"), which delivery never opens, so the
+//     node's row is held (no snapshot is sent) and the panel starts. One
+//     warning per orphan names the node and the network, never the key. The
+//     next rebuild of the node (RefreshDesiredConfig or StoreDesiredConfig)
+//     replaces the row from the database and ends the hold. The panel does
+//     not rebuild at startup; a connected config.v1 Agent triggers
+//     RefreshDesiredConfig on its Hello and every minute, and for any other
+//     node an admin "sync node" does it. The rows are rewritten rather than
+//     marked for a rebuild because a rebuilt row would restart at revision 1, behind the
 //     revision an Agent already applied.
 //
 // Without a plaintext key and without a legacy key in the old form it needs
@@ -123,7 +133,7 @@ func sealMeshSecrets(ctx context.Context, tx *gorm.DB, _ string) error {
 	for _, region := range regions {
 		regionIDs[region.Code] = strconv.FormatUint(region.ID, 10)
 	}
-	_, err := meshsecret.RewriteDesiredRows(tx, `%"secret"%`, func(item map[string]any, secret string) (string, bool, error) {
+	_, err := meshsecret.RewriteDesiredRows(tx, `%"secret"%`, func(node string, item map[string]any, secret string) (string, bool, error) {
 		if meshsecret.IsReference(secret) {
 			return secret, true, nil
 		}
@@ -135,14 +145,29 @@ func sealMeshSecrets(ctx context.Context, tx *gorm.DB, _ string) error {
 		blob, ok := sealed[kind+":"+ref]
 		if ref == "" || !ok {
 			// A plaintext key must not stay in the row, and dropping the
-			// item would make the node's Agent retire the network for good.
-			// So the step fails, and the operator learns which node and
-			// network (RewriteDesiredRows names the node; the message holds
-			// no key). Delete the stale desired configuration row of the
-			// node (it is rebuilt on the next sync) or restore the network,
-			// then migrate again.
-			return "", false, fmt.Errorf("network %q (%s) matches no region or legacy network with a sealed key; "+
-				"remove the stale row of the node's desired configuration or restore the network, then migrate again", id, item["kind"])
+			// item would make the node's Agent retire the network for good,
+			// and failing would keep the panel from starting. Seal it as an
+			// orphan: it is never delivered, so the node is held until a
+			// rebuild replaces the row.
+			key, err := needKEK()
+			if err != nil {
+				return "", false, err
+			}
+			if id == "" {
+				id = "(no id)"
+			}
+			orphan := meshsecret.OrphanRef(node, id)
+			label, aad, err := meshsecret.LabelAndAAD(meshsecret.KindOrphan, orphan)
+			if err != nil {
+				return "", false, err
+			}
+			value, err := meshsecret.SealWith(key, label, aad, secret)
+			if err != nil {
+				return "", false, fmt.Errorf("network %q: %w", id, err)
+			}
+			slog.Warn("mesh: a stored desired configuration names a network that no longer exists, its key is sealed and the stored row is held until the node's configuration is rebuilt",
+				"node", node, "network", id)
+			return meshsecret.Reference(meshsecret.KindOrphan, orphan, value), true, nil
 		}
 		return meshsecret.Reference(kind, ref, blob), true, nil
 	})

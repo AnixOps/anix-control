@@ -201,11 +201,12 @@ func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
 	})
 }
 
-// A plaintext network key that matches no region or legacy network fails the
-// step, naming the node and the network and never the key, and everything
-// stays as it was: the item is not dropped (the Agent would retire the
-// network for good) and the plaintext does not stay.
-func TestMeshSecretSealingStepFailsOnAnUnmatchedNetwork(t *testing.T) {
+// A plaintext network key that matches no region or legacy network does not
+// fail the step (a failing migration would keep the panel from starting): it
+// is sealed as an orphan reference, no plaintext stays, the item is not
+// dropped (the Agent would retire the network for good), and delivery never
+// opens it, so the node is held until its row is rebuilt.
+func TestMeshSecretSealingStepSealsAnUnmatchedNetworkAsAnOrphan(t *testing.T) {
 	forEachDialect(t, func(t *testing.T, open opener) {
 		meshsecrettest.Use(t)
 		db := open(t)
@@ -216,16 +217,41 @@ func TestMeshSecretSealingStepFailsOnAnUnmatchedNetwork(t *testing.T) {
 		}}})
 		require.NoError(t, err)
 		require.NoError(t, db.Exec(`UPDATE v4_kernel_node_desired_config SET config_json = ? WHERE node_id = 1`, string(stale)).Error)
-		before := readMesh(t, db, false)
 		_, err = migrations.RunSteps(context.Background(), db, history[:at+1], migrateOptions())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "proxy-1")
-		assert.Contains(t, err.Error(), `"zz"`)
+		require.NoError(t, err)
+		after := readMesh(t, db, true)
 		for _, plain := range []string{cnKey, euKey, legacyKey, goneKey} {
-			assert.NotContains(t, err.Error(), plain)
+			assert.NotContains(t, after.DesiredTable, plain)
 		}
-		assert.False(t, db.Migrator().HasColumn("v5_mesh_region", "secret_sealed"), "the step rolled back")
-		assert.Equal(t, before, readMesh(t, db, false))
+		var networks []struct{ ID, Secret string }
+		var document struct {
+			Mesh struct {
+				Networks []struct{ ID, Secret string } `json:"networks"`
+			} `json:"mesh"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(after.Desired[1].ConfigJSON), &document))
+		networks = document.Mesh.Networks
+		require.Len(t, networks, 2, "the item is not dropped")
+		cnID, _, cnSealed := regionByCode(after, "cn")
+		assert.Equal(t, meshsecret.Reference(meshsecret.KindRegion, itoa(cnID), cnSealed), networks[0].Secret)
+
+		orphan := networks[1].Secret
+		kind, ref, blob, err := meshsecret.ParseReference(orphan)
+		require.NoError(t, err)
+		assert.Equal(t, meshsecret.KindOrphan, kind)
+		assert.Equal(t, meshsecret.OrphanRef("proxy-1", "zz"), ref)
+		label, aad, err := meshsecret.LabelAndAAD(kind, ref)
+		require.NoError(t, err)
+		assert.Equal(t, "orphan:proxy-1:zz", aad)
+		opened, err := meshsecret.Open(label, aad, blob)
+		require.NoError(t, err)
+		assert.Equal(t, goneKey, opened, "sealed, not lost")
+		// Delivery never opens it.
+		_, err = meshsecret.OpenReference(orphan)
+		require.ErrorIs(t, err, meshsecret.ErrOrphan)
+		assert.Equal(t, uint64(8), after.Desired[1].Revision)
+		sum := sha256.Sum256([]byte(after.Desired[1].ConfigJSON))
+		assert.Equal(t, hex.EncodeToString(sum[:]), after.Desired[1].ConfigHash)
 	})
 }
 

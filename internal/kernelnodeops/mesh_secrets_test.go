@@ -311,3 +311,42 @@ func TestHeldMeshConfigurationKeepsTheStoredRow(t *testing.T) {
 		}
 	})
 }
+
+// A stored row that migration 0061 left with an orphan reference (a network
+// that no longer exists) is held: it is never delivered, whatever the root
+// key. The next rebuild replaces it from the database and ends the hold.
+func TestOrphanReferenceHoldsTheRowUntilARebuild(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		_, built := env.build(t)
+
+		orphanRef := meshsecret.OrphanRef(env.node.String(), "zz")
+		label, aad, err := meshsecret.LabelAndAAD(meshsecret.KindOrphan, orphanRef)
+		require.NoError(t, err)
+		sealed, err := meshsecret.Seal(label, aad, "gone-network-key-0004")
+		require.NoError(t, err)
+		held := `{"kind":"proxy","mesh":{"networks":[{"id":"zz","kind":"legacy","secret":"` + meshsecret.Reference(meshsecret.KindOrphan, orphanRef, sealed) + `"}]}}`
+		sum := sha256.Sum256([]byte(held))
+		require.NoError(t, db.Model(&model.KernelNodeDesiredConfig{}).Where("id = ?", built.ID).
+			Updates(map[string]any{"config_json": held, "config_hash": hex.EncodeToString(sum[:])}).Error)
+
+		var row model.KernelNodeDesiredConfig
+		require.NoError(t, db.First(&row, built.ID).Error)
+		assert.NotContains(t, row.ConfigJSON, "gone-network-key-0004")
+		_, err = ConfigSnapshotOf(row)
+		require.ErrorIs(t, err, ErrKeyUnavailable, "the node is held, no snapshot")
+		_, err = WireHash(row)
+		require.ErrorIs(t, err, ErrKeyUnavailable)
+
+		// The next rebuild replaces the row from the database.
+		after, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, row.Revision+1, after.Revision)
+		assert.NotContains(t, after.ConfigJSON, meshsecret.KindOrphan+":")
+		snapshot, err := ConfigSnapshotOf(after)
+		require.NoError(t, err)
+		assert.Equal(t, env.regionKey(t), meshSecrets(t, snapshot.GetConfigJson())["cn"])
+	})
+}

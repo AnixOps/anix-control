@@ -40,6 +40,7 @@ func TestDerivationVectorsArePinned(t *testing.T) {
 		LabelLicenseCA:        "fdb9db8c9bb1c6f12cc5aad29d5b3b8308bbe1c8dded85db5d8a6151244396ae",
 		LabelMeshLegacySecret: "bbecb722fa7cc7ede94d2c136a356c3e3cfc8632226d8cd2889c975c1b43fb46",
 		LabelMeshRegionSecret: "f214b63582e0bc138d7c846e2008b1a912e36812bfe97e7cfbcc365065222c1a",
+		LabelMeshOrphanSecret: "26a00f7324afdcf7d65466d506a6ab18aa4ac5c958d71affb5a74b1fd44e70be",
 		LabelKEKID:            "ffd5553c972c5dbdca8be3fe12883da6e85adee7ca09884c3f0dd42281e828e3",
 	}
 	for label, want := range vectors {
@@ -57,6 +58,7 @@ func TestDerivationVectorsArePinned(t *testing.T) {
 	assert.Equal(t, "anixops entitlement license ca v1", LabelLicenseCA)
 	assert.Equal(t, "anixops mesh legacy secret v1", LabelMeshLegacySecret)
 	assert.Equal(t, "anixops mesh region secret v1", LabelMeshRegionSecret)
+	assert.Equal(t, "anixops mesh orphan secret v1", LabelMeshOrphanSecret)
 	assert.Equal(t, "anixops kek id v1", LabelKEKID)
 	// The key-version identifier: 8 bytes of the LabelKEKID derivation.
 	assert.Equal(t, "ffd5553c972c5dbd", key.KEKID())
