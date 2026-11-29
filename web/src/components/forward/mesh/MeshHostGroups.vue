@@ -24,7 +24,8 @@
           <span class="mesh-muted mesh-mono">{{ row.segment }}</span>
           <span v-if="(row.warnings || []).some(warning => hostGroupWarnings.includes(warning))" class="mesh-badges">
             <UiBadge v-if="row.warnings.includes('shared_address_space')" tone="warning" :label="t('meshAddr.common.sharedAddressSpace')" />
-            <UiBadge v-if="row.warnings.includes('gateway_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.gatewayInstanceShared')" />
+            <UiBadge v-if="row.warnings.includes('gateway_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.gatewayInstanceShared', { nodes: sharedNodes(row.gateway_shared_with) })" />
+            <UiBadge v-if="row.warnings.includes('standby_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.standbyInstanceShared', { nodes: sharedNodes(row.standby_shared_with) })" />
           </span>
         </span>
       </template>
@@ -36,6 +37,7 @@
       </template>
       <template #cell-region="{ row }">{{ regionName(row.region_id) }}</template>
     </UiDataTable>
+    <p v-if="groups?.some(group => (group.warnings || []).some(w => w === 'gateway_instance_shared' || w === 'standby_instance_shared'))" class="mesh-muted" data-testid="mesh-host-group-instance-help">{{ t('meshAddr.hostGroups.instanceSharedHelp') }}</p>
   </UiSection>
 
   <UiSection :title="t('meshAddr.deviceNames.title')" :description="t('meshAddr.deviceNames.description')" heading-tag="h2" data-testid="mesh-device-names">
@@ -125,8 +127,9 @@ const nameForm = ref(null)
 const saving = ref(false)
 const saveError = ref('')
 
-const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared']
+const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared', 'standby_instance_shared']
 const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
+const sharedNodes = refs => (refs || []).map(nodeName).join('、')
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const groupName = id => groups.value?.find(group => group.id === id)?.name || String(id)
 const nodeOptions = computed(() => props.members.map(member => ({ value: member.node_ref, label: `${member.node_name || member.node_ref} · ${member.region?.name || ''}` })))

@@ -124,7 +124,8 @@ func regionDNS(dns map[string]any, resolver string) map[string]any {
 // hostGroupSections answers the section "host_groups" of each region: the
 // groups whose gateway's home is the region. A group whose gateway has
 // not reported its instance id yet is left out, and so is a standby that
-// has not.
+// has not. A standby reporting the gateway's instance id is left out too:
+// the kernel rejects a backup_gateway equal to the gateway.
 func hostGroupSections(db *gorm.DB) (map[uint][]map[string]any, error) {
 	var groups []model.MeshHostGroup
 	if err := db.Order("id ASC").Find(&groups).Error; err != nil {
@@ -160,7 +161,7 @@ func hostGroupSections(db *gorm.DB) (map[uint][]map[string]any, error) {
 			continue
 		}
 		section := map[string]any{"cidr": group.Segment, "gateway": gateway}
-		if group.StandbyRef != nil && ids[*group.StandbyRef] != "" {
+		if group.StandbyRef != nil && ids[*group.StandbyRef] != "" && ids[*group.StandbyRef] != gateway {
 			section["backup_gateway"] = ids[*group.StandbyRef]
 		}
 		sections[home] = append(sections[home], section)
