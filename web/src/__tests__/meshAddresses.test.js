@@ -17,6 +17,7 @@ const api = vi.hoisted(() => ({
   revokeKernelMeshDevice: vi.fn(),
   listKernelMeshBridges: vi.fn(),
   listKernelMeshHostGroups: vi.fn(),
+  listKernelMeshDeviceNames: vi.fn(),
   saveKernelMeshBridge: vi.fn(),
   listKernelMeshPaths: vi.fn(),
   saveKernelMeshPath: vi.fn(),
@@ -32,6 +33,7 @@ const MeshChanges = (await import('@/components/forward/mesh/MeshChanges.vue')).
 const MeshSettings = (await import('@/components/forward/mesh/MeshSettings.vue')).default
 const MeshBridges = (await import('@/components/forward/mesh/MeshBridges.vue')).default
 const MeshPaths = (await import('@/components/forward/mesh/MeshPaths.vue')).default
+const MeshHostGroups = (await import('@/components/forward/mesh/MeshHostGroups.vue')).default
 const { nameSuffixProblem } = await import('@/components/forward/meshModel')
 
 const REGIONS = [{ id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16' }, { id: 2, code: 'eu', name: '欧洲', cidr: '10.152.0.0/16' }]
@@ -247,6 +249,26 @@ describe('mesh addresses', () => {
     await flushPromises()
     expect(api.saveKernelMeshBridge).toHaveBeenCalledWith(null, { node: 'proxy-2', iface: 'eth1', routes: ['192.168.50.0/24'], allow: ['device:4'] })
     expect(wrapper.emitted().changed).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('marks a host group whose gateway instance id another node reports', async () => {
+    const members = [
+      { node_ref: 'proxy-1', node_name: 'edge', address: '10.150.0.1', region: REGIONS[0] },
+      { node_ref: 'proxy-2', node_name: 'home', address: '10.150.0.2', region: REGIONS[0] }
+    ]
+    api.listKernelMeshHostGroups.mockResolvedValue([
+      { id: 6, name: 'vms', segment: '10.127.0.0/24', gateway_ref: 'proxy-1', region_id: 1, warnings: ['gateway_instance_shared'] },
+      { id: 7, name: 'lab', segment: '10.127.1.0/24', gateway_ref: 'proxy-2', region_id: 1, warnings: [] }
+    ])
+    api.listKernelMeshDeviceNames.mockResolvedValue([])
+    const wrapper = mount(MeshHostGroups, { props: { regions: REGIONS, members }, attachTo: document.body })
+    await flushPromises()
+    const rows = wrapper.get('[data-testid="mesh-host-group-table"]').findAll('tbody tr')
+    expect(rows).toHaveLength(2)
+    expect(rows[0].text()).toContain('vms')
+    expect(rows[0].text()).toContain('网关实例 ID 与其他节点重复')
+    expect(rows[1].text()).not.toContain('网关实例 ID 与其他节点重复')
     wrapper.unmount()
   })
 

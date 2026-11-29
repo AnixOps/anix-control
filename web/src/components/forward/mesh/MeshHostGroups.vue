@@ -22,8 +22,9 @@
         <span class="mesh-cell">
           <span>{{ row.name }}</span>
           <span class="mesh-muted mesh-mono">{{ row.segment }}</span>
-          <span v-if="(row.warnings || []).includes('shared_address_space')" class="mesh-badges">
-            <UiBadge tone="warning" :label="t('meshAddr.common.sharedAddressSpace')" />
+          <span v-if="(row.warnings || []).some(warning => hostGroupWarnings.includes(warning))" class="mesh-badges">
+            <UiBadge v-if="row.warnings.includes('shared_address_space')" tone="warning" :label="t('meshAddr.common.sharedAddressSpace')" />
+            <UiBadge v-if="row.warnings.includes('gateway_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.gatewayInstanceShared')" />
           </span>
         </span>
       </template>
@@ -124,6 +125,7 @@ const nameForm = ref(null)
 const saving = ref(false)
 const saveError = ref('')
 
+const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared']
 const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const groupName = id => groups.value?.find(group => group.id === id)?.name || String(id)

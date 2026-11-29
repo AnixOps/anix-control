@@ -143,7 +143,8 @@ export default {
       editTitle: '编辑 {name}',
       edit: '编辑…',
       deleteTitle: '删除宿主组 {name}',
-      deleteMessage: '该宿主组的设备命名一并删除。'
+      deleteMessage: '该宿主组的设备命名一并删除。',
+      gatewayInstanceShared: '网关实例 ID 与其他节点重复'
     },
     bridges: {
       title: '外部网络桥接',

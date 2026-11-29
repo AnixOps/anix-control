@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -30,8 +31,25 @@ type HostGroupView struct {
 	RegionID   uint   `json:"region_id"`
 	RegionCode string `json:"region_code"`
 	// Warnings: WarningSharedAddressSpace when the segment lies in
-	// 100.64.0.0/10.
+	// 100.64.0.0/10; WarningGatewayInstanceShared when another node of the
+	// region reports the gateway's or the standby's instance id.
 	Warnings []string `json:"warnings"`
+}
+
+// WarningGatewayInstanceShared: a host group names its gateways by
+// instance id, and another node of the gateway's region reports the
+// gateway's or the standby's id, so the segment's gateway is ambiguous.
+const WarningGatewayInstanceShared = "gateway_instance_shared"
+
+// sharedInstance tells whether another node of the region reports the
+// instance id nodeRef reports.
+func sharedInstance(ids map[string]string, holders map[string]int, homes map[string]uint, nodeRef string) bool {
+	id := ids[nodeRef]
+	return id != "" && holders[instanceKey(homes[nodeRef], id)] > 1
+}
+
+func instanceKey(region uint, id string) string {
+	return strconv.FormatUint(uint64(region), 10) + " " + id
 }
 
 // homeOf answers the home membership of nodeRef.
@@ -245,12 +263,30 @@ func HostGroups(ctx context.Context, db *gorm.DB) ([]HostGroupView, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every status, not a list of nodes: a mesh may hold more nodes than a
+	// query takes parameters.
+	var statuses []model.MeshStatus
+	if err := db.Find(&statuses).Error; err != nil {
+		return nil, err
+	}
+	ids := map[string]string{}
+	holders := map[string]int{}
+	for _, status := range statuses {
+		region, inMesh := homes[status.NodeRef]
+		if id := statusInstanceID(status.Payload); inMesh && id != "" {
+			ids[status.NodeRef] = id
+			holders[instanceKey(region, id)]++
+		}
+	}
 	views := make([]HostGroupView, 0, len(rows))
 	for _, row := range rows {
 		region := homes[row.GatewayRef]
 		view := HostGroupView{MeshHostGroup: row, RegionID: region, RegionCode: codes[region], Warnings: []string{}}
 		if inSharedSpace(row.Segment) {
 			view.Warnings = append(view.Warnings, WarningSharedAddressSpace)
+		}
+		if sharedInstance(ids, holders, homes, row.GatewayRef) || (row.StandbyRef != nil && sharedInstance(ids, holders, homes, *row.StandbyRef)) {
+			view.Warnings = append(view.Warnings, WarningGatewayInstanceShared)
 		}
 		views = append(views, view)
 	}

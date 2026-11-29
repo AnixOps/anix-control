@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 
@@ -558,4 +559,58 @@ func TestSharedAddressSpaceWarnings(t *testing.T) {
 	require.False(t, inSharedSpace("100.128.0.0/24"))
 	require.False(t, inSharedSpace("100.63.255.0/24"))
 	require.False(t, inSharedSpace("bad"))
+}
+
+// A host group names its gateways by instance id: another node of the
+// region reporting the gateway's or the standby's id makes the segment's
+// gateway ambiguous, and the group is warned. A node of another region
+// with the same id is not counted.
+func TestGatewayInstanceShared(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	eu := region(t, db, "eu", "10.152.0.0/16")
+	for _, id := range []uint32{1, 2, 3} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
+		require.NoError(t, err)
+	}
+	_, err := AddNode(ctx, db, eu.ID, proxy(4), false, now)
+	require.NoError(t, err)
+	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "vms", Gateway: "proxy-1", Standby: "proxy-2"}, now)
+	require.NoError(t, err)
+	_, err = CreateHostGroup(ctx, db, HostGroupInput{Name: "lab", Gateway: "proxy-3"}, now)
+	require.NoError(t, err)
+
+	status := func(id uint32, instance string) {
+		payload := fmt.Sprintf(`{"networks":[],"instance_id":%q}`, instance)
+		require.NoError(t, RecordStatus(ctx, db, proxy(id), []byte(payload), now, now))
+	}
+	warned := func() map[string]bool {
+		groups, err := HostGroups(ctx, db)
+		require.NoError(t, err)
+		require.Len(t, groups, 2)
+		byName := map[string]bool{}
+		for _, group := range groups {
+			byName[group.Name] = slices.Contains(group.Warnings, WarningGatewayInstanceShared)
+		}
+		return byName
+	}
+	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "no id reported")
+
+	const a, b, c = "2f6d7c1e-0b8a-4c55-9e0e-6a1f3b9d2c10", "7a0c9e42-51d3-4b1e-8f7a-3c2d1e0f9b88", "c41b7d0e-9a2f-4e63-8d15-0f7e6b5a4c39"
+	status(1, a)
+	status(4, a)
+	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "the same id in another region")
+
+	status(3, a)
+	require.Equal(t, map[string]bool{"vms": true, "lab": true}, warned(), "two gateways of the region")
+
+	status(3, b)
+	status(2, b)
+	require.Equal(t, map[string]bool{"vms": true, "lab": true}, warned(), "the standby's id")
+
+	status(2, "bad id")
+	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "an invalid id is ignored")
+	status(2, c)
+	require.Equal(t, map[string]bool{"vms": false, "lab": false}, warned(), "every id distinct")
 }
