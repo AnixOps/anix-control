@@ -101,6 +101,9 @@
           <span v-if="localLegacy(row).length" class="fwd-muted">
             {{ t('mesh.page.localLegacy.help') }} {{ localLegacy(row).map(item => item.address || item.id).join(', ') }}
           </span>
+          <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
+            {{ t('mesh.page.takeoverHelp') }}
+          </span>
         </template>
       </UiDataTable>
 

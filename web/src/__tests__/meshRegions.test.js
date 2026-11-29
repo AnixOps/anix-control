@@ -56,6 +56,21 @@ describe('MeshRegions', () => {
     wrapper.unmount()
   })
 
+  it('explains how to finish a pending takeover', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true,
+          status: { networks: [{ id: 'cn', running: false, alerts: [{ code: 'takeover_pending' }] }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const members = wrapper.get('[data-testid="mesh-member-table"]').text()
+    expect(members).toContain('等待接管现有组网程序')
+    expect(wrapper.get('[data-testid="mesh-takeover-help"]').text()).toContain('anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh')
+    wrapper.unmount()
+  })
+
   it('shows the kept local legacy network and the unreadable configuration warning', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
       { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [

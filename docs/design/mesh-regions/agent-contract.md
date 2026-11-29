@@ -53,7 +53,7 @@
 | `dns` | 内网域名（R28）：`suffix` 为面板设置的后缀；`names` 为全部地区的名称，`name` 写作「名称.地区代码」（不含后缀），来源为节点、设备、宿主组成员与网关局域网设备。重名的名称每个地址各下发一条，内核解析时返回全部地址并标出重名，面板同样标出「重名」。面板下发的名称优先于成员主机名。`resolver_address`：本地区的固定解析地址（规范 §15.9.2 第 8 条），见下文 |
 | `host_groups` | 宿主组（R21、R25）：网关所属地区的网络中列出该组；`gateway` / `backup_gateway` 为网关与备用网关上报的实例 ID（见第 3 节 `instance_id`）。网关未上报实例 ID 时不下发该组，备用网关未上报时省略 `backup_gateway`；备用网关上报的实例 ID 与网关相同时同样省略 `backup_gateway` |
 | `external_bridge` | 外部网络桥接（R36，规范 §15.12，内核能力 `mesh_external_bridge`）：只在桥接节点所属地区的网络中出现，非桥接节点不带该节。`interface` 为节点在外部网络中的网卡名；`routes` 为管理员配置的外部地址（单个地址写作 `/32`、`/128`）与白名单内子网，面板已按规范校验；`allow` 为允许经桥接访问的来源，由面板按成员身份（节点、持有地址与静态公钥的设备、网关属于本地区的宿主组）展开为当前的虚拟地址 `/32` 与宿主组地址段，按地址排序。成员地址变更、移出地区、撤销或删除时面板立即重新下发 |
-| `takeover` | 接管数据：`process_names`、`service_names`、`config_paths`。面板对每个组网成员节点始终下发本方安装器项并去重（不替换已有项）：`service_names` 含 `anixops-mesh.service`、`process_names` 含 `anixops-mesh`、`config_paths` 含 `/etc/anixops-mesh/mesh.json`。面板没有节点平台信息，Agent 对不存在的服务不作处理；管理员自定义的接管项属后续阶段 |
+| `takeover` | 接管数据：`process_names`、`service_names`、`config_paths`。面板对每个组网成员节点始终下发本方安装器项并去重（不替换已有项）：`service_names` 含 `anixops-mesh.service`、`process_names` 含 `anixops-mesh`、`config_paths` 含 `/etc/anixops-mesh/mesh.json`。面板没有节点平台信息，Agent 对不存在的服务不作处理；管理员自定义的接管项属后续阶段 Agent 只检测原程序并上报 `takeover_pending`；由部署工具在节点上执行 `anix-agent mesh takeover ...` 停止原程序；Agent 绝不删除配置文件。 |
 
 旧网络项（迁移 0059，规范 §15.11.3）：担任旧网络桥接的节点，`networks` 在其归属地区的网络项之后多一项旧网络，每个旧网络一项。字段只有 `id`、`name`、`kind`、`secret`、`secure_mode`、`cipher`、`address`、`role`、`listen`、`peers`、`subnets`，不含 `native_keys`、`routing`、`dns`、`host_groups`、`external_bridge`、`region_request`：
 

@@ -53,6 +53,7 @@ export default {
         stopped: '未运行',
         lost: '控制面失联'
       },
+      takeoverHelp: '节点上仍有原组网程序在运行，Agent 暂不下发组网配置。请由部署工具在该节点执行 anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh 停止原程序。',
       localLegacy: {
         badge: '本地保留的旧网',
         help: '该节点保留了本机安装器配置的旧网，面板未下发。请在“旧网络”中录入该旧网，并把节点加为桥接或下发对象。'

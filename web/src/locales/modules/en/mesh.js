@@ -54,6 +54,7 @@ export default {
         stopped: 'Not running',
         lost: 'Control link lost'
       },
+      takeoverHelp: 'The original mesh program is still running on this node, so the Agent holds the mesh configuration. Run anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh on the node from the deployment tool to stop it.',
       localLegacy: {
         badge: 'Local legacy network kept',
         help: 'This node keeps a legacy network configured by its local installer; the panel did not deliver it. Register it under "Legacy networks" and add the node as a bridge or delivery target.'
