@@ -41,7 +41,7 @@
 | 字段 | Control 的取值 |
 |---|---|
 | `id` | 地区代码，Agent 用作网络标识，去掉后其余字段即内核组网配置的扁平形式 |
-| `name` / `secret` | `mesh-<代码>`；密钥由 Control 生成（`crypto/rand.Text`），只出现在期望配置中 |
+| `name` / `secret` | `mesh-<代码>`；密钥由 Control 生成（`crypto/rand.Text`），只出现在下发的配置中；Control 库内封存保存（期望配置里只存引用，推送时才在内存中还原），下发给 Agent 的形态不变 |
 | `kind` | 固定 `managed`：地区网络只接纳本方节点 |
 | `native_keys` | 准入清单：该地区网络全部成员节点（第 3 节 Agent 上报的 `static_key`）与持有设备令牌的无 Agent 设备（第 4 节）的静态公钥，每项为 32 字节 X25519 公钥的标准 base64（带填充，44 个字符），排序去重。尚无公钥时为空列表，内核暂缓该网络但仍生成并上报本机公钥。任一公钥新增、变化或移出时，Control 立即推送该地区节点的配置，节点自身的新公钥先推送给其他成员、最后推送给该节点（规格 §8.3.1 第 6 条）；清单之外的对端握手被拒，失败原因 `peer_not_native` |
 | `secure_mode` / `cipher` | 地区网络固定 `true`（R30）与 `aes-gcm` |

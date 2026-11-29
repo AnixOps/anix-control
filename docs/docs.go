@@ -12279,7 +12279,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningFewBoundaryNodes when the region is enabled with\nfewer than two boundary nodes (R19); WarningSharedAddressSpace when\nits range lies in 100.64.0.0/10; WarningResolverAddressHeld while a\ndevice holds its resolver address, which is then not delivered.",
+                    "description": "Warnings: WarningFewBoundaryNodes when the region is enabled with\nfewer than two boundary nodes (R19); WarningSharedAddressSpace when\nits range lies in 100.64.0.0/10; WarningResolverAddressHeld while a\ndevice holds its resolver address, which is then not delivered;\nWarningSecretUnavailable when the region is enabled and its sealed\nnetwork key is missing or does not open, so that the region is not\ndelivered.",
                     "type": "array",
                     "items": {
                         "type": "string"

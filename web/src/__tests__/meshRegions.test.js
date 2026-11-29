@@ -56,6 +56,25 @@ describe('MeshRegions', () => {
     wrapper.unmount()
   })
 
+  it('marks an enabled region whose network key cannot be opened, in both languages', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, warnings: ['secret_unavailable'], members: [] },
+      { id: 2, code: 'eu', name: '欧洲', cidr: '10.152.0.0/16', enabled: true, warnings: [], members: [] }
+    ])
+    let wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid="mesh-region-secret-unavailable"]')).toHaveLength(1)
+    expect(wrapper.get('[data-testid="mesh-region-table"]').text()).toContain('网络密钥不可用')
+    wrapper.unmount()
+
+    await setLocale('en')
+    wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="mesh-region-table"]').text()).toContain('Network key unavailable')
+    wrapper.unmount()
+    await setLocale('zh-CN')
+  })
+
   it('explains how to finish a pending takeover', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
       { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [

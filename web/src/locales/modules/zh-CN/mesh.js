@@ -21,6 +21,7 @@ export default {
       sharedAddressSpace: '位于共享地址段',
       resolverAddress: '解析地址 {address}',
       resolverAddressHeld: '解析地址被占用',
+      secretUnavailable: '网络密钥不可用，未下发',
       memberCount: '{n} 个节点',
       boundaryCount: '{n} 台边界节点',
       note: '地区网络强制启用前向保密。地区停用后，其节点停止该网络。',
