@@ -347,3 +347,150 @@ func TestMeshLegacyMembersAPI(t *testing.T) {
 	}
 	assert.Equal(t, []string{"mesh_legacy_member_add", "mesh_legacy_member_add", "mesh_legacy_member_migrate_out"}, actions)
 }
+
+// The progress and decommission endpoints, their error codes (B2 and the fixes
+// of the audit of B1), and the audit records without the network key.
+func TestMeshLegacyDecommissionAPI(t *testing.T) {
+	const secret = "legacy-key-do-not-leak"
+	before := config.Get()
+	cfg := &config.Config{}
+	cfg.ModuleRuntime.CAKEK = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32))
+	config.Set(cfg)
+	t.Cleanup(func() {
+		if before != nil {
+			config.Set(before)
+		}
+	})
+	env := newDiagnosticsEnv(t)
+	require.NoError(t, env.db.AutoMigrate(append(model.MeshModels(), &model.KernelNodeDesiredConfig{})...))
+	require.NoError(t, env.db.Create(&[]model.ForwardNode{
+		{ID: 6, Name: "relay-6", Host: "192.0.2.6", Port: 22, Enabled: true},
+	}).Error)
+	now := time.Date(2026, 11, 29, 8, 0, 0, 0, time.UTC)
+	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(7)); c.Set("email", "root@example.com") })
+	router.POST("/mesh/regions", handler.CreateRegion)
+	router.PUT("/mesh/regions/:id", handler.UpdateRegion)
+	router.POST("/mesh/regions/:id/members", handler.AddMember)
+	router.POST("/mesh/legacy-networks", handler.CreateMeshLegacyNetwork)
+	router.DELETE("/mesh/legacy-networks/:legacy_id", handler.DeleteMeshLegacyNetwork)
+	router.POST("/mesh/legacy-networks/:legacy_id/bridges", handler.AddMeshLegacyBridge)
+	router.DELETE("/mesh/legacy-networks/:legacy_id/bridges/:bridge_id", handler.RemoveMeshLegacyBridge)
+	router.POST("/mesh/legacy-networks/:legacy_id/members", handler.AddMeshLegacyMembers)
+	router.POST("/mesh/legacy-networks/:legacy_id/members/cancel-replace", handler.CancelReplaceMeshLegacyMembers)
+	router.GET("/mesh/legacy-networks/:legacy_id/progress", handler.GetMeshLegacyProgress)
+	router.GET("/mesh/legacy-networks/:legacy_id/decommission", handler.GetMeshLegacyDecommission)
+	router.POST("/mesh/legacy-networks/:legacy_id/decommission", handler.DecommissionMeshLegacyNetwork)
+	router.POST("/mesh/legacy-networks/:legacy_id/decommission/cancel", handler.CancelMeshLegacyDecommission)
+
+	features.SetVersion("5.0.13.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+	response := serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var region model.MeshRegion
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &region))
+	for _, node := range []string{"forward-5", "forward-6"} {
+		response = serveJSON(router, http.MethodPost, "/mesh/regions/"+strconv.FormatUint(uint64(region.ID), 10)+"/members", `{"node":"`+node+`"}`)
+		require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	}
+	response = serveJSON(router, http.MethodPost, "/mesh/legacy-networks", `{"code":"old","name":"Old","secret":"`+secret+`","cipher":"aes-gcm","listen_port":11011,"cidr":"10.126.0.0/16"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var network meshregion.LegacyNetworkView
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &network))
+	base := "/mesh/legacy-networks/" + strconv.FormatUint(uint64(network.ID), 10)
+	reported := `{"platform":"linux","networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-5", Payload: reported, ObservedAt: now, ReceivedAt: now}).Error)
+	response = serveJSON(router, http.MethodPost, base+"/bridges", `{"node":"forward-5","address":"10.126.0.5"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var bridge model.MeshLegacyBridge
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &bridge))
+
+	// A network with a bridge row is not deleted; the progress and the state are read.
+	response = serveJSON(router, http.MethodDelete, base, "")
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_delete_not_decommissioned", errorCode(t, response))
+	response = serveJSON(router, http.MethodGet, base+"/progress", "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), secret)
+	var progress meshregion.LegacyProgress
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &progress))
+	assert.Equal(t, 1, progress.Bridges)
+	assert.Equal(t, 0, progress.Total)
+	assert.Equal(t, "not_found", errorCode(t, serveJSON(router, http.MethodGet, "/mesh/legacy-networks/99/progress", "")))
+	response = serveJSON(router, http.MethodGet, base+"/decommission", "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	var view meshregion.LegacyDecommissionView
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &view))
+	assert.Empty(t, view.State)
+	assert.False(t, view.Ready)
+	assert.Len(t, view.Conditions, 4)
+
+	// Not confirmed, not ready, nothing to cancel.
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission", `{}`)))
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":false}`)))
+	response = serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":true}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_decommission_not_ready", errorCode(t, response))
+	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")))
+
+	// A region with a bridge of a legacy network is not disabled.
+	response = serveJSON(router, http.MethodPut, "/mesh/regions/"+strconv.FormatUint(uint64(region.ID), 10), `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":false}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_region_has_legacy_nodes", errorCode(t, response))
+
+	// The address the node's local network reports wins.
+	require.NoError(t, env.db.Create(&model.MeshStatus{NodeRef: "forward-6", ObservedAt: now, ReceivedAt: now,
+		Payload: `{"features":["mesh_region_probe","mesh_legacy_keep"],"networks":[{"id":"cn","running":true},{"id":"legacy-local","name":"Old","running":true,"address":"10.126.0.12/16"}]}`}).Error)
+	response = serveJSON(router, http.MethodPost, base+"/members", `{"node_ref":"forward-6","address":"10.126.0.20"}`)
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_member_address_mismatch", errorCode(t, response))
+	assert.Equal(t, "mesh_conflict", errorCode(t, serveJSON(router, http.MethodPost, base+"/members/cancel-replace", `{"node_ref":"forward-6"}`)), "no member")
+	assert.Equal(t, "invalid_request", errorCode(t, serveJSON(router, http.MethodPost, base+"/members/cancel-replace", `{}`)))
+
+	// A bridge whose node has the network item is not removed.
+	require.NoError(t, env.db.Create(&model.KernelNodeDesiredConfig{NodeKind: "forward", NodeID: 5, Revision: 1, ConfigHash: "h", Format: "f",
+		ConfigJSON: `{"mesh":{"networks":[{"id":"old","kind":"legacy"}]}}`, BuiltAt: now, CreatedAt: now, UpdatedAt: now}).Error)
+	response = serveJSON(router, http.MethodDelete, base+"/bridges/"+strconv.FormatUint(uint64(bridge.ID), 10), "")
+	assert.Equal(t, http.StatusConflict, response.Code)
+	assert.Equal(t, "legacy_bridge_delivered", errorCode(t, response))
+
+	// Ready for 24 hours: the decommissioning is confirmed, and refuses what follows.
+	require.NoError(t, env.db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", network.ID).UpdateColumns(map[string]any{
+		"ready_since": now.Add(-25 * time.Hour), "ready_checked_at": now.Add(-time.Minute)}).Error)
+	response = serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":true}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.NotContains(t, response.Body.String(), secret)
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &view))
+	assert.Equal(t, meshregion.DecommissionWithdrawing, view.State)
+	assert.Len(t, view.PendingNodes, 1)
+	for _, request := range []struct{ method, path, body string }{
+		{http.MethodPost, base + "/bridges", `{"node":"forward-6","address":"10.126.0.6"}`},
+		{http.MethodPost, base + "/members", `{"node_ref":"forward-6","address":"10.126.0.12"}`},
+		{http.MethodPost, base + "/decommission", `{"confirm":true}`},
+		{http.MethodDelete, base + "/bridges/" + strconv.FormatUint(uint64(bridge.ID), 10), ""},
+	} {
+		response = serveJSON(router, request.method, request.path, request.body)
+		assert.Equal(t, http.StatusConflict, response.Code, request.path)
+		assert.Equal(t, "legacy_decommissioning", errorCode(t, response), request.path)
+	}
+	response = serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &view))
+	assert.Empty(t, view.State)
+
+	// Done: no cancel, no second decommissioning.
+	require.NoError(t, env.db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", network.ID).Update("decommission_state", meshregion.DecommissionDone).Error)
+	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission/cancel", "")))
+	assert.Equal(t, "legacy_decommission_done", errorCode(t, serveJSON(router, http.MethodPost, base+"/decommission", `{"confirm":true}`)))
+
+	var logs []model.OperationLog
+	require.NoError(t, env.db.Where("module = ? AND action LIKE ?", "mesh", "mesh_legacy_decommission%").Order("id").Find(&logs).Error)
+	actions := make([]string, len(logs))
+	for i, entry := range logs {
+		actions[i] = entry.Action
+		assert.NotContains(t, entry.Content, secret)
+		assert.NotContains(t, entry.Content, "secret")
+	}
+	assert.Equal(t, []string{"mesh_legacy_decommission", "mesh_legacy_decommission_cancel"}, actions)
+}

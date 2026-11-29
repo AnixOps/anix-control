@@ -478,6 +478,12 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 		if err := checkRegion(tx, id, input, prefix); err != nil {
 			return err
 		}
+		// Disabling delivers no network to its nodes: a legacy item would go too.
+		if row.Enabled && !input.Enabled {
+			if err := checkRegionLegacyNodes(tx, id); err != nil {
+				return err
+			}
+		}
 		// The code names the network and every name in the region.
 		if input.CIDR != row.CIDR || input.Code != row.Code {
 			var count int64
@@ -909,7 +915,9 @@ func heldNodes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMemb
 	}
 	broken := map[uint]bool{}
 	for _, network := range networks {
-		broken[network.ID] = checkLegacySecret(network.Code, network.SecretSealed) != nil
+		// A network that is being decommissioned is delivered to nobody, and one
+		// that is done has no key: neither holds a node.
+		broken[network.ID] = network.DecommissionState == "" && checkLegacySecret(network.Code, network.SecretSealed) != nil
 	}
 	bridged := map[string]bool{}
 	for _, bridge := range bridges {
@@ -1327,6 +1335,14 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	if err := settleLegacyMembers(ctx, db, node.String(), string(payload), receivedAt); err != nil {
 		return err
 	}
+	// The membership record, the nodes a decommissioning waits for and the
+	// decommission readiness (legacyprogress.go, legacydecommission.go). They are
+	// bookkeeping: a failure is logged and never fails the report.
+	if err := recordLegacySeen(ctx, db, node.String(), string(payload), receivedAt); err != nil {
+		slog.Warn("mesh: the membership record of a legacy network was not written", "node", node.String(), "error", err)
+	}
+	settleAfterReport(ctx, db, node.String(), receivedAt)
+	evaluateAfterReport(db, node.String(), receivedAt)
 	if memberless {
 		return nil
 	}

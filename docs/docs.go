@@ -7039,7 +7039,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Deletes the network with its bridges and its sealed network key; the bridge nodes lose the network item and the advertised ranges. Audited (module mesh, action mesh_legacy_delete).",
+                "description": "Deletes the network with its bridge and member rows, its membership record and its sealed network key. Allowed only when the network is decommissioned (decommission_state done) or was never delivered (no bridge row and no member row); otherwise 409 legacy_delete_not_decommissioned. Audited (module mesh, action mesh_legacy_delete).",
                 "produces": [
                     "application/json"
                 ],
@@ -7116,7 +7116,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The node no longer gets the network item. Audited (module mesh, action mesh_legacy_bridge_remove).",
+                "description": "Removes a bridge that never got the network item. 409 legacy_bridge_delivered when the node's stored desired configuration has the network item (the item leaves it by decommissioning the network), 409 legacy_decommissioning while the network is being withdrawn. Audited (module mesh, action mesh_legacy_bridge_remove).",
                 "produces": [
                     "application/json"
                 ],
@@ -7143,6 +7143,118 @@ const docTemplate = `{
                 "responses": {
                     "204": {
                         "description": "No Content"
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "decommission_state (empty, withdrawing or done), the conditions ([{code, met}]: bridges_present, bridges_reporting, no_members_remaining, statistics_complete) with met, ready_since (when they began to hold without a break; a bridge that misses a report clears it), ready_at (24 hours later) and ready (that time has come: the panel only says so, an administrator confirms), recent_members (the addresses seen in the last 30 days with their node, source and times), offline_nodes (nodes of the delivery set, bridges and delivered members, whose latest report is not fresh) and, while withdrawing, pending_nodes (the nodes of the confirmation set that have not reported without the network yet). Asking evaluates the conditions and applies the reports received so far. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The decommissioning state of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Body {\"confirm\": true}. The conditions must have held for 24 hours (409 legacy_decommission_not_ready; 409 legacy_decommissioning when it is being withdrawn already, 409 legacy_decommission_done when it is done). The state becomes withdrawing: from the next build the network is delivered to nobody (bridges and members) and no region network advertises its ranges; the bridge and member rows stay. Every node leaves the network and its Agent records it as withdrawn, so it does not merge a local item back. The network key is deleted only after every bridge and every member that was delivered at confirmation reports without the network; until then the decommissioning can be cancelled. While it is withdrawing or done, a bridge, a member, a migration out and a new key or port are refused (409 legacy_decommissioning). Audited (module mesh, action mesh_legacy_decommission; never the key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Decommission a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "confirm",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.LegacyDecommissionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only while the state is withdrawing: the network is delivered again to its bridges and members and the 24 hours start again. 409 legacy_decommission_done once it is done (the network key is deleted), 409 mesh_conflict when the network is not being decommissioned. Audited (module mesh, action mesh_legacy_decommission_cancel).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Cancel the decommissioning of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
                     }
                 }
             }
@@ -7231,6 +7343,55 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/cancel-replace": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref) or several (node_refs), all or none. Only a member that is migrating_out with phase replacing can be cancelled (409 mesh_conflict otherwise; 404 not_found for a node that is no member): it becomes active again and migrate_requested_at is cleared. The item is delivered the whole time, so nothing is withdrawn. 409 legacy_decommissioning while the network is being decommissioned. Audited per node (module mesh, action mesh_legacy_member_cancel_replace).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Cancel a replacing phase that does not end",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref, or node_refs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.MeshLegacyMember"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out": {
             "post": {
                 "security": [
@@ -7275,6 +7436,40 @@ const docTemplate = `{
                             "items": {
                                 "$ref": "#/definitions/meshregion.LegacyMigrateResult"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/progress": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Counted from the membership record (every virtual address seen in the network, kept 30 days) and the Agents' latest reports: bridges (the bridge nodes, in no other figure), migrated (addresses of members that migrated out and whose report no longer lists the network), still ({online, offline, items: [{address, node_ref, node_name, last_seen_at, online, migrating_out, local}]}: addresses seen within 30 days that are not migrated and not a bridge's; an address of a node of the previous implementation has no node_ref), total (migrated plus still), local_unlisted (nodes whose latest report lists a kept local network without a name or with the name of no legacy network; the same number for every network) and incomplete (local_unlisted is more than 0, so the figures miss some nodes). A node counts in one legacy network only. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The migration progress of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyProgress"
                         }
                     }
                 }
@@ -10876,6 +11071,14 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.LegacyDecommissionRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
         "handler.abortAgentUpgradeRequest": {
             "type": "object",
             "properties": {
@@ -12088,6 +12291,79 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LegacyDecommissionNode": {
+            "type": "object",
+            "properties": {
+                "last_report_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyDecommissionView": {
+            "type": "object",
+            "properties": {
+                "conditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyReadyCondition"
+                    }
+                },
+                "decommission_requested_at": {
+                    "type": "string"
+                },
+                "decommission_state": {
+                    "description": "State is empty, withdrawing or done.",
+                    "type": "string"
+                },
+                "met": {
+                    "description": "Met: every condition holds now.",
+                    "type": "boolean"
+                },
+                "offline_nodes": {
+                    "description": "OfflineNodes: the nodes of the delivery set (bridges and delivered\nmembers) whose latest report is not fresh.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyDecommissionNode"
+                    }
+                },
+                "pending_nodes": {
+                    "description": "PendingNodes: while withdrawing, the nodes of the confirmation set that\nhave not confirmed yet.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyDecommissionNode"
+                    }
+                },
+                "ready": {
+                    "type": "boolean"
+                },
+                "ready_at": {
+                    "type": "string"
+                },
+                "ready_since": {
+                    "description": "ReadySince is when they began to hold without a break; ReadyAt is 24\nhours later; Ready: that time has come.",
+                    "type": "string"
+                },
+                "recent_members": {
+                    "description": "RecentMembers: the addresses seen in the last 30 days.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacySeenView"
+                    }
+                },
+                "secret_deleted_at": {
+                    "type": "string"
+                }
+            }
+        },
         "meshregion.LegacyInput": {
             "type": "object",
             "properties": {
@@ -12248,6 +12524,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/meshregion.LegacyRegionBridges"
                     }
                 },
+                "can_delete": {
+                    "description": "CanDelete: the network can be deleted: it is decommissioned, or it was\nnever delivered (no bridge row and no member row).",
+                    "type": "boolean"
+                },
                 "cidr": {
                     "type": "string"
                 },
@@ -12260,11 +12540,22 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "decommission_requested_at": {
+                    "type": "string"
+                },
+                "decommission_state": {
+                    "description": "DecommissionState is empty, \"withdrawing\" (no node is given the network,\nthe key is kept so that the decommissioning can be cancelled) or \"done\"\n(every node confirmed, the key is deleted). DecommissionNodes is the\nconfirmation set recorded when the decommissioning was confirmed: the\nnode references (comma separated) of the bridges and of the members that\nwere delivered then; later changes of the delivery set do not change it.",
+                    "type": "string"
+                },
                 "id": {
                     "type": "integer"
                 },
                 "listen_port": {
                     "description": "ListenPort is the port of the legacy item at the bridge nodes\n(0060_mesh_legacy_listen_port): 1024 to 65535, not the region network\nport, unique among the legacy networks.",
+                    "type": "integer"
+                },
+                "member_count": {
+                    "description": "MemberCount: the member rows of the network, whatever their state.",
                     "type": "integer"
                 },
                 "name": {
@@ -12282,6 +12573,16 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/meshregion.LegacyPortConflict"
                     }
+                },
+                "ready_checked_at": {
+                    "type": "string"
+                },
+                "ready_since": {
+                    "description": "ReadySince is when the decommission conditions began to hold without a\nbreak and ReadyCheckedAt when they were last evaluated\n(0066_mesh_legacy_progress); a gap longer than a report's freshness\nbetween two evaluations counts as a missed report and clears ReadySince.",
+                    "type": "string"
+                },
+                "secret_deleted_at": {
+                    "type": "string"
                 },
                 "secure_mode": {
                     "type": "boolean"
@@ -12319,6 +12620,98 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LegacyProgress": {
+            "type": "object",
+            "properties": {
+                "bridges": {
+                    "description": "Bridges: the number of bridge nodes.",
+                    "type": "integer"
+                },
+                "incomplete": {
+                    "description": "Incomplete: LocalUnlisted is more than 0, so the figures miss some nodes.",
+                    "type": "boolean"
+                },
+                "local_unlisted": {
+                    "description": "LocalUnlisted: the nodes whose latest report (received within 30 days)\nlists a kept local network that has no name or the name of no legacy\nnetwork (or of several). The same number is shown for every network.",
+                    "type": "integer"
+                },
+                "migrated": {
+                    "description": "Migrated: the addresses of members that migrated out and whose report\ndoes not list the network any more.",
+                    "type": "integer"
+                },
+                "still": {
+                    "description": "Still: the addresses seen within 30 days that are not migrated and not a\nbridge's.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/meshregion.LegacyProgressStill"
+                        }
+                    ]
+                },
+                "total": {
+                    "description": "Total = Migrated + Still.",
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyProgressItem": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "description": "LastSeenAt is nil for a member that was never seen in the network.",
+                    "type": "string"
+                },
+                "local": {
+                    "description": "Local: the node's latest report lists a kept local network with the\nnetwork's name.",
+                    "type": "boolean"
+                },
+                "migrating_out": {
+                    "description": "MigratingOut: the node is migrating out and its report still lists the\nnetwork.",
+                    "type": "boolean"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "description": "NodeRef and NodeName name the node of ours that has the address; empty\nfor an address of a node of the previous implementation.",
+                    "type": "string"
+                },
+                "online": {
+                    "description": "Online: the node's latest report is fresh and lists the network; for an\naddress without a node of ours, the address was seen within the freshness\nwindow of a report and the interval the record is written at.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LegacyProgressStill": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyProgressItem"
+                    }
+                },
+                "offline": {
+                    "type": "integer"
+                },
+                "online": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyReadyCondition": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "met": {
+                    "type": "boolean"
+                }
+            }
+        },
         "meshregion.LegacyRegionBridges": {
             "type": "object",
             "properties": {
@@ -12333,6 +12726,29 @@ const docTemplate = `{
                 },
                 "total": {
                     "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacySeenView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "first_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
                 }
             }
         },

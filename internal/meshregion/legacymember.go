@@ -63,6 +63,14 @@ var (
 	// ErrMigrateNameAmbiguous: the name of the kept local network is the name of
 	// several legacy networks, so the panel cannot tell which one replaces it.
 	ErrMigrateNameAmbiguous = errors.New("legacy_migrate_name_ambiguous")
+	// ErrMemberAddressMismatch: the node's kept local network of the legacy
+	// network's name reports another address than the one requested; the
+	// reported one is the node's address in the network.
+	ErrMemberAddressMismatch = errors.New("legacy_member_address_mismatch")
+	// ErrRegionHasLegacyNodes: a region cannot be disabled while a node homed in
+	// it bridges, or is a delivered member of, a legacy network that is not
+	// decommissioned: disabling would withdraw the item from the node.
+	ErrRegionHasLegacyNodes = errors.New("legacy_region_has_legacy_nodes")
 )
 
 // LegacyMemberInput names a node and its virtual address in the legacy network.
@@ -143,12 +151,16 @@ func deliveredMemberRows(db *gorm.DB, nodeRef string, legacyID uint) ([]model.Me
 	return rows, nil
 }
 
-// reportedNet is a network of a "mesh.status" report.
+// reportedNet is a network of a "mesh.status" report. Peers are the peers
+// that are reachable now, by their virtual address.
 type reportedNet struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Running bool   `json:"running"`
 	Address string `json:"address"`
+	Peers   []struct {
+		Address string `json:"address"`
+	} `json:"peers"`
 }
 
 func reportedNets(payload string) []reportedNet {
@@ -192,7 +204,7 @@ func bareAddr(address string) string {
 // checkMemberAddress checks that raw is a host address of the legacy network
 // that no bridge and no other member of it has, and answers it in canonical
 // form.
-func checkMemberAddress(tx *gorm.DB, network model.MeshLegacyNetwork, prefix netip.Prefix, raw, ref string) (string, error) {
+func checkMemberAddress(tx *gorm.DB, network model.MeshLegacyNetwork, prefix netip.Prefix, raw, ref, own string, now time.Time) (string, error) {
 	address, err := netip.ParseAddr(strings.TrimSpace(raw))
 	if err != nil || !address.Is4() || !prefix.Contains(address) ||
 		(prefix.Bits() < 31 && (address == prefix.Addr() || address == broadcastOf(prefix))) {
@@ -213,7 +225,90 @@ func checkMemberAddress(tx *gorm.DB, network model.MeshLegacyNetwork, prefix net
 	if count > 0 {
 		return "", conflict("the address %s is taken in this legacy network", text)
 	}
+	if err := checkAddressUnused(tx, network, ref, text, own, now); err != nil {
+		return "", err
+	}
 	return text, nil
+}
+
+// checkAddressUnused refuses an address that another node already uses in the
+// legacy network: it is a peer in a fresh report of one of the bridges, or it
+// was seen within 30 days with no node of ours or another node (the
+// membership record). An address the node's own kept local network reports (own)
+// is the node's, and an address seen with the node itself is fine.
+func checkAddressUnused(tx *gorm.DB, network model.MeshLegacyNetwork, ref, address, own string, now time.Time) error {
+	if own == address {
+		return nil
+	}
+	var bridges []model.MeshLegacyBridge
+	if err := tx.Where("legacy_network_id = ?", network.ID).Find(&bridges).Error; err != nil {
+		return err
+	}
+	refs := make([]string, 0, len(bridges))
+	for _, bridge := range bridges {
+		refs = append(refs, bridge.NodeRef)
+	}
+	statuses, err := statusesOf(tx, refs)
+	if err != nil {
+		return err
+	}
+	for _, status := range statuses {
+		if now.Sub(status.ReceivedAt) > statusFresh {
+			continue
+		}
+		if _, peers, running := reportedLegacyPeers(status.Payload, network.Code); running && contains(peers, address) {
+			return conflict("the address %s is used by another node of this legacy network", address)
+		}
+	}
+	if !tx.Migrator().HasTable(&model.MeshLegacySeen{}) {
+		return nil
+	}
+	var seen []model.MeshLegacySeen
+	if err := tx.Where("legacy_id = ? AND address = ? AND last_seen_at >= ?", network.ID, address, now.Add(-seenRetention)).Find(&seen).Error; err != nil {
+		return err
+	}
+	for _, row := range seen {
+		if row.NodeRef == nil || *row.NodeRef != ref {
+			return conflict("the address %s is used by another node of this legacy network", address)
+		}
+	}
+	return nil
+}
+
+// reportedLocalAddress answers the address the kept local network of the
+// network's name reports in payload, canonical, "" for none.
+func reportedLocalAddress(payload string, network model.MeshLegacyNetwork) string {
+	for _, item := range keptLocalItems(payload, network.Name) {
+		if address, err := netip.ParseAddr(bareAddr(item.Address)); err == nil && address.Is4() {
+			return address.String()
+		}
+	}
+	return ""
+}
+
+// resolveMemberAddress answers the address a member gets: the address the
+// node's kept local network of the network's name reports wins, and a requested
+// address that differs is refused (ErrMemberAddressMismatch); without a
+// reported address the requested one is used.
+func resolveMemberAddress(payload string, network model.MeshLegacyNetwork, ref, requested string) (address, own string, err error) {
+	own = reportedLocalAddress(payload, network)
+	raw := strings.TrimSpace(requested)
+	if own == "" {
+		return raw, "", nil
+	}
+	if raw == "" {
+		return own, own, nil
+	}
+	if given, parseErr := netip.ParseAddr(raw); parseErr == nil && given.String() != own {
+		return "", own, fmt.Errorf("%w: the local network of %s reports the address %s", ErrMemberAddressMismatch, ref, own)
+	}
+	return raw, own, nil
+}
+
+// payloadOf answers the latest report of the node, "" for none.
+func payloadOf(tx *gorm.DB, ref string) (string, error) {
+	statuses, err := statusesOf(tx, []string{ref})
+	return statuses[ref].Payload, err
 }
 
 // checkMemberJoin checks that the node may join the delivery set of network:
@@ -304,6 +399,9 @@ func AddLegacyMembers(ctx context.Context, db *gorm.DB, id uint, inputs []Legacy
 		if err := findLegacy(tx, id, &network, true); err != nil {
 			return err
 		}
+		if err := decommissioning(network); err != nil {
+			return err
+		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
 		if err != nil {
 			return fmt.Errorf("legacy network %q: %w", network.Code, err)
@@ -320,7 +418,15 @@ func AddLegacyMembers(ctx context.Context, db *gorm.DB, id uint, inputs []Legacy
 			if err := checkMemberJoin(tx, network, ref); err != nil {
 				return err
 			}
-			address, err := checkMemberAddress(tx, network, prefix, input.Address, ref)
+			payload, err := payloadOf(tx, ref)
+			if err != nil {
+				return err
+			}
+			requested, own, err := resolveMemberAddress(payload, network, ref, input.Address)
+			if err != nil {
+				return err
+			}
+			address, err := checkMemberAddress(tx, network, prefix, requested, ref, own, now)
 			if err != nil {
 				return err
 			}
@@ -382,6 +488,9 @@ func MigrateOutLegacyMembers(ctx context.Context, db *gorm.DB, id uint, inputs [
 		if err := findLegacy(tx, id, &network, true); err != nil {
 			return err
 		}
+		if err := decommissioning(network); err != nil {
+			return err
+		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
 		if err != nil {
 			return fmt.Errorf("legacy network %q: %w", network.Code, err)
@@ -426,21 +535,28 @@ func migrateOutOne(tx *gorm.DB, network model.MeshLegacyNetwork, prefix netip.Pr
 	if err := tx.Where("node_ref = ?", ref).Limit(1).Find(&statuses).Error; err != nil {
 		return none, err
 	}
-	if len(regions) == 0 || len(statuses) == 0 || now.Sub(statuses[0].ReceivedAt) > statusFresh || !legacyRunning(statuses[0].Payload, regions[0].Code) {
+	payload := ""
+	if len(statuses) > 0 {
+		payload = statuses[0].Payload
+	}
+	kept := keptLocalItems(payload, network.Name)
+
+	// The member's state is checked before the report is: a node that is
+	// migrating out already is left as it is, and one that migrated out is
+	// refused (unless a kept local network of the name puts it back below).
+	if member != nil && member.State == MemberMigratingOut {
+		return LegacyMigrateResult{Member: *member, Replacing: member.Phase != nil && *member.Phase == PhaseReplacing}, nil
+	}
+	if member != nil && member.State == MemberMigrated && len(kept) == 0 {
+		return none, conflict("%s migrated out of this legacy network already", ref)
+	}
+	if len(regions) == 0 || len(statuses) == 0 || now.Sub(statuses[0].ReceivedAt) > statusFresh || !legacyRunning(payload, regions[0].Code) {
 		return none, fmt.Errorf("%w: the network of the home region of %s is not reported running by a recent report", ErrMigrateRegionNotRunning, ref)
 	}
-	payload := statuses[0].Payload
-	kept := keptLocalItems(payload, network.Name)
 
 	if len(kept) == 0 {
 		if member == nil {
 			return none, fmt.Errorf("%w: %s is not a member of this legacy network", ErrNotFound, ref)
-		}
-		switch member.State {
-		case MemberMigratingOut:
-			return LegacyMigrateResult{Member: *member}, nil
-		case MemberMigrated:
-			return none, conflict("%s migrated out of this legacy network already", ref)
 		}
 		if err := tx.Model(&model.MeshLegacyMember{}).Where("id = ?", member.ID).Updates(map[string]any{
 			"state": MemberMigratingOut, "phase": gorm.Expr("NULL"), "migrate_requested_at": now,
@@ -465,9 +581,6 @@ func migrateOutOne(tx *gorm.DB, network model.MeshLegacyNetwork, prefix netip.Pr
 		return none, fmt.Errorf("%w: several legacy networks have the name of the local network on %s", ErrMigrateNameAmbiguous, ref)
 	}
 	phase := PhaseReplacing
-	if member != nil && member.State == MemberMigratingOut {
-		return LegacyMigrateResult{Member: *member, Replacing: member.Phase != nil && *member.Phase == PhaseReplacing}, nil
-	}
 	if member != nil && member.State == MemberActive {
 		if err := tx.Model(&model.MeshLegacyMember{}).Where("id = ?", member.ID).Updates(map[string]any{
 			"state": MemberMigratingOut, "phase": phase, "migrate_requested_at": now,
@@ -482,14 +595,14 @@ func migrateOutOne(tx *gorm.DB, network model.MeshLegacyNetwork, prefix netip.Pr
 	if err := checkMemberJoin(tx, network, ref); err != nil {
 		return none, err
 	}
-	raw := strings.TrimSpace(requested)
-	if raw == "" {
-		raw = bareAddr(kept[0].Address)
+	raw, own, err := resolveMemberAddress(payload, network, ref, requested)
+	if err != nil {
+		return none, err
 	}
 	if raw == "" {
 		return none, invalid("address: the local network of %s reports no address; give the address of the node in this legacy network", ref)
 	}
-	address, err := checkMemberAddress(tx, network, prefix, raw, ref)
+	address, err := checkMemberAddress(tx, network, prefix, raw, ref, own, now)
 	if err != nil {
 		return none, err
 	}
@@ -611,6 +724,103 @@ func settleLegacyMembers(ctx context.Context, db *gorm.DB, nodeRef, payload stri
 		if err := db.WithContext(ctx).Model(&model.MeshLegacyMember{}).Where("id = ? AND state = ? AND phase IS NULL", row.ID, MemberMigratingOut).
 			Updates(map[string]any{"state": MemberMigrated, "migrated_at": now}).Error; err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// CancelReplaceLegacyMembers takes the nodes out of a replacing phase that does
+// not end (the local network of the same name stays, or the panel item does not
+// run), all or none: the member becomes active again and migrate_requested_at is
+// cleared. Only a migrating out member in the replacing phase can be cancelled
+// (409 otherwise). The item is delivered the whole time, so nothing is
+// withdrawn.
+func CancelReplaceLegacyMembers(ctx context.Context, db *gorm.DB, id uint, inputs []LegacyMemberInput) ([]model.MeshLegacyMember, error) {
+	refs, err := checkBatch(inputs)
+	if err != nil {
+		return nil, err
+	}
+	var rows []model.MeshLegacyMember
+	err = change(ctx, db, func(tx *gorm.DB) error {
+		rows = rows[:0]
+		var network model.MeshLegacyNetwork
+		if err := findLegacy(tx, id, &network, true); err != nil {
+			return err
+		}
+		if err := decommissioning(network); err != nil {
+			return err
+		}
+		for _, ref := range refs {
+			member, err := memberOf(tx, id, ref)
+			if err != nil {
+				return err
+			}
+			if member == nil {
+				return fmt.Errorf("%w: %s is not a member of this legacy network", ErrNotFound, ref)
+			}
+			if member.State != MemberMigratingOut || member.Phase == nil || *member.Phase != PhaseReplacing {
+				return conflict("%s is not replacing a local network", ref)
+			}
+			if err := tx.Model(&model.MeshLegacyMember{}).Where("id = ?", member.ID).Updates(map[string]any{
+				"state": MemberActive, "phase": gorm.Expr("NULL"), "migrate_requested_at": gorm.Expr("NULL"),
+			}).Error; err != nil {
+				return err
+			}
+			member.State, member.Phase, member.MigrateRequestedAt = MemberActive, nil, nil
+			rows = append(rows, *member)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// checkRegionLegacyNodes refuses to disable a region while a node homed in it
+// bridges, or is a delivered member of, a legacy network that is not being
+// decommissioned: a disabled region delivers no network to its nodes, which
+// would withdraw the legacy item. A network that is being withdrawn or is done
+// does not block.
+func checkRegionLegacyNodes(tx *gorm.DB, regionID uint) error {
+	var homed []string
+	if err := tx.Model(&model.MeshMember{}).Where("region_id = ? AND home = ?", regionID, true).Pluck("node_ref", &homed).Error; err != nil {
+		return err
+	}
+	if len(homed) == 0 {
+		return nil
+	}
+	var networks []model.MeshLegacyNetwork
+	if err := tx.Where("decommission_state = ?", "").Find(&networks).Error; err != nil {
+		return err
+	}
+	codes := map[uint]string{}
+	for _, network := range networks {
+		codes[network.ID] = network.Code
+	}
+	if len(codes) == 0 {
+		return nil
+	}
+	refuse := func(ref string, legacyID uint) error {
+		return fmt.Errorf("%w: %s bridges or is a delivered member of the legacy network %q; migrate the members out or decommission the network first",
+			ErrRegionHasLegacyNodes, ref, codes[legacyID])
+	}
+	var bridges []model.MeshLegacyBridge
+	if err := tx.Where("node_ref IN ?", homed).Order("id ASC").Find(&bridges).Error; err != nil {
+		return err
+	}
+	for _, bridge := range bridges {
+		if _, live := codes[bridge.LegacyNetworkID]; live {
+			return refuse(bridge.NodeRef, bridge.LegacyNetworkID)
+		}
+	}
+	delivering, err := deliveredMemberRows(tx, "", 0)
+	if err != nil {
+		return err
+	}
+	for _, member := range delivering {
+		if _, live := codes[member.LegacyID]; live && contains(homed, member.NodeRef) {
+			return refuse(member.NodeRef, member.LegacyID)
 		}
 	}
 	return nil

@@ -1000,8 +1000,37 @@ export async function addKernelMeshLegacyMembers(id, entries) {
   return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members'), method: 'post', data: { members } }))
 }
 
-export async function migrateOutKernelMeshLegacyMembers(id, nodeRefs) {
-  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'migrate-out'), method: 'post', data: { node_refs: (nodeRefs || []).map(ref => String(ref).trim()) } }))
+// address (optional, one node only): the node's address in the legacy network
+// when it is not a member yet and keeps a local network of the same name.
+export async function migrateOutKernelMeshLegacyMembers(id, nodeRefs, address = '') {
+  const refs = (nodeRefs || []).map(ref => String(ref).trim())
+  const data = address && refs.length === 1 ? { members: [{ node_ref: refs[0], address: String(address).trim() }] } : { node_refs: refs }
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'migrate-out'), method: 'post', data }))
+}
+
+// Takes members out of a replacing phase that does not end; the item stays delivered.
+export async function cancelReplaceKernelMeshLegacyMembers(id, nodeRefs) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'cancel-replace'), method: 'post', data: { node_refs: (nodeRefs || []).map(ref => String(ref).trim()) } }))
+}
+
+// The migration progress counted from the Agents' reports.
+export async function getKernelMeshLegacyProgress(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'progress'), method: 'get' }))
+}
+
+// The decommissioning of a legacy network: the conditions and the 24 hours,
+// the members seen, the offline nodes and, while withdrawing, the nodes that
+// have not confirmed yet.
+export async function getKernelMeshLegacyDecommission(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission'), method: 'get' }))
+}
+
+export async function decommissionKernelMeshLegacyNetwork(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission'), method: 'post', data: { confirm: true } }))
+}
+
+export async function cancelKernelMeshLegacyDecommission(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission', 'cancel'), method: 'post' }))
 }
 
 // Custom paths: for one source member (node:<node>, device:<id> of a full

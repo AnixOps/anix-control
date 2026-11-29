@@ -579,7 +579,7 @@ func TestLegacyMemberItemIsOnlyWithdrawnByMigratingOut(t *testing.T) {
 	require.NoError(t, db.Where("code = ?", "eu").First(&eu).Error)
 	_, err = UpdateMember(ctx, db, home.ID, eu.ID, false, nil, now)
 	require.ErrorIs(t, err, ErrConflict)
-	require.ErrorIs(t, DeleteLegacyNetwork(ctx, db, row.ID), ErrConflict)
+	require.ErrorIs(t, DeleteLegacyNetwork(ctx, db, row.ID), ErrDeleteNotDecommissioned)
 	require.NoError(t, db.Where("node_id = ?", 2).Delete(&model.NodeProtocol{}).Error)
 	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 2).Update("server_os", "linux/amd64").Error)
 	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-2", Address: "10.126.0.30"}, now)

@@ -256,4 +256,11 @@
 //   - 0065_mesh_legacy_members: the nodes of a legacy network's delivery set
 //     that do not bridge (v5_mesh_legacy_member, internal/meshregion): node
 //     reference, virtual address, state and dates; never a key.
+//   - 0066_mesh_legacy_progress: the membership record of a legacy network
+//     (v5_mesh_legacy_seen: address, node reference, source, first and last
+//     seen; never a key) and the decommission columns of
+//     v5_mesh_legacy_network (ready_since, ready_checked_at,
+//     decommission_state, decommission_requested_at, secret_deleted_at and
+//     decommission_nodes, the node references the confirmation of a
+//     decommissioning waits for), internal/meshregion.
 package migrations
