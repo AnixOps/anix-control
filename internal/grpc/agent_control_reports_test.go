@@ -139,8 +139,7 @@ func TestAgentControlReportsNegotiation(t *testing.T) {
 		stream, helloAck := openReportsSession(t, environment, reportCapabilities())
 		assert.True(t, agentcontrol.HasCapabilityVersion(helloAck.ServerCapabilities, agentcontrol.CapabilityReports, agentcontrol.CapabilityVersionV1))
 		assert.True(t, agentcontrol.Negotiated(reportCapabilities(), helloAck.ServerCapabilities, agentcontrol.CapabilityReports))
-		snapshot, connected := environment.manager.Connection(nodeID)
-		require.True(t, connected)
+		snapshot := requireRegisteredConnection(t, environment.manager, nodeID)
 		assert.Contains(t, snapshot.ServerCapabilities, "reports.v1")
 		assert.False(t, snapshot.Diagnostics)
 		require.NoError(t, stream.CloseSend())
@@ -572,8 +571,7 @@ func TestAgentControlDiagCapabilityRecordedOnSession(t *testing.T) {
 	environment := newReportsTestEnvironment(t)
 	nodeID := uint32(environment.node.ID)
 	stream, helloAck := openReportsSession(t, environment, reportCapabilities(agentcontrol.CapabilityDiag))
-	snapshot, connected := environment.manager.Connection(nodeID)
-	require.True(t, connected)
+	snapshot := requireRegisteredConnection(t, environment.manager, nodeID)
 	assert.True(t, snapshot.Diagnostics)
 	assert.Contains(t, snapshot.Capabilities, agentcontrol.CapabilityDiag)
 	assert.NotContains(t, snapshot.ServerCapabilities, "diag.v1", "diag.v1 is the agent's, not advertised back")
@@ -594,8 +592,7 @@ func TestAgentControlUsersAndReportsOnOneStream(t *testing.T) {
 	for _, capability := range []string{agentcontrol.CapabilityUsers, agentcontrol.CapabilityReports} {
 		assert.True(t, agentcontrol.Negotiated(reportCapabilities(agentcontrol.CapabilityUsers), helloAck.ServerCapabilities, capability), capability)
 	}
-	snapshot, connected := environment.manager.Connection(nodeID)
-	require.True(t, connected)
+	snapshot := requireRegisteredConnection(t, environment.manager, nodeID)
 	assert.ElementsMatch(t, []string{"users.v1", "reports.v1"}, snapshot.ServerCapabilities)
 
 	report := &agentv1pb.TrafficReport{BatchId: "node:proxy-1:boot-a:1", Users: []*agentv1pb.UserTraffic{{UserId: 7, UploadBytes: 10, DownloadBytes: 20}}}
