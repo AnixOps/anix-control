@@ -2,9 +2,9 @@
 """Classify a change for the tiered CI pipeline.
 
 Pull requests run the fast lane: the required checks plus the heavy jobs
-whose paths changed. Everything else runs the full lane: main and
-release/** pushes, tags, the nightly schedule, manual runs, pull requests
-labelled ci:full, and changes to the Go dependencies or this classifier.
+whose paths changed. Everything else runs the full lane: the merge queue
+(merge_group), release/** pushes, tags, the nightly schedule, manual runs,
+pull requests labelled ci:full, and changes to the Go dependencies or this classifier.
 
 A pull request that changes .github/workflows/ci.yml runs the full lane
 unless the change is confined to the bodies of jobs gated on one class (see
@@ -195,7 +195,7 @@ def workflow_change_classes(base_text: str, head_text: str) -> set[str] | None:
             return None
         classes.add(match.group(1))
     # Jobs that need a changed job: their class runs too. Ungated or
-    # event-gated dependents (Backend Build, the release and edge jobs) do not
+    # event-gated dependents (Backend Build, the release jobs) do not
     # run in a fast-lane pull request and read nothing a step change alters
     # there.
     for name, block in head_jobs.items():
@@ -295,6 +295,7 @@ def self_test() -> None:
     check(["go.sum"], everything)
     check(["internal/handler/ticket.go"], everything, event="push")
     check(["internal/handler/ticket.go"], everything, event="schedule")
+    check(["internal/handler/ticket.go"], everything, event="merge_group")
     check(["internal/handler/ticket.go"], everything, label=True)
     check([], everything)
 
