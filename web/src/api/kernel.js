@@ -988,6 +988,22 @@ export async function removeKernelMeshLegacyBridge(id, bridgeId) {
   return unwrap(await v4({ url: meshPath('legacy-networks', id, 'bridges', bridgeId), method: 'delete' }))
 }
 
+// The delivery set of a legacy network: the nodes that get its item without
+// bridging it. There is no removal; a node leaves by migrating out.
+export async function listKernelMeshLegacyMembers(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members'), method: 'get' }))
+}
+
+// entries: [{ node_ref, address }].
+export async function addKernelMeshLegacyMembers(id, entries) {
+  const members = (entries || []).map(entry => ({ node_ref: String(entry.node_ref || '').trim(), address: String(entry.address || '').trim() }))
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members'), method: 'post', data: { members } }))
+}
+
+export async function migrateOutKernelMeshLegacyMembers(id, nodeRefs) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'migrate-out'), method: 'post', data: { node_refs: (nodeRefs || []).map(ref => String(ref).trim()) } }))
+}
+
 // Custom paths: for one source member (node:<node>, device:<id> of a full
 // node), the path to a peer (node:<node>, device:<id>) or to a subnet
 // (CIDR) through 1 to 6 waypoints in order. The source never changes.

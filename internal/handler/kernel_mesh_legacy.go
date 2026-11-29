@@ -291,3 +291,104 @@ func (h *MeshHandler) RemoveMeshLocalLegacy(c *gin.Context) {
 	h.audit(c, db, "mesh_local_legacy_remove", row.ID, string(content))
 	c.Status(http.StatusNoContent)
 }
+
+// ListMeshLegacyMembers godoc
+// @Summary The members of a legacy network's delivery set
+// @Description The nodes that get the legacy network item without bridging it, with their virtual address in the network, state (active; migrating_out while the node's latest report still lists the network or, with phase replacing, while the item keeps being delivered until the local network of the same name on the host is gone; migrated once the report no longer lists the network), added_at, migrate_requested_at, migrated_at, the node's name, home region and platform (a known system other than linux is worth a hint: a member does not forward, so any platform is accepted) and reported (the latest report still lists the network). The network key is never answered. 404 not_found for a network that does not exist.
+// @Tags Kernel
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Success 200 {array} meshregion.LegacyMemberView
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members [get]
+func (h *MeshHandler) ListMeshLegacyMembers(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	rows, err := meshregion.ListLegacyMembers(c.Request.Context(), db, id)
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, rows)
+}
+
+// AddMeshLegacyMembers godoc
+// @Summary Put nodes in the delivery set of a legacy network
+// @Description One node (node_ref and address) or several (members: [{node_ref, address}]), all or none. The node gets the legacy network item with address (a host address inside the network's cidr that no bridge and no other member has) and the network's listen_port for its listen and for the peers that point to the other nodes of the delivery set; it does not forward, so the item advertises nothing, the home region network advertises no legacy range and the node counts in no bridge figure. Conditions: the node is in a region, is no bridge of this network, is not in the delivery set of another legacy network (409 mesh_conflict), and the network's listen_port is free on it (400 invalid_request naming the use, as for a bridge); any platform is accepted. A node that migrated out before is put back. There is no way to remove a member: it leaves only by migrating out. Answers the added members. Audited per node (module mesh, action mesh_legacy_member_add; no key).
+// @Tags Kernel
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Param request body meshregion.LegacyMembersRequest true "node_ref and address, or members"
+// @Success 201 {array} model.MeshLegacyMember
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members [post]
+func (h *MeshHandler) AddMeshLegacyMembers(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	var request meshregion.LegacyMembersRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "node_ref and address, or members, are expected")
+		return
+	}
+	rows, err := meshregion.AddLegacyMembers(c.Request.Context(), db, id, request.Inputs(), h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	for _, row := range rows {
+		content, _ := json.Marshal(map[string]any{"legacy_id": id, "node": row.NodeRef, "address": row.Address})
+		h.audit(c, db, "mesh_legacy_member_add", row.ID, string(content))
+	}
+	kernelData(c, http.StatusCreated, rows)
+}
+
+// MigrateOutMeshLegacyMembers godoc
+// @Summary Migrate nodes out of a legacy network
+// @Description One node (node_ref) or several (node_refs, or members: [{node_ref, address}]), all or none. The node leaves the network: from the next build it no longer gets the item, its legacy connections break and its Agent will not merge the local item back (it records the network as withdrawn). The node and the nodes that point to it are rebuilt. The state becomes migrating_out and turns migrated once the node's report no longer lists the network (an item with the network's code, or a legacy-local item with the network's name). Conditions: 400 legacy_bridge_cannot_migrate for a bridge (handled when the network is decommissioned); 404 not_found for a node that is no member; 409 legacy_migrate_region_not_running unless the node's latest report, received within 3 minutes, shows the network of its home region running. When the node's report lists a legacy-local item with the network's name, the panel never delivered it and cannot withdraw it: the node is put in the delivery set first when it is not in it (at the address that item reports, or the given address), the item keeps being delivered (phase replacing) and is withdrawn once the report no longer lists the local item and shows the item running. That needs mesh_legacy_keep in the report (409 legacy_migrate_needs_keep: upgrade the Agent) and one legacy network with that name (409 legacy_migrate_name_ambiguous). A node that is migrating out already is left as it is. Audited per node (module mesh, action mesh_legacy_member_migrate_out).
+// @Tags Kernel
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param legacy_id path int true "legacy network id"
+// @Param request body meshregion.LegacyMembersRequest true "node_ref, or node_refs"
+// @Success 200 {array} meshregion.LegacyMigrateResult
+// @Router /api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out [post]
+func (h *MeshHandler) MigrateOutMeshLegacyMembers(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	id, ok := pathID(c, "legacy_id")
+	if !ok {
+		return
+	}
+	var request meshregion.LegacyMembersRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "node_ref or node_refs is expected")
+		return
+	}
+	results, err := meshregion.MigrateOutLegacyMembers(c.Request.Context(), db, id, request.Inputs(), h.now())
+	if err != nil {
+		meshError(c, err)
+		return
+	}
+	for _, result := range results {
+		content, _ := json.Marshal(map[string]any{"legacy_id": id, "node": result.Member.NodeRef, "state": result.Member.State,
+			"replacing": result.Replacing, "added": result.Added})
+		h.audit(c, db, "mesh_legacy_member_migrate_out", result.Member.ID, string(content))
+	}
+	kernelData(c, http.StatusOK, results)
+}

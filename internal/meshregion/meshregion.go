@@ -915,6 +915,13 @@ func heldNodes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMemb
 	for _, bridge := range bridges {
 		bridged[bridge.NodeRef] = bridged[bridge.NodeRef] || broken[bridge.LegacyNetworkID]
 	}
+	delivering, err := deliveredMemberRows(db, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range delivering {
+		bridged[row.NodeRef] = bridged[row.NodeRef] || broken[row.LegacyID]
+	}
 	for _, member := range members {
 		region, ok := enabled[member.RegionID]
 		if !ok {
@@ -1313,6 +1320,11 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 		return err
 	}
 	if err := localReportChanged(ctx, db, node, members > 0, previousPayload, string(payload)); err != nil {
+		return err
+	}
+	// A member that is migrating out leaves the delivery set, or is migrated,
+	// by what this report lists (legacymember.go).
+	if err := settleLegacyMembers(ctx, db, node.String(), string(payload), receivedAt); err != nil {
 		return err
 	}
 	if memberless {

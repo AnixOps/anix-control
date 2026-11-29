@@ -388,10 +388,32 @@ type MeshNodeLocalLegacy struct {
 
 func (MeshNodeLocalLegacy) TableName() string { return "v5_mesh_node_local_legacy" }
 
+// MeshLegacyMember puts the node NodeRef in the delivery set of the legacy
+// network LegacyID as a member that does not bridge
+// (0065_mesh_legacy_members): the node gets the network item with the virtual
+// address Address in it, advertises nothing through it and is no bridge. State
+// is active, migrating_out or migrated; Phase is "replacing" while a migrating
+// out node still gets the item because its host keeps a local network of the
+// same name (the panel item replaces it first). A row holds no key.
+type MeshLegacyMember struct {
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	LegacyID           uint       `gorm:"not null;uniqueIndex:idx_v5_mesh_legacy_member_node,priority:1" json:"legacy_id"`
+	NodeRef            string     `gorm:"size:32;not null;uniqueIndex:idx_v5_mesh_legacy_member_node,priority:2" json:"node_ref"`
+	Address            string     `gorm:"size:15;not null" json:"address"`
+	State              string     `gorm:"size:16;not null" json:"state"`
+	Phase              *string    `gorm:"size:16" json:"phase"`
+	AddedAt            time.Time  `gorm:"not null" json:"added_at"`
+	MigrateRequestedAt *time.Time `json:"migrate_requested_at"`
+	MigratedAt         *time.Time `json:"migrated_at"`
+}
+
+func (MeshLegacyMember) TableName() string { return "v5_mesh_legacy_member" }
+
 // MeshModels are the mesh's tables (0045_mesh_regions, 0046_mesh_addresses,
 // 0047_mesh_enrollment, 0048_mesh_full_nodes, 0051_mesh_external_bridges,
 // 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks, 0060_mesh_legacy_listen_port,
-// 0061_mesh_secret_sealing, 0064_mesh_local_legacy_transition_port).
+// 0061_mesh_secret_sealing, 0064_mesh_local_legacy_transition_port,
+// 0065_mesh_legacy_members).
 func MeshModels() []any {
-	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}, &MeshNodeLocalLegacy{}}
+	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}, &MeshNodeLocalLegacy{}, &MeshLegacyMember{}}
 }

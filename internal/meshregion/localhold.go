@@ -497,14 +497,15 @@ func regionPorts(db *gorm.DB, refs []string) (map[string]int, error) {
 // legacy network changes the port its peers use (Machine), so every member
 // is told; so is every member when a node's hold or Machine state changes
 // (for instance when it starts to report mesh_legacy_keep); a node with
-// registrations whose features changed is told itself.
+// registrations whose features changed is told itself. The refresh of every
+// member a report asks for is limited per node (refreshlimit.go).
 func localReportChanged(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, member bool, before, after string) error {
 	was, now := readLocalReport(before), readLocalReport(after)
 	if was == now {
 		return nil
 	}
 	if member && (was.legacyLocal != now.legacyLocal || was.keptAlert != now.keptAlert) {
-		return change(ctx, db, func(*gorm.DB) error { return nil })
+		return reportRefresh(ctx, db, node.String())
 	}
 	if member {
 		// The hold ending (or starting) changes the port its peers use: the
@@ -519,7 +520,7 @@ func localReportChanged(ctx context.Context, db *gorm.DB, node agentcontrol.Agen
 			return err
 		}
 		if held[ref].Held != next[ref].Held || held[ref].Machine != next[ref].Machine {
-			return change(ctx, db, func(*gorm.DB) error { return nil })
+			return reportRefresh(ctx, db, ref)
 		}
 	}
 	if !db.Migrator().HasTable(&model.MeshNodeLocalLegacy{}) {

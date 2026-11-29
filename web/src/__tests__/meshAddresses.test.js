@@ -24,6 +24,9 @@ const api = vi.hoisted(() => ({
   saveKernelMeshLegacyNetwork: vi.fn(),
   addKernelMeshLegacyBridge: vi.fn(),
   removeKernelMeshLegacyBridge: vi.fn(),
+  listKernelMeshLegacyMembers: vi.fn(),
+  addKernelMeshLegacyMembers: vi.fn(),
+  migrateOutKernelMeshLegacyMembers: vi.fn(),
   listKernelMeshPaths: vi.fn(),
   saveKernelMeshPath: vi.fn(),
   deleteKernelMeshPath: vi.fn()
@@ -38,6 +41,7 @@ const MeshChanges = (await import('@/components/forward/mesh/MeshChanges.vue')).
 const MeshSettings = (await import('@/components/forward/mesh/MeshSettings.vue')).default
 const MeshBridges = (await import('@/components/forward/mesh/MeshBridges.vue')).default
 const MeshLegacy = (await import('@/components/forward/mesh/MeshLegacy.vue')).default
+const MeshLegacyMembers = (await import('@/components/forward/mesh/MeshLegacyMembers.vue')).default
 const MeshPaths = (await import('@/components/forward/mesh/MeshPaths.vue')).default
 const MeshHostGroups = (await import('@/components/forward/mesh/MeshHostGroups.vue')).default
 const { answerConfirms } = await import('./helpers/feedback')
@@ -592,5 +596,109 @@ describe('mesh addresses', () => {
     expect(api.saveKernelMeshPath).toHaveBeenCalledWith(null, { source: 'node:proxy-1', target: 'node:proxy-2', via: ['device:4'] })
     expect(wrapper.emitted().changed).toBeTruthy()
     wrapper.unmount()
+  })
+  describe('legacy delivery members', () => {
+    const memberRow = (extra = {}) => ({
+      id: 1, legacy_id: 1, node_ref: 'proxy-1', node_name: 'edge', address: '10.126.0.7', state: 'active', phase: null,
+      added_at: '2026-11-29T08:00:00Z', migrate_requested_at: null, migrated_at: null, region_id: 1, region_code: 'cn', platform: 'linux', reported: true, ...extra
+    })
+    async function openMembers(rows) {
+      api.listKernelMeshLegacyNetworks.mockResolvedValue([legacyNetwork()])
+      api.listKernelMeshLegacyMembers.mockResolvedValue(rows)
+      const wrapper = mount(MeshLegacy, { props: { regions: REGIONS, members: LEGACY_MEMBERS }, attachTo: document.body })
+      await flushPromises()
+      const table = wrapper.findComponent(UiDataTable)
+      await table.props('rowActions')(table.props('rows')[0]).find(item => item.key === 'members').onSelect()
+      await flushPromises()
+      return { wrapper, sheet: wrapper.findComponent(MeshLegacyMembers) }
+    }
+
+    it('lists the members with their state, address and the replacing phase', async () => {
+      const { wrapper } = await openMembers([
+        memberRow(),
+        memberRow({ id: 2, node_ref: 'proxy-2', node_name: 'home', address: '10.126.0.8', state: 'migrating_out', phase: 'replacing', platform: 'windows' }),
+        memberRow({ id: 3, node_ref: 'proxy-4', node_name: 'extra', address: '10.126.0.9', state: 'migrated', migrated_at: '2026-11-29T09:00:00Z' })
+      ])
+      expect(api.listKernelMeshLegacyMembers).toHaveBeenCalledWith(1)
+      const text = document.querySelector('[data-testid="mesh-legacy-members-table"]').textContent
+      for (const part of ['edge', '10.126.0.7', '下发中', '迁出中', '已迁出', '正在取代本机的同名旧网络', '该节点上报的系统为 windows']) expect(text).toContain(part)
+      wrapper.unmount()
+    })
+
+    it('adds a node with its address, and several from lines', async () => {
+      api.addKernelMeshLegacyMembers.mockResolvedValue([])
+      const { wrapper, sheet } = await openMembers([])
+      sheet.vm.node = 'proxy-3'
+      sheet.vm.address = '10.126.0.20'
+      document.querySelector('[data-testid="mesh-legacy-members-add"]').click()
+      await flushPromises()
+      expect(api.addKernelMeshLegacyMembers).toHaveBeenLastCalledWith(1, [{ node_ref: 'proxy-3', address: '10.126.0.20' }])
+      expect(wrapper.emitted().changed).toBeTruthy()
+
+      // A line without an address sends nothing; valid lines go in one request.
+      api.addKernelMeshLegacyMembers.mockClear()
+      sheet.vm.batch = 'proxy-3'
+      document.querySelector('[data-testid="mesh-legacy-members-batch-add"]').click()
+      await flushPromises()
+      expect(api.addKernelMeshLegacyMembers).not.toHaveBeenCalled()
+      sheet.vm.batch = 'proxy-3 10.126.0.20\nproxy-4, 10.126.0.21\n'
+      document.querySelector('[data-testid="mesh-legacy-members-batch-add"]').click()
+      await flushPromises()
+      expect(api.addKernelMeshLegacyMembers).toHaveBeenCalledWith(1, [{ node_ref: 'proxy-3', address: '10.126.0.20' }, { node_ref: 'proxy-4', address: '10.126.0.21' }])
+      wrapper.unmount()
+    })
+
+    it('shows the refusal of an add', async () => {
+      api.addKernelMeshLegacyMembers.mockRejectedValue({ response: { status: 409, data: { error: { code: 'mesh_conflict', message: 'the node is in the delivery set of another legacy network' } } } })
+      const { wrapper, sheet } = await openMembers([])
+      sheet.vm.node = 'proxy-3'
+      sheet.vm.address = '10.126.0.20'
+      document.querySelector('[data-testid="mesh-legacy-members-add"]').click()
+      await flushPromises()
+      expect(document.body.textContent).toContain('the node is in the delivery set of another legacy network')
+      wrapper.unmount()
+    })
+
+    it('migrates the selected members out only after the confirmation states what follows', async () => {
+      const confirms = answerConfirms(false)
+      api.migrateOutKernelMeshLegacyMembers.mockResolvedValue([])
+      const { wrapper, sheet } = await openMembers([
+        memberRow(),
+        memberRow({ id: 2, node_ref: 'proxy-2', node_name: 'home', address: '10.126.0.8' }),
+        memberRow({ id: 3, node_ref: 'proxy-4', node_name: 'extra', address: '10.126.0.9', state: 'migrating_out' })
+      ])
+      const migrate = document.querySelector('[data-testid="mesh-legacy-members-migrate"]')
+      expect(migrate.disabled).toBe(true)
+      document.querySelector('[data-testid="mesh-legacy-member-select-proxy-1"]').click()
+      document.querySelector('[data-testid="mesh-legacy-member-select-proxy-2"]').click()
+      await flushPromises()
+      expect(sheet.vm.selected).toEqual(['proxy-1', 'proxy-2'])
+      // A member that is migrating out cannot be selected again.
+      expect(document.querySelector('[data-testid="mesh-legacy-member-select-proxy-4"]').hasAttribute('disabled')).toBe(true)
+      migrate.click()
+      await flushPromises()
+      expect(confirms.last().tone).toBe('danger')
+      for (const part of ['离开旧网络 Old Net', '连接会中断', 'Agent 不会再并回本机的同名项']) expect(confirms.last().message).toContain(part)
+      // Declined: nothing is sent.
+      expect(api.migrateOutKernelMeshLegacyMembers).not.toHaveBeenCalled()
+      confirms.answer(true)
+      migrate.click()
+      await flushPromises()
+      expect(api.migrateOutKernelMeshLegacyMembers).toHaveBeenCalledWith(1, ['proxy-1', 'proxy-2'])
+      expect(wrapper.emitted().changed).toBeTruthy()
+      wrapper.unmount()
+    })
+
+    it('words the confirmation in English', async () => {
+      await setLocale('en')
+      const confirms = answerConfirms(false)
+      const { wrapper, sheet } = await openMembers([memberRow()])
+      sheet.vm.selected = ['proxy-1']
+      await flushPromises()
+      document.querySelector('[data-testid="mesh-legacy-members-migrate"]').click()
+      await flushPromises()
+      for (const part of ['leave the legacy network Old Net', 'connections in the legacy network break', 'will not merge the local item of the same name back']) expect(confirms.last().message).toContain(part)
+      wrapper.unmount()
+    })
   })
 })

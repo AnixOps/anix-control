@@ -7147,6 +7147,139 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The nodes that get the legacy network item without bridging it, with their virtual address in the network, state (active; migrating_out while the node's latest report still lists the network or, with phase replacing, while the item keeps being delivered until the local network of the same name on the host is gone; migrated once the report no longer lists the network), added_at, migrate_requested_at, migrated_at, the node's name, home region and platform (a known system other than linux is worth a hint: a member does not forward, so any platform is accepted) and reported (the latest report still lists the network). The network key is never answered. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The members of a legacy network's delivery set",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyMemberView"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref and address) or several (members: [{node_ref, address}]), all or none. The node gets the legacy network item with address (a host address inside the network's cidr that no bridge and no other member has) and the network's listen_port for its listen and for the peers that point to the other nodes of the delivery set; it does not forward, so the item advertises nothing, the home region network advertises no legacy range and the node counts in no bridge figure. Conditions: the node is in a region, is no bridge of this network, is not in the delivery set of another legacy network (409 mesh_conflict), and the network's listen_port is free on it (400 invalid_request naming the use, as for a bridge); any platform is accepted. A node that migrated out before is put back. There is no way to remove a member: it leaves only by migrating out. Answers the added members. Audited per node (module mesh, action mesh_legacy_member_add; no key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Put nodes in the delivery set of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref and address, or members",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.MeshLegacyMember"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref) or several (node_refs, or members: [{node_ref, address}]), all or none. The node leaves the network: from the next build it no longer gets the item, its legacy connections break and its Agent will not merge the local item back (it records the network as withdrawn). The node and the nodes that point to it are rebuilt. The state becomes migrating_out and turns migrated once the node's report no longer lists the network (an item with the network's code, or a legacy-local item with the network's name). Conditions: 400 legacy_bridge_cannot_migrate for a bridge (handled when the network is decommissioned); 404 not_found for a node that is no member; 409 legacy_migrate_region_not_running unless the node's latest report, received within 3 minutes, shows the network of its home region running. When the node's report lists a legacy-local item with the network's name, the panel never delivered it and cannot withdraw it: the node is put in the delivery set first when it is not in it (at the address that item reports, or the given address), the item keeps being delivered (phase replacing) and is withdrawn once the report no longer lists the local item and shows the item running. That needs mesh_legacy_keep in the report (409 legacy_migrate_needs_keep: upgrade the Agent) and one legacy network with that name (409 legacy_migrate_name_ambiguous). A node that is migrating out already is left as it is. Audited per node (module mesh, action mesh_legacy_member_migrate_out).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Migrate nodes out of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref, or node_refs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyMigrateResult"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/members/{member_id}": {
             "put": {
                 "security": [
@@ -11994,6 +12127,105 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.LegacyMemberInput": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyMemberView": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "type": "string"
+                },
+                "address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_id": {
+                    "type": "integer"
+                },
+                "migrate_requested_at": {
+                    "type": "string"
+                },
+                "migrated_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "platform": {
+                    "description": "Platform is the operating system of the node as GOOS names it (see\nLegacyBridgeView); empty when unknown. A member need not run Linux, the\npage only hints at a known other system.",
+                    "type": "string"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "reported": {
+                    "description": "Reported: the node's latest report still lists the network (an item\nwith the network's code, or a local one with its name).",
+                    "type": "boolean"
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyMembersRequest": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyMemberInput"
+                    }
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "node_refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyMigrateResult": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added: the node was not in the delivery set and was put in it (the\nreplacing case).",
+                    "type": "boolean"
+                },
+                "member": {
+                    "$ref": "#/definitions/model.MeshLegacyMember"
+                },
+                "replacing": {
+                    "description": "Replacing: the node keeps a local network of the same name, so the item\nkeeps being delivered until the local one is gone.",
+                    "type": "boolean"
+                }
+            }
+        },
         "meshregion.LegacyNetworkView": {
             "type": "object",
             "properties": {
@@ -12832,6 +13064,38 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MeshLegacyMember": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "type": "string"
+                },
+                "address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_id": {
+                    "type": "integer"
+                },
+                "migrate_requested_at": {
+                    "type": "string"
+                },
+                "migrated_at": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "state": {
                     "type": "string"
                 }
             }

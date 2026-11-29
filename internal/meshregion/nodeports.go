@@ -186,6 +186,13 @@ func SuggestListenPort(ctx context.Context, db *gorm.DB) (int, error) {
 	if err := db.Model(&model.MeshLegacyBridge{}).Distinct("node_ref").Pluck("node_ref", &refs).Error; err != nil {
 		return 0, err
 	}
+	if db.Migrator().HasTable(&model.MeshLegacyMember{}) {
+		var memberRefs []string
+		if err := db.Model(&model.MeshLegacyMember{}).Where("state <> ?", MemberMigrated).Distinct("node_ref").Pluck("node_ref", &memberRefs).Error; err != nil {
+			return 0, err
+		}
+		refs = append(refs, memberRefs...)
+	}
 	var known []int
 	for _, ref := range refs {
 		uses, err := nodeListenPorts(db, ref)
@@ -251,7 +258,7 @@ type MeshPort struct {
 }
 
 // MeshPorts answers the ports the mesh uses on nodeRef that other features
-// must keep off: the listen port of each legacy network the node bridges,
+// must keep off: the listen port of each legacy network the node bridges or is a delivered member of,
 // and, when the node is in the mesh, the transition port. The region network
 // port and the responder port are not listed. A database without the mesh
 // tables answers none.
@@ -264,11 +271,18 @@ func MeshPorts(db *gorm.DB, nodeRef string) ([]MeshPort, error) {
 	if err := db.Select("legacy_network_id").Where("node_ref = ?", nodeRef).Find(&bridges).Error; err != nil {
 		return nil, err
 	}
-	if len(bridges) > 0 {
-		ids := make([]uint, 0, len(bridges))
-		for _, bridge := range bridges {
-			ids = append(ids, bridge.LegacyNetworkID)
-		}
+	ids := make([]uint, 0, len(bridges))
+	for _, bridge := range bridges {
+		ids = append(ids, bridge.LegacyNetworkID)
+	}
+	delivering, err := deliveredMemberRows(db, nodeRef, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, member := range delivering {
+		ids = append(ids, member.LegacyID)
+	}
+	if len(ids) > 0 {
 		var networks []model.MeshLegacyNetwork
 		if err := db.Select("code", "listen_port").Where("id IN ?", ids).Order("id ASC").Find(&networks).Error; err != nil {
 			return nil, err

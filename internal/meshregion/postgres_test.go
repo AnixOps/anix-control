@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
@@ -451,4 +452,64 @@ func TestPostgresPathAndHostGroupTogether(t *testing.T) {
 		}
 		require.Equal(t, 1, accepted, "round %d: %v", round, errs)
 	}
+}
+
+// Members of a legacy network's delivery set on PostgreSQL: a node joins at
+// most one delivery set and an address goes to one node, also when the
+// requests run at the same time, and the migration out settles on a report.
+func TestPostgresLegacyMembersTogether(t *testing.T) {
+	db := openPostgres(t)
+	ctx := context.Background()
+	cn, err := CreateRegion(ctx, db, RegionInput{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16", Enabled: true}, now)
+	require.NoError(t, err)
+	for _, id := range []uint32{1, 2, 3, 4} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(id), false, now)
+		require.NoError(t, err)
+	}
+	first, err := CreateLegacyNetwork(ctx, db, legacyInput(), now)
+	require.NoError(t, err)
+	two := legacyInput()
+	two.Code, two.Name, two.CIDR, two.ListenPort, two.Subnets = "two", "Two Net", "10.133.0.0/16", 11022, nil
+	second, err := CreateLegacyNetwork(ctx, db, two, now)
+	require.NoError(t, err)
+	add := func(legacyID uint, ref, address string) func() error {
+		return func() error {
+			_, err := AddLegacyMembers(ctx, db, legacyID, []LegacyMemberInput{{NodeRef: ref, Address: address}}, now)
+			return err
+		}
+	}
+	onlyOneWins := func(errs []error) {
+		t.Helper()
+		failed := 0
+		for _, err := range errs {
+			if err != nil {
+				require.ErrorIs(t, err, ErrConflict)
+				failed++
+			}
+		}
+		require.Equal(t, 1, failed, "%v", errs)
+	}
+
+	require.NoError(t, add(first.ID, "proxy-3", "10.126.0.20")())
+	// One node into two delivery sets at the same time, and one address to
+	// two nodes at the same time: one of each wins.
+	onlyOneWins(together(add(first.ID, "proxy-1", "10.126.0.7"), add(second.ID, "proxy-1", "10.133.0.7")))
+	var count int64
+	require.NoError(t, db.Model(&model.MeshLegacyMember{}).Where("node_ref = ?", "proxy-1").Count(&count).Error)
+	require.EqualValues(t, 1, count)
+	onlyOneWins(together(add(first.ID, "proxy-2", "10.126.0.21"), add(first.ID, "proxy-4", "10.126.0.21")))
+
+	// Migrating out settles on the report that no longer lists the network.
+	require.NoError(t, db.Save(&model.MeshStatus{NodeRef: "proxy-3", Payload: lmRunning, ObservedAt: now, ReceivedAt: now}).Error)
+	_, err = MigrateOutLegacyMembers(ctx, db, first.ID, []LegacyMemberInput{{NodeRef: "proxy-3"}}, now)
+	require.NoError(t, err)
+	var row model.MeshLegacyMember
+	require.NoError(t, db.Where("legacy_id = ? AND node_ref = ?", first.ID, "proxy-3").First(&row).Error)
+	require.Equal(t, MemberMigratingOut, row.State)
+	require.Nil(t, row.Phase)
+	at := now.Add(time.Minute)
+	require.NoError(t, RecordStatus(ctx, db, proxy(3), []byte(lmRegionOnly), at, at))
+	require.NoError(t, db.Where("legacy_id = ? AND node_ref = ?", first.ID, "proxy-3").First(&row).Error)
+	require.Equal(t, MemberMigrated, row.State)
+	require.NotNil(t, row.MigratedAt)
 }

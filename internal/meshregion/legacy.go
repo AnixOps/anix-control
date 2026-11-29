@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -514,9 +515,18 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		}
 		// A changed port is compared with what the bridge nodes already
 		// listen on.
+		var members []model.MeshLegacyMember
+		if err := tx.Where("legacy_id = ? AND state <> ?", id, MemberMigrated).Find(&members).Error; err != nil {
+			return err
+		}
 		if input.ListenPort != row.ListenPort {
 			for _, bridge := range bridges {
 				if err := checkNodePort(tx, bridge.NodeRef, input.ListenPort); err != nil {
+					return err
+				}
+			}
+			for _, member := range members {
+				if err := checkNodePort(tx, member.NodeRef, input.ListenPort); err != nil {
 					return err
 				}
 			}
@@ -524,6 +534,11 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 		for _, bridge := range bridges {
 			if address, err := netip.ParseAddr(bridge.Address); err != nil || !prefix.Contains(address) {
 				return conflict("cidr: the bridge address %s is outside the new range; remove the bridge first", bridge.Address)
+			}
+		}
+		for _, member := range members {
+			if address, err := netip.ParseAddr(member.Address); err != nil || !prefix.Contains(address) {
+				return conflict("cidr: the address %s of a member is outside the new range", member.Address)
 			}
 		}
 		if input.Secret != "" {
@@ -541,16 +556,29 @@ func UpdateLegacyNetwork(ctx context.Context, db *gorm.DB, id uint, input Legacy
 	return row, err
 }
 
-// DeleteLegacyNetwork deletes a legacy network with its bridges and its
-// sealed network key.
+// DeleteLegacyNetwork deletes a legacy network with its bridges, its members
+// and its sealed network key. It is refused while members get the item: they
+// leave the network only by migrating out.
 func DeleteLegacyNetwork(ctx context.Context, db *gorm.DB, id uint) error {
 	return change(ctx, db, func(tx *gorm.DB) error {
 		var row model.MeshLegacyNetwork
 		if err := findLegacy(tx, id, &row, true); err != nil {
 			return err
 		}
+		delivering, err := deliveredMemberRows(tx, "", id)
+		if err != nil {
+			return err
+		}
+		if len(delivering) > 0 {
+			return conflict("%d members still get this legacy network; migrate them out first", len(delivering))
+		}
 		if err := tx.Where("legacy_network_id = ?", id).Delete(&model.MeshLegacyBridge{}).Error; err != nil {
 			return err
+		}
+		if tx.Migrator().HasTable(&model.MeshLegacyMember{}) {
+			if err := tx.Where("legacy_id = ?", id).Delete(&model.MeshLegacyMember{}).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Delete(&model.MeshLegacyNetwork{}, id).Error
 	})
@@ -637,6 +665,20 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 			return conflict("the node is a bridge of this legacy network already")
 		}
 		if err := tx.Model(&model.MeshLegacyBridge{}).Where("legacy_network_id = ? AND address = ?", id, address.String()).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return conflict("the address %s is taken in this legacy network", address)
+		}
+		// A member of the network is no bridge of it (and a node that left it
+		// is put back as a member, not made a bridge).
+		if err := tx.Model(&model.MeshLegacyMember{}).Where("legacy_id = ? AND node_ref = ? AND state <> ?", id, node.String(), MemberMigrated).Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return conflict("the node is a member of this legacy network")
+		}
+		if err := tx.Model(&model.MeshLegacyMember{}).Where("legacy_id = ? AND address = ? AND state <> ?", id, address.String(), MemberMigrated).Count(&count).Error; err != nil {
 			return err
 		}
 		if count > 0 {
@@ -1031,6 +1073,21 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 				}
 			}
 		}
+		memberRows, err := deliveredMemberRows(db, "", row.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range memberRows {
+			uses, err := nodeListenPorts(db, member.NodeRef)
+			if err != nil {
+				return nil, err
+			}
+			for _, use := range uses {
+				if use.Port == row.ListenPort {
+					view.PortConflicts = append(view.PortConflicts, LegacyPortConflict{NodeRef: member.NodeRef, Port: use.Port, Use: use.Use})
+				}
+			}
+		}
 		if len(view.PortConflicts) > 0 {
 			view.Warnings = append(view.Warnings, WarningLegacyPortConflict)
 		}
@@ -1051,39 +1108,49 @@ func contains(list []string, item string) bool {
 	return false
 }
 
-// legacyDelivery is a legacy network a node bridges. The key stays sealed:
-// the item holds a reference to it (secrets.go), which kernelnodeops
-// replaces with the key when it sends the document.
+// legacyDelivery is a legacy network a node gets: one it bridges, or one it is
+// a delivered member of (legacymember.go). The key stays sealed: the item holds
+// a reference to it (secrets.go), which kernelnodeops replaces with the key
+// when it sends the document.
 type legacyDelivery struct {
 	network model.MeshLegacyNetwork
-	bridge  model.MeshLegacyBridge
-	// forwards: the node runs Linux, so it bridges. Only such a node's home
-	// region network advertises the legacy ranges (legacyHomeAdvertise); the
-	// item is delivered to a node that does not all the same.
+	// nodeRef and address are the node and its virtual address in the network.
+	nodeRef string
+	address string
+	// forwards: the node bridges and runs Linux. Only such a node's home
+	// region network advertises the legacy ranges (legacyHomeAdvertise), and
+	// only its item advertises the region ranges. A member never forwards, and
+	// the item is delivered to a bridge that does not all the same.
 	forwards bool
 }
 
-// legacyDeliveries answers the legacy networks nodeRef bridges, each with a
-// key that can be opened (checked, and nothing kept). A network whose key
-// cannot be opened holds the node's whole mesh configuration (ErrConfigHeld):
-// it is not skipped, because the Agent retires an item that is dropped and
-// never brings it back.
+// legacyDeliveries answers the legacy networks nodeRef bridges and those it is a
+// delivered member of (active, or migrating out in the replacing phase), each
+// with a key that can be opened (checked, and nothing kept), by network id. A
+// network whose key cannot be opened holds the node's whole mesh configuration
+// (ErrConfigHeld): it is not skipped, because the Agent retires an item that is
+// dropped and never brings it back.
 //
-// A node that is known not to run Linux (nodePlatforms: the reported platform,
+// A bridge that is known not to run Linux (nodePlatforms: the reported platform,
 // else the system recorded when it joined) is not given an item it never had:
 // the region network is delivered as usual and the list says
 // legacy_bridge_platform_unsupported. An item the node already has, that is,
 // one in its stored desired configuration, is kept: the Agent retires an
 // item that is left out of a configuration, so only migrating the network out
 // takes it from a node. A node of which the platform is unknown gets every
-// item (the list says legacy_bridge_platform_unknown).
+// item (the list says legacy_bridge_platform_unknown). A member does not
+// forward, so its platform does not matter: it gets the item on any platform.
 func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 	var bridges []model.MeshLegacyBridge
 	if err := db.Where("node_ref = ?", nodeRef).Order("legacy_network_id ASC").Find(&bridges).Error; err != nil {
 		return nil, err
 	}
+	members, err := deliveredMemberRows(db, nodeRef, 0)
+	if err != nil {
+		return nil, err
+	}
 	answer := []legacyDelivery{}
-	if len(bridges) == 0 {
+	if len(bridges) == 0 && len(members) == 0 {
 		return answer, nil
 	}
 	platforms, err := nodePlatforms(db, []string{nodeRef}, nil)
@@ -1092,6 +1159,7 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 	}
 	nonLinux := platforms[nodeRef] != platformLinux && platforms[nodeRef] != platformUnknown
 	var delivered map[string]bool // the legacy item ids of the stored desired configuration, read once
+	bridged := map[uint]bool{}
 	for _, bridge := range bridges {
 		var network model.MeshLegacyNetwork
 		if err := findLegacy(db, bridge.LegacyNetworkID, &network, false); err != nil {
@@ -1111,8 +1179,24 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
 			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
-		answer = append(answer, legacyDelivery{network: network, bridge: bridge, forwards: platforms[nodeRef] == platformLinux})
+		bridged[network.ID] = true
+		answer = append(answer, legacyDelivery{network: network, nodeRef: nodeRef, address: bridge.Address, forwards: platforms[nodeRef] == platformLinux})
 	}
+	for _, member := range members {
+		if bridged[member.LegacyID] {
+			continue // a bridge of the network is no member of it
+		}
+		var network model.MeshLegacyNetwork
+		if err := findLegacy(db, member.LegacyID, &network, false); err != nil {
+			return nil, err
+		}
+		if err := checkLegacySecret(network.Code, network.SecretSealed); err != nil {
+			slog.Warn("mesh: the node's mesh configuration is held, a legacy network key cannot be unsealed", "code", network.Code, "node", nodeRef, "error", err)
+			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
+		}
+		answer = append(answer, legacyDelivery{network: network, nodeRef: nodeRef, address: member.Address})
+	}
+	sort.SliceStable(answer, func(i, j int) bool { return answer[i].network.ID < answer[j].network.ID })
 	return answer, nil
 }
 
@@ -1205,9 +1289,9 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 	items := make([]map[string]any, 0, len(deliveries))
 	for _, delivery := range deliveries {
 		network := delivery.network
-		// A node that does not forward still gets the item, but advertises
-		// no region range through it: legacy nodes would route to it and be
-		// dropped.
+		// A node that does not forward (a member, or a bridge that is not
+		// Linux) still gets the item, but advertises no region range through
+		// it: legacy nodes would route to it and be dropped.
 		itemAdvertise := advertise
 		if !delivery.forwards {
 			itemAdvertise = []string{}
@@ -1224,24 +1308,38 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 			}
 			peers = append(peers, map[string]any{"server": host, "port": port, "transport": "tcp"})
 		}
+		// The other nodes of the delivery set (the bridges, then the members
+		// that get the item) listen on the network's port.
 		var others []model.MeshLegacyBridge
-		if err := db.Where("legacy_network_id = ? AND node_ref <> ?", network.ID, delivery.bridge.NodeRef).Order("id ASC").Find(&others).Error; err != nil {
+		if err := db.Where("legacy_network_id = ? AND node_ref <> ?", network.ID, delivery.nodeRef).Order("id ASC").Find(&others).Error; err != nil {
 			return nil, err
 		}
+		otherRefs := make([]string, 0, len(others))
 		for _, other := range others {
-			info, err := lookupNode(db, other.NodeRef)
+			otherRefs = append(otherRefs, other.NodeRef)
+		}
+		delivering, err := deliveredMemberRows(db, "", network.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, other := range delivering {
+			if other.NodeRef != delivery.nodeRef && !contains(otherRefs, other.NodeRef) {
+				otherRefs = append(otherRefs, other.NodeRef)
+			}
+		}
+		for _, ref := range otherRefs {
+			info, err := lookupNode(db, ref)
 			if err != nil && !isNotFound(err) {
 				return nil, err
 			}
 			if info.host != "" {
-				// The other bridge nodes of this network listen on its port.
 				peers = append(peers, map[string]any{"server": info.host, "port": network.ListenPort, "transport": "tcp"})
 			}
 		}
 		items = append(items, map[string]any{
 			"id": network.Code, "name": network.Name, "kind": KindLegacy,
 			"secret": legacySecretReference(network), "secure_mode": network.SecureMode, "cipher": network.Cipher,
-			"address": fmt.Sprintf("%s/%d", delivery.bridge.Address, prefix.Bits()), "role": "full",
+			"address": fmt.Sprintf("%s/%d", delivery.address, prefix.Bits()), "role": "full",
 			"listen":  []map[string]any{{"transport": "tcp", "port": network.ListenPort}, {"transport": "udp", "port": network.ListenPort}},
 			"peers":   peers,
 			"subnets": map[string]any{"accept": []string{}, "advertise": itemAdvertise},
