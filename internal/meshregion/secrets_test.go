@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
@@ -241,4 +242,60 @@ func TestNodeMemberHoldIsSentOnlyToANodeThatHonoursIt(t *testing.T) {
 	regions, err = List(ctx, db)
 	require.NoError(t, err)
 	assert.NotContains(t, regions[0].Members[0].Warnings, WarningMeshHeld)
+}
+
+// A region whose key does not open holds a device's enrollment: the answer
+// is ErrConfigHeld, the credential is not used up, no device or token is
+// written, and the same credential enrolls once the key opens. Nothing
+// secret is in the error or the log.
+func TestEnrollmentHeldDoesNotUseTheCredential(t *testing.T) {
+	var logged bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/16")
+	row, _ := storedRegion(t, db, cn.ID)
+	plain, err := openRegionSecret(row)
+	require.NoError(t, err)
+	issued, err := CreateEnrollment(ctx, db, EnrollmentInput{RegionID: cn.ID, Hostname: "laptop"}, nil, now)
+	require.NoError(t, err)
+
+	useTestKEK(t, meshsecrettest.Other)
+	request := EnrollRequest{Features: meshFeatures, Token: issued.Token, DeviceKey: laptopKey}
+	// Twice: the second try finds the credential as the first left it.
+	for range 2 {
+		enrolled, err := Enroll(ctx, db, request, now)
+		require.ErrorIs(t, err, ErrConfigHeld)
+		require.NotErrorIs(t, err, ErrUnauthorized)
+		assert.Empty(t, enrolled.DeviceToken)
+		assert.NotContains(t, err.Error(), plain)
+		assert.NotContains(t, err.Error(), row.SecretSealed)
+	}
+	var credentials []model.MeshEnrollment
+	require.NoError(t, db.Find(&credentials).Error)
+	require.Len(t, credentials, 1)
+	assert.Nil(t, credentials[0].UsedAt, "the credential is not used up")
+	assert.Nil(t, credentials[0].DeviceID)
+	var devices, tokens int64
+	require.NoError(t, db.Model(&model.MeshDevice{}).Count(&devices).Error)
+	require.NoError(t, db.Model(&model.MeshDeviceToken{}).Count(&tokens).Error)
+	assert.Zero(t, devices, "no device is left behind")
+	assert.Zero(t, tokens)
+	assert.NotContains(t, logged.String(), plain)
+	assert.NotContains(t, logged.String(), row.SecretSealed)
+	assert.NotContains(t, logged.String(), issued.Token)
+
+	// The key opens again: the same credential enrolls, as it always did.
+	useTestKEK(t, meshsecrettest.KEK)
+	enrolled, err := Enroll(ctx, db, request, now.Add(time.Hour))
+	require.NoError(t, err)
+	assert.NotEmpty(t, enrolled.DeviceToken)
+	networks := enrolled.Config["networks"].([]map[string]any)
+	require.Len(t, networks, 1)
+	assert.Equal(t, plain, networks[0]["secret"])
+	require.NoError(t, db.Find(&credentials).Error)
+	require.NotNil(t, credentials[0].UsedAt)
 }

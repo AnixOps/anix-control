@@ -5,10 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/database/migrations"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
+	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -182,4 +185,55 @@ func TestVerifyKeepsTheExtractedMembersOnRequest(t *testing.T) {
 	key, err := os.ReadFile(filepath.Join(verified.Dir, MemberRootKey))
 	require.NoError(t, err)
 	assert.Equal(t, p.keyFile, key)
+}
+
+// A snapshot of a release before migration 0062 holds the mesh network keys
+// with the old additional data. The right root.key opens them, so the bundle
+// verifies, with a note that it needs migration 0062, whether the snapshot
+// has a CA or not. A key root.key does not open in any form still fails.
+func TestVerifyAcceptsMeshKeysOfBeforeMigration0062(t *testing.T) {
+	for _, withCA := range []bool{true, false} {
+		name := "with a CA"
+		if !withCA {
+			name = "without a CA"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := newPanel(t)
+			region := model.MeshRegion{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16"}
+			require.NoError(t, p.db.Create(&region).Error)
+			old := meshsecrettest.SealOldAAD(t, p.key.Base64(), rootkey.LabelMeshRegionSecret, "region:"+strconv.FormatUint(uint64(region.ID), 10), "region-network-key")
+			require.NoError(t, p.db.Model(&model.MeshRegion{}).Where("id = ?", region.ID).Update("secret_sealed", old).Error)
+			if !withCA {
+				require.NoError(t, p.db.Where("1 = 1").Delete(&model.ServiceCA{}).Error)
+			}
+			bundle := p.write(t, TypeDaily, time.Now())
+			verified, err := VerifyFile(context.Background(), bundle.Path, verifyOptions(p))
+			require.NoError(t, err)
+			require.Len(t, verified.Warnings, 1)
+			assert.Contains(t, verified.Warnings[0], "migration 0062")
+			assert.NotContains(t, verified.Warnings[0], "does not match")
+			assert.NotContains(t, verified.Warnings[0], "region-network-key")
+			assert.NotContains(t, verified.Warnings[0], old)
+
+			// Sealed under another key, in no form root.key opens.
+			foreign := meshsecrettest.SealOldAAD(t, otherKeyBase64(t), rootkey.LabelMeshRegionSecret, "region:"+strconv.FormatUint(uint64(region.ID), 10), "region-network-key")
+			require.NoError(t, p.db.Model(&model.MeshRegion{}).Where("id = ?", region.ID).Update("secret_sealed", foreign).Error)
+			bundle = p.write(t, TypeDaily, time.Now().Add(time.Minute))
+			_, err = VerifyFile(context.Background(), bundle.Path, verifyOptions(p))
+			if withCA {
+				require.NoError(t, err, "with a CA it opens, a mesh key it does not open is only a warning")
+			} else {
+				var verifyErr *VerifyError
+				require.True(t, errors.As(err, &verifyErr), "%v", err)
+				assert.Equal(t, ProblemRootKey, verifyErr.Kind)
+				assert.NotContains(t, err.Error(), foreign)
+			}
+		})
+	}
+}
+
+func otherKeyBase64(t *testing.T) string {
+	t.Helper()
+	_, key := otherKeyFile(t)
+	return key.Base64()
 }
