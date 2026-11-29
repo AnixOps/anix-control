@@ -102,7 +102,11 @@ func readAAD(t *testing.T, db *gorm.DB) aadState {
 		ReportedHash string
 		AppliedHash  string
 	}
-	require.NoError(t, db.Raw(`SELECT node_id, reported_hash, applied_hash FROM v4_kernel_node_config_status ORDER BY node_id`).Scan(&statuses).Error)
+	// The casts keep the result type the same before and after 0062 widens
+	// the columns: PostgreSQL refuses a cached plan whose result type
+	// changed.
+	require.NoError(t, db.Raw(`SELECT node_id, CAST(reported_hash AS TEXT) AS reported_hash, CAST(applied_hash AS TEXT) AS applied_hash
+		FROM v4_kernel_node_config_status ORDER BY node_id`).Scan(&statuses).Error)
 	state.Statuses = map[int][2]string{}
 	for _, row := range statuses {
 		state.Statuses[row.NodeID] = [2]string{row.ReportedHash, row.AppliedHash}

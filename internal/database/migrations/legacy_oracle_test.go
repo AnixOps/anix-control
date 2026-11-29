@@ -511,6 +511,13 @@ func legacyPrepare(t *testing.T, db *gorm.DB, production bool) {
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_agent_transport DROP COLUMN protocol_revision").Error)
 	// 0043_lease_generation added v4_kernel_lease.generation.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
+	// 0062_mesh_secret_aad widened v4_kernel_node_config_status.reported_hash
+	// and applied_hash from 64 characters (SQLite keeps no length).
+	if dialectName(db) == migrations.DialectPostgres {
+		for _, column := range []string{"reported_hash", "applied_hash"} {
+			require.NoError(t, db.Exec(`ALTER TABLE "v4_kernel_node_config_status" ALTER COLUMN "`+column+`" TYPE varchar(64)`).Error)
+		}
+	}
 }
 
 // undoTablePrefix gives the tables 0040_table_prefix renamed their names of
