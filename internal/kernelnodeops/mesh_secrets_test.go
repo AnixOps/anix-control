@@ -154,6 +154,28 @@ func TestDesiredConfigNeverStoresMeshKeys(t *testing.T) {
 		for _, key := range []string{regionKey, meshLegacyKey} {
 			assert.NotContains(t, fmt.Sprint(columns), key)
 		}
+		// The columns hold the MAC of the wire hash, never the hash an Agent
+		// reported: a hash of a document with the keys cannot be guessed
+		// offline from them.
+		status, found, err := LoadConfigStatus(context.Background(), db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.NotContains(t, fmt.Sprint(columns), wire)
+		assert.True(t, strings.HasPrefix(status.ReportedHash, "h1:"), status.ReportedHash)
+		assert.True(t, strings.HasPrefix(status.AppliedHash, "h1:"), status.AppliedHash)
+		assert.True(t, StoredHashMatches(row, status.AppliedHash))
+		assert.False(t, StoredHashMatches(row, wire), "the raw wire hash is not a stored hash")
+		assert.False(t, StoredHashMatches(row, row.ConfigHash))
+		// The wire hash is kept in memory per row; the answer is the same,
+		// and a row whose key no longer opens is not answered from it.
+		again, err := WireHash(row)
+		require.NoError(t, err)
+		assert.Equal(t, wire, again)
+		meshsecrettest.Use(t, meshsecrettest.Other)
+		_, err = WireHash(row)
+		require.ErrorIs(t, err, ErrKeyUnavailable, "another root key: not the cached hash")
+		assert.False(t, StoredHashMatches(row, status.AppliedHash))
+		meshsecrettest.Use(t)
 		var rowsText string
 		require.NoError(t, db.Raw("SELECT config_json FROM v4_kernel_node_desired_config").Scan(&rowsText).Error)
 		assert.NotContains(t, rowsText, regionKey)
@@ -348,5 +370,87 @@ func TestOrphanReferenceHoldsTheRowUntilARebuild(t *testing.T) {
 		snapshot, err := ConfigSnapshotOf(after)
 		require.NoError(t, err)
 		assert.Equal(t, env.regionKey(t), meshSecrets(t, snapshot.GetConfigJson())["cn"])
+	})
+}
+
+// With the Agent feature mesh_hold in the node's report, a network key that
+// cannot be unsealed holds only the mesh member ({"hold": true}, no
+// "networks"): the other sections are built and stored as usual, and the
+// hash is that of the bytes delivered. Without it the whole configuration is
+// held (no new row, no push). When the key opens again the mesh member is
+// whole again.
+func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		env.build(t)
+		// The row as the database answers it (a driver may give its times
+		// another location), to compare with the row read again below.
+		first, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+		regionKey := env.regionKey(t)
+		var regionSealed string
+		require.NoError(t, db.Raw("SELECT secret_sealed FROM v5_mesh_region WHERE id = ?", env.region.ID).Scan(&regionSealed).Error)
+		require.NoError(t, db.Model(&model.MeshRegion{}).Where("id = ?", env.region.ID).Update("secret_sealed", "damaged").Error)
+		require.NoError(t, db.Model(&model.NodeProtocol{}).Where("id = ?", 5).Update("port", 8443).Error)
+
+		// No mesh_hold: the whole node is held, and the stored row is
+		// byte-identical, the port change included.
+		report := func(features string) {
+			payload := `{"features":` + features + `,"platform":"linux","networks":[{"id":"cn","running":true}]}`
+			require.NoError(t, meshregion.RecordStatus(ctx, db, env.node, []byte(payload), env.now, env.now))
+		}
+		report(`["mesh","mesh_native_keys"]`)
+		_, _, err = RefreshDesiredConfig(ctx, db, env.node, env.now)
+		require.ErrorIs(t, err, meshregion.ErrConfigHeld)
+		unchanged, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, first, unchanged)
+		assert.NotContains(t, unchanged.ConfigJSON, "8443")
+
+		// With mesh_hold: the other sections follow, the mesh member is the
+		// hold form, and it never has "networks" (not even an empty list).
+		report(`["mesh","mesh_native_keys","mesh_hold"]`)
+		held, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, first.Revision+1, held.Revision)
+		assert.Contains(t, held.ConfigJSON, "8443", "the other sections are built and stored")
+		var document struct {
+			Mesh map[string]json.RawMessage `json:"mesh"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(held.ConfigJSON), &document))
+		assert.JSONEq(t, "true", string(document.Mesh["hold"]))
+		assert.Contains(t, document.Mesh, "region")
+		assert.NotContains(t, document.Mesh, "networks")
+		assert.NotContains(t, held.ConfigJSON, `"networks":[]`)
+		for _, secret := range []string{regionKey, meshLegacyKey, regionSealed} {
+			assert.NotContains(t, held.ConfigJSON, secret)
+		}
+		// The hash is that of the bytes delivered.
+		snapshot, err := ConfigSnapshotOf(held)
+		require.NoError(t, err)
+		assert.Equal(t, held.ConfigJSON, string(snapshot.GetConfigJson()))
+		assert.Equal(t, documentHash(held.ConfigJSON), snapshot.GetConfigHash())
+		assert.Equal(t, held.ConfigHash, snapshot.GetConfigHash())
+		// An unchanged hold is not written again.
+		again, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now)
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Equal(t, held.Revision, again.Revision)
+
+		// The hold ends when the key opens: the mesh member is whole again.
+		require.NoError(t, db.Model(&model.MeshRegion{}).Where("id = ?", env.region.ID).Update("secret_sealed", regionSealed).Error)
+		recovered, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Equal(t, held.Revision+1, recovered.Revision)
+		assert.NotContains(t, recovered.ConfigJSON, `"hold"`)
+		assert.Len(t, meshSecrets(t, []byte(recovered.ConfigJSON)), 2)
+		snapshot, err = ConfigSnapshotOf(recovered)
+		require.NoError(t, err)
+		assert.Equal(t, regionKey, meshSecrets(t, snapshot.GetConfigJson())["cn"])
 	})
 }

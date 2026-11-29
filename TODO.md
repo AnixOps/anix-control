@@ -12,6 +12,7 @@ from this file in the same PR that records it in `CHANGELOG.md`.
 ## 5.0.x Line
 
 - [ ] Rotate the mesh network keys periodically (today only on request through `rotate-secret` or by editing a legacy network); a rotation changes the sealed reference and so redelivers the region once.
+- [ ] Rotating the root key needs downtime today: `mesh reseal-secrets` opens every sealed network key under the old root key and seals it under the new one in one transaction while Control is stopped. Support the old and the new root key side by side (select the key by `kek_id`, seal again in the background, retire the old key when done) so that a rotation needs no stop, and so that several Control instances on one PostgreSQL database do not hold their nodes while the rotation runs. After a rotation the stored configuration hashes of the nodes (MAC under the old root key, `h1:`) no longer match, so each node is sent its configuration once more.
 - [ ] The delivery path opens a legacy network key into a Go string, which cannot be zeroed after use (a known limitation; the list only checks that the key opens and zeroes the bytes). The same holds for region keys opened when a configuration is pushed, and for the Go strings the in-memory rewrite of the desired configuration builds.
 - [ ] Decide when nodes stop accepting the legacy UUID-derived Shadowsocks
   2022 user key, and how nodes and their relay child nodes move to random

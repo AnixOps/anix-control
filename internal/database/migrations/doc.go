@@ -237,4 +237,11 @@
 //     sealed keys instead of the keys (a network that no longer exists is sealed
 //     as an orphan reference, which is held and never delivered). A Go step; it needs the root key
 //     (meshsecret.KEK) only when there is a key to seal.
+//   - 0062_mesh_secret_aad: the sealed mesh network keys, and the references to
+//     them in the stored desired configurations, are sealed again with
+//     additional data that covers the format version and the kek_id, each
+//     checked by opening it at once; the configuration hashes an Agent reported
+//     (v4_kernel_node_config_status) are stored as "h1:" and the HMAC of the
+//     hash, and the two columns are widened. A Go step; it needs the root key
+//     (meshsecret.KEK) only when there is a value to convert.
 package migrations

@@ -11,8 +11,10 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
+	"github.com/AnixOps/anix-control/v5/internal/rootkey"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -212,4 +214,65 @@ func TestMeshFullNodeAPI(t *testing.T) {
 	var actions []string
 	require.NoError(t, env.db.Model(&model.OperationLog{}).Where("module = ?", "mesh").Order("id").Pluck("action", &actions).Error)
 	assert.Equal(t, []string{"mesh_region_create", "mesh_enrollment_create", "mesh_device_subnets", "mesh_device_subnets_approve", "mesh_device_subnets_reject"}, actions)
+}
+
+// A device that reads its configuration while its region's network key does
+// not open gets 503 mesh_config_held, never an empty "networks" (which a
+// device reads as "stop this network") and never 401 (a refused token). The
+// answer holds no network and no key; the read works again when the key
+// opens.
+func TestMeshDeviceConfigHeldIs503(t *testing.T) {
+	env := newDiagnosticsEnv(t)
+	meshsecrettest.Use(t)
+	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
+	features.SetVersion("5.0.13.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+	now := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
+	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(7)) })
+	router.POST("/mesh/regions", handler.CreateRegion)
+	router.POST("/mesh/enrollments", handler.CreateMeshEnrollment)
+	router.POST("/device/enroll", handler.EnrollMeshDevice)
+	router.GET("/device/config", handler.MeshDeviceConfig)
+	device := func(path, token string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		router.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	response := serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"cn","cidr":"10.150.0.0/16","enabled":true}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	response = serveJSON(router, http.MethodPost, "/mesh/enrollments", `{"hostname":"laptop"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var issued meshregion.IssuedEnrollment
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &issued))
+	response = serveJSON(router, http.MethodPost, "/device/enroll",
+		`{"token":"`+issued.Token+`","device_key":"`+strings.Repeat("k", 32)+`","latencies":{"cn":20},"features":["mesh","mesh_native_keys"]}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	var enrolled meshregion.Enrolled
+	require.NoError(t, json.Unmarshal(dataOf(t, response.Body.Bytes()), &enrolled))
+
+	const path = "/device/config?features=mesh,mesh_native_keys"
+	normal := device(path, enrolled.DeviceToken)
+	require.Equal(t, http.StatusOK, normal.Code, normal.Body.String())
+	assert.Contains(t, normal.Body.String(), `"role":"access"`)
+
+	var row model.MeshRegion
+	require.NoError(t, env.db.Where("code = ?", "cn").First(&row).Error)
+	plain, err := meshsecret.Open(rootkey.LabelMeshRegionSecret, "region:"+strconv.FormatUint(uint64(row.ID), 10), row.SecretSealed)
+	require.NoError(t, err)
+	require.NoError(t, env.db.Model(&model.MeshRegion{}).Where("id = ?", row.ID).Update("secret_sealed", "v1:"+"0000000000000000"+":AAAA").Error)
+
+	held := device(path, enrolled.DeviceToken)
+	require.Equal(t, http.StatusServiceUnavailable, held.Code, held.Body.String())
+	assert.Equal(t, "mesh_config_held", errorCode(t, held))
+	assert.NotContains(t, held.Body.String(), "networks")
+	assert.NotContains(t, held.Body.String(), plain)
+	assert.NotContains(t, held.Body.String(), "secret")
+
+	require.NoError(t, env.db.Model(&model.MeshRegion{}).Where("id = ?", row.ID).Update("secret_sealed", row.SecretSealed).Error)
+	assert.Equal(t, http.StatusOK, device(path, enrolled.DeviceToken).Code, "the read works again when the key opens")
 }

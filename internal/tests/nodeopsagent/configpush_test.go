@@ -105,7 +105,9 @@ func TestConfigPushNegotiation(t *testing.T) {
 		status := f.awaitConfigStatus(f.proxyNode(), func(row model.KernelNodeConfigStatus) bool { return row.AppliedRevision > 0 })
 		assert.Equal(t, model.ConfigVerdictApplied, status.Verdict)
 		assert.Equal(t, row.Revision, status.AppliedRevision)
-		assert.Equal(t, row.ConfigHash, status.AppliedHash)
+		wantApplied, err := kernelnodeops.StoredHash(row.ConfigHash)
+		require.NoError(t, err)
+		assert.Equal(t, wantApplied, status.AppliedHash, "the hash is stored as its MAC")
 		assert.Equal(t, agent.SessionID(), status.SessionID)
 
 		// Unchanged and applied: a sync that is not forced pushes nothing.
@@ -224,7 +226,9 @@ func TestSyncNodeEndsOnConfigStatus(t *testing.T) {
 		assert.True(t, succeeded.GetResult().GetNodeSync().GetAck().GetAccepted())
 		row, _ = f.configStatus(f.proxyNode())
 		assert.Equal(t, snapshot.GetConfigRevision(), row.AppliedRevision)
-		assert.Equal(t, snapshot.GetConfigHash(), row.AppliedHash)
+		wantApplied, err := kernelnodeops.StoredHash(snapshot.GetConfigHash())
+		require.NoError(t, err)
+		assert.Equal(t, wantApplied, row.AppliedHash)
 		lagging, err := kernelnodeops.ConfigLaggingNodes(context.Background(), f.db)
 		require.NoError(t, err)
 		assert.Zero(t, lagging)

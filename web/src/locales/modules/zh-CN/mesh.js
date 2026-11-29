@@ -81,6 +81,7 @@ export default {
         invalid_kind: '网络类型无效',
         static_key_taken: '公钥与其他成员重复',
         mesh_config_held: '组网配置暂缓下发：密钥无法解封',
+        mesh_held: '组网配置暂缓中',
         external_bridge_unsupported: '内核不支持外部网络桥接',
         external_bridge_apply_failed: '外部网络桥接未能生效',
         external_bridge_ipv6_forwarding_off: '未开启 IPv6 转发',

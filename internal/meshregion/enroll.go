@@ -573,6 +573,10 @@ func RevokeDevice(ctx context.Context, db *gorm.DB, id uint) error {
 // The configuration follows the capabilities of the device's kernel:
 // features, when the request names them (non-nil), or else those of its
 // latest report.
+//
+// A region whose network key cannot be unsealed answers ErrConfigHeld and no
+// configuration (never an empty "networks", which a device reads as "stop
+// this network").
 func DeviceConfig(ctx context.Context, db *gorm.DB, device model.MeshDevice, features []string, now time.Time) (map[string]any, error) {
 	db = db.WithContext(ctx)
 	capabilities, err := deviceFeatures(db, device.ID)
@@ -695,11 +699,15 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 		return map[string]any{"networks": []any{}}, nil, nil
 	}
 	// The device reads its configuration directly, so it gets the key
-	// itself; a region whose key does not open is not delivered.
+	// itself. A region whose key does not open is answered as held
+	// (ErrConfigHeld, HTTP 503 mesh_config_held): never as an empty
+	// "networks", which a device reads as "stop this network", and never as
+	// 401, which a device reads as a refused token. The device treats any
+	// other failure as a failed read and keeps the configuration it has.
 	secret, err := openRegionSecret(region)
 	if err != nil {
-		slog.Warn("mesh: a region network is not delivered", "region", region.Code, "device", device.ID, "error", err)
-		return map[string]any{"networks": []any{}}, nil, nil
+		slog.Warn("mesh: a region network is not delivered, the device's configuration read is answered as held", "region", region.Code, "device", device.ID, "error", err)
+		return nil, nil, fmt.Errorf("%w: region %q", ErrConfigHeld, region.Code)
 	}
 	network := map[string]any{
 		"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
@@ -776,10 +784,19 @@ func reportedFeatures(payload string) map[string]bool {
 var agentOnlyFeatures = map[string]bool{
 	// FeatureAgentLegacyKeep: the Agent keeps the local legacy networks.
 	FeatureAgentLegacyKeep: true,
+	// FeatureAgentHold: the Agent honours a member "hold" (the mesh member
+	// {"hold": true} keeps the current network state).
+	FeatureAgentHold: true,
 }
 
 // FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
 const FeatureAgentLegacyKeep = "mesh_legacy_keep"
+
+// FeatureAgentHold is the Agent feature "mesh_hold": the Agent honours a
+// mesh member {"hold": true}. The panel sends that form only to a node whose
+// report lists the feature; an older Agent ignores the flag and applies the
+// rest of the snapshot.
+const FeatureAgentHold = "mesh_hold"
 
 // reportedKernelFeatures answers reportedFeatures without the Agent-only
 // names: what the report says of the kernel.

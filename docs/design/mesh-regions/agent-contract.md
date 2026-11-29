@@ -163,7 +163,7 @@
 - `static_key`：本机内核在该网络的静态公钥（内核 `GET /v1/mesh` 的 `static_keys`，按网络名对应），格式同第 2 节 `native_keys`。Control 只采信 Agent 通道的值：新值或变化的值写入该节点在该地区的成员记录并列入 `native_keys`；格式不合规的值、已属于设备或其他节点的值不采用，地区列表中该节点标出「公钥与其他成员重复」（此前已存在的重复同样标出）。
 - `alerts.code`：`peer_not_native`（拒绝未准入节点，`peer` 为对端节点 ID；内核失败原因同名，Agent 也可原样放在网络的 `failure.code`，界面一并显示）、`native_keys_pending`（等待准入清单：清单为空或不含本机公钥，内核暂缓该网络，`detail` 为 `empty` 或 `self_missing`；同样可放在 `failure.code`。未运行的网络都因此暂缓时，节点状态显示「暂缓」而非「未运行」）、`native_keys_unsupported`（本机内核不支持准入清单，Agent 扣下该网络不交给内核；内核降级重启后也会出现）、`invalid_kind`（网络 `kind` 既不是 `managed` 也不是 `legacy`，区分大小写，Agent 扣下该网络，其他网络照常运行）、`address_conflict`（地址冲突）、`address_unmanaged`（地址未受管，R29）、`unsupported`（内核无组网功能）、`start_refused`（内核按 R12 拒绝启动）、`takeover_pending`（现有组网程序仍在运行，等待接管）、`external_bridge_unsupported`（本机内核不支持外部网络桥接，Agent 扣下 `external_bridge`）、`external_bridge_apply_failed`（桥接配置未能生效）、`external_bridge_ipv6_forwarding_off`（未开启 IPv6 转发）、`external_bridge_lock_held`（本机已有其他进程持有桥接锁，本节点不声明 `mesh_external_bridge`，规范 #359；持锁进程可能是挂起但规则仍生效的旧实例，带此告警时该网络的地址保留一律不释放，同 `external_bridge_downgrade_residue`）、`external_bridge_downgrade_residue`（降级到不支持桥接的内核后旧桥接规则可能残留，须清理后删除记录文件；带此告警时该网络的地址保留一律不释放）、`paths_unsupported`（本机内核未列出 `mesh_paths`，Agent 对该网络下发空的 `routing.paths`，自定义路径未生效）。界面对未知代码原样显示。
 - Control 校验载荷为带 `networks` 数组的 JSON 对象，保存每个节点最新一份（`v5_mesh_status`）。
-- `features`：顶层，字符串数组，Agent 不区分来源，把内核能力名单（内核 `GET /v1/status` 的 `features`，如 `mesh_external_bridge`）与 Agent 自身的功能放在同一数组，没有单独字段。面板维护 Agent 自有功能名单（目前只有 `mesh_legacy_keep`，Agent 保留本机旧网），读取内核能力（桥接 `mesh_external_bridge` 的判断等）时先剔除这些名字；因此只上报 `mesh_legacy_keep` 的 Linux 桥接节点不会被误判为 `bridge_unsupported`。至多读取 64 项。
+- `features`：顶层，字符串数组，Agent 不区分来源，把内核能力名单（内核 `GET /v1/status` 的 `features`，如 `mesh_external_bridge`）与 Agent 自身的功能放在同一数组，没有单独字段。面板维护 Agent 自有功能名单（目前有 `mesh_legacy_keep`，Agent 保留本机旧网，仅 Linux；`mesh_hold`，Agent 认组网成员的 `hold`，所有平台），读取内核能力（桥接 `mesh_external_bridge` 的判断等）时先剔除这些名字；因此只上报 `mesh_legacy_keep` 或 `mesh_hold` 的桥接节点不会被误判为 `bridge_unsupported`。至多读取 64 项。
 - `platform`：顶层，字符串，Agent 的 `runtime.GOOS`（`linux`、`windows`、`darwin` 等，Agent #222 起上报）。缺省或为空视为 `linux`。面板据此拒绝非 Linux 的旧网络桥接节点（400，`legacy_bridge_linux_only`），已是桥接的节点之后上报非 linux 时，旧网络的 `warnings` 带 `legacy_bridge_platform_unsupported`；没有状态的节点允许指定。
 - `region_probe`（D.9.2）：顶层，`null` 或对象，随载荷原样保存。面板读取其中的 `responder.public_key`（边界节点的探测应答器公钥，生成目录）、`regions`（`[{"region": "<代码>", "rtt_ms": <毫秒>}]`，为等待选区的节点选区；`rtt_ms` 须为 0–600000 的有限数，其他项忽略，至多读取 64 项）和 `suggestion`（`null` 或 `{region, current_median_ms, suggested_median_ms, since}`，即迁区建议）。成员列表的 `region_suggestion` 为解析后的 `suggestion`（不合规为 `null`），仅作提示。
 - `instance_id`：内核的节点实例 ID（组网状态快照的 `self.id`，首次启动时生成，重启与升级不变），1–64 个字母、数字或连字符，首字符为字母或数字，不合规时按未上报处理。宿主组网关的实例 ID 新增或变化时，Control 立即推送该地区节点的配置。
@@ -234,3 +234,12 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 - 构建期望配置时返回错误（`meshregion.ErrConfigHeld`），不保存新行，已保存的行（修订号、哈希、文档）原样保留，也不推送；日志只含地区或旧网络代码与节点，不含密钥。
 - 推送时（`kernelnodeops.DeliveredDocument`）任一引用无法解封，不发送快照，不发送缺项的部分文档；该文档按未应用处理。
 - 列表：地区（旧网络）带 `secret_unavailable`，受影响节点的成员警告为 `mesh_config_held`（中文「组网配置暂缓下发：密钥无法解封」，英文 "Mesh configuration held: a network key cannot be unsealed"）。密钥恢复后下一次构建照常保存并推送。
+
+### 只暂缓组网部分（`mesh_hold`）
+
+上报的 `features` 含 `mesh_hold`（Agent 自有功能，所有平台）的节点，组网密钥无法解封时只暂缓组网部分：
+
+- 成员 `mesh` 下发为 `{"hold": true, "region": {...}}`，`region` 对象照常（家庭地区、目录、探测应答），**不带 `networks`**（Agent 在 `hold` 为真时忽略 `networks`，保留当前组网状态，不撤下任何项）。其余成员（协议、用户、出口路由、QoS、临时代理、中继路由等）照常构建并推送，期望配置行照常更新，哈希按实际下发的字节计算（保存的文档里没有引用，下发字节等于保存字节）。
+- `hold` 只发给上报了 `mesh_hold` 的节点。旧版 Agent 不认识该标志，会按没有网络项处理而撤下全部网络，所以未上报 `mesh_hold`（含尚无上报）的节点仍整份暂缓：不保存新行，不推送。
+- Agent 暂缓期间在 `mesh.status` 顶层上报 `held: true`；界面成员警告 `mesh_held`（「组网配置暂缓中」，英文 "Mesh configuration on hold"）。密钥恢复后的下一次构建恢复正常的 `networks`，不再带 `hold`。
+- 设备（无 Agent）读取配置时密钥无法解封，面板答 503 与错误码 `mesh_config_held`（消息不含密钥），绝不答空 `networks`，也绝不答 401：设备把 401 当作令牌被拒并停网，把其他非 200 当作读取失败并保留上一份配置、稍后重试。

@@ -88,6 +88,11 @@ func meshError(c *gin.Context, err error) {
 		kernelError(c, http.StatusConflict, "segment_full", err.Error())
 	case errors.Is(err, meshregion.ErrPoolFull):
 		kernelError(c, http.StatusConflict, "pool_full", err.Error())
+	case errors.Is(err, meshregion.ErrConfigHeld):
+		// A fixed message: the answer never names a network or holds a key.
+		// 503, never 401: a device treats a refused token as the end of its
+		// credential, and a non-200 answer as a read to retry later.
+		kernelError(c, http.StatusServiceUnavailable, "mesh_config_held", "the mesh configuration is held; the device keeps its current configuration and reads again later")
 	default:
 		kernelDBError(c, err)
 	}

@@ -42,8 +42,13 @@ type KernelNodeConfigStatus struct {
 	// ReportedRevision, ReportedHash, ReportedApplied and ReportedError are
 	// the last ConfigStatus as the agent sent it (the error cut to 1024
 	// bytes); Verdict is how the kernel judged it (ConfigVerdict*).
+	// ReportedHash and AppliedHash are not the hashes the agent sent: the
+	// hash is that of a document that holds network keys, so what is stored
+	// is "h1:" and the HMAC of it (rootkey.Key.ConfigHashMAC), compared with
+	// the MAC of the freshly computed hash. They are never answered by an
+	// API (json "-").
 	ReportedRevision uint64 `gorm:"not null;default:0" json:"reported_revision"`
-	ReportedHash     string `gorm:"size:64;not null" json:"reported_hash"`
+	ReportedHash     string `gorm:"size:80;not null" json:"-"`
 	ReportedApplied  bool   `gorm:"not null;default:false" json:"reported_applied"`
 	ReportedError    string `gorm:"size:1024;not null" json:"reported_error"`
 	// ReportedErrorCode is the status's error_code
@@ -55,7 +60,7 @@ type KernelNodeConfigStatus struct {
 	// AppliedRevision and AppliedHash are the last configuration the kernel
 	// verified as applied; zero and empty until one is.
 	AppliedRevision uint64     `gorm:"not null;default:0" json:"applied_revision"`
-	AppliedHash     string     `gorm:"size:64;not null" json:"applied_hash"`
+	AppliedHash     string     `gorm:"size:80;not null" json:"-"`
 	AppliedAt       *time.Time `json:"applied_at"`
 	CreatedAt       time.Time  `gorm:"not null" json:"created_at"`
 	UpdatedAt       time.Time  `gorm:"not null" json:"updated_at"`

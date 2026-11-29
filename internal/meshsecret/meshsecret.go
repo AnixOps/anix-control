@@ -7,12 +7,18 @@
 // A sealed value is "v1:<kek_id>:<base64(nonce||ciphertext)>": the
 // XChaCha20-Poly1305 seal, with a random 24-byte nonce, under the key
 // HKDF-SHA256 derives from the root key for the value's label
-// (rootkey.LabelMeshRegionSecret or rootkey.LabelMeshLegacySecret), with the
-// additional data "region:<row id>" or "legacy:<code>". kek_id
-// (rootkey.Key.KEKID) names the root key, so that a value sealed under
-// another root key is told from a corrupt one. The legacy values of
-// migration 0059 are unprefixed AES-256-GCM and still open (Open); migration
-// 0061 and Reseal write them again in the v1 form.
+// (rootkey.LabelMeshRegionSecret or rootkey.LabelMeshLegacySecret). The
+// additional data is "v1|<kek_id>|<aad>" (AssociatedData), with <aad> being
+// "region:<row id>" or "legacy:<code>": it covers the format version and the
+// root key's version as well as the row, so that a value whose version or
+// kek_id text is changed does not open even though the ciphertext is not.
+// kek_id (rootkey.Key.KEKID) names the root key, so that a value sealed
+// under another root key is told from a corrupt one (ErrOtherKEK).
+//
+// Only this form opens at runtime. The values of earlier releases (the
+// additional data without the version and the kek_id, and the unprefixed
+// AES-256-GCM values of migration 0059) are read by migrations alone
+// (OpenOldAAD, OpenUnprefixed) and written again in this form.
 //
 // The key-encryption key is the root key as module_runtime.ca_kek holds it;
 // KEK answers it and tests replace it (meshsecrettest). The derived keys and
@@ -116,13 +122,18 @@ func SealWith(kek, label, aad, plain string) (string, error) {
 	if _, err := rand.Read(nonce); err != nil {
 		return "", fmt.Errorf("meshsecret: random nonce: %w", err)
 	}
-	sealed := aead.Seal(nonce, nonce, message, []byte(aad))
+	sealed := aead.Seal(nonce, nonce, message, []byte(AssociatedData(key.KEKID(), aad)))
 	return sealedPrefix + key.KEKID() + ":" + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// OpenWith opens a sealed value under the key-encryption key kek. The legacy
-// network values of migration 0059 (no "v1:" prefix, AES-256-GCM) open with
-// the legacy label.
+// AssociatedData is the additional data a value sealed under the root key
+// with kek_id is authenticated with: the format version, the kek_id and the
+// row's data aad ("region:<id>", "legacy:<code>", "orphan:<node>:<id>").
+func AssociatedData(kekID, aad string) string { return Version + "|" + kekID + "|" + aad }
+
+// OpenWith opens a sealed value under the key-encryption key kek. Only the
+// current form opens: a value without the "v1:" prefix is ErrCorrupt, and
+// one sealed with the additional data of an earlier release is ErrUnseal.
 func OpenWith(kek, label, aad, sealed string) (string, error) {
 	plain, err := openBytes(kek, label, aad, sealed)
 	if err != nil {
@@ -144,12 +155,19 @@ func CheckWith(kek, label, aad, sealed string) error {
 
 // openBytes opens sealed; the caller zeroes the answer.
 func openBytes(kek, label, aad, sealed string) ([]byte, error) {
+	return openWithData(kek, label, aad, sealed, true)
+}
+
+// openWithData opens a "v1:" value. With current the additional data is
+// AssociatedData(kek_id, aad); without it, the plain aad of the releases
+// before migration 0062.
+func openWithData(kek, label, aad, sealed string, current bool) ([]byte, error) {
 	key, err := parseKEK(kek)
 	if err != nil {
 		return nil, err
 	}
 	if !IsSealed(sealed) {
-		return openUnprefixed(key, label, aad, sealed)
+		return nil, ErrCorrupt
 	}
 	id, encoded, ok := strings.Cut(strings.TrimPrefix(sealed, sealedPrefix), ":")
 	if !ok || id == "" {
@@ -168,37 +186,59 @@ func openBytes(kek, label, aad, sealed string) ([]byte, error) {
 	if err != nil {
 		return nil, ErrNoKEK
 	}
-	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], []byte(aad))
+	data := aad
+	if current {
+		data = AssociatedData(id, aad)
+	}
+	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], []byte(data))
 	if err != nil {
 		return nil, ErrUnseal
 	}
 	return plain, nil
 }
 
-// openUnprefixed opens a legacy network key of migration 0059: AES-256-GCM,
-// the base64 of the 12-byte nonce and the ciphertext, under the key derived
-// with the legacy label. No other label ever had the form.
-func openUnprefixed(key rootkey.Key, label, aad, sealed string) ([]byte, error) {
-	if label != rootkey.LabelMeshLegacySecret {
-		return nil, ErrCorrupt
+// OpenOldAAD opens a "v1:" value sealed with the additional data of the
+// releases before migration 0062 (the row's data alone, without the version
+// and the kek_id). It is for migration 0062 and its tests only: the runtime
+// opens the current form alone (Open).
+func OpenOldAAD(kek, label, aad, sealed string) (string, error) {
+	plain, err := openWithData(kek, label, aad, sealed, false)
+	if err != nil {
+		return "", err
 	}
-	derived := key.Derive(label)
+	secret := string(plain)
+	clear(plain)
+	return secret, nil
+}
+
+// OpenUnprefixed opens a legacy network key of migration 0059: AES-256-GCM,
+// the base64 of the 12-byte nonce and the ciphertext, under the key derived
+// with the legacy label, with the additional data "legacy:<code>" (aad). It
+// is for migration 0061 only: the runtime refuses the form (ErrCorrupt).
+func OpenUnprefixed(kek, aad, sealed string) (string, error) {
+	key, err := parseKEK(kek)
+	if err != nil {
+		return "", err
+	}
+	derived := key.Derive(rootkey.LabelMeshLegacySecret)
 	defer clear(derived)
 	block, err := aes.NewCipher(derived)
 	if err != nil {
-		return nil, ErrNoKEK
+		return "", ErrNoKEK
 	}
 	aead, err := cipher.NewGCM(block)
 	if err != nil {
-		return nil, ErrNoKEK
+		return "", ErrNoKEK
 	}
 	raw, err := base64.StdEncoding.DecodeString(sealed)
 	if err != nil || len(raw) < aead.NonceSize() {
-		return nil, ErrCorrupt
+		return "", ErrCorrupt
 	}
 	plain, err := aead.Open(nil, raw[:aead.NonceSize()], raw[aead.NonceSize():], []byte(aad))
 	if err != nil {
-		return nil, ErrUnseal
+		return "", ErrUnseal
 	}
-	return plain, nil
+	secret := string(plain)
+	clear(plain)
+	return secret, nil
 }
