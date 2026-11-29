@@ -133,7 +133,7 @@ func regionByCode(rows meshRows, code string) (id uint64, secret, sealed string)
 // legacy keys in the v1 form, replaces the keys in the stored desired
 // configurations with references, and a second run changes nothing.
 func TestMeshSecretSealingStepSealsEverything(t *testing.T) {
-	forEachDatabase(t, func(t *testing.T, open opener) {
+	forEachDialect(t, func(t *testing.T, open opener) {
 		meshsecrettest.Use(t)
 		ctx := context.Background()
 		db := open(t)
@@ -221,7 +221,7 @@ func itoa(value uint64) string {
 func TestMeshSecretSealingStepNeedsTheRootKeyOnlyToSeal(t *testing.T) {
 	for name, kek := range map[string]string{"no key": "", "invalid key": "not a key"} {
 		t.Run(name, func(t *testing.T) {
-			forEachDatabase(t, func(t *testing.T, open opener) {
+			forEachDialect(t, func(t *testing.T, open opener) {
 				meshsecrettest.Use(t, kek)
 				db := open(t)
 				history, at := meshSecretsBefore(t, db, oldLegacyForm(t, meshsecrettest.KEK, "old", legacyKey))
@@ -239,7 +239,7 @@ func TestMeshSecretSealingStepNeedsTheRootKeyOnlyToSeal(t *testing.T) {
 	}
 
 	t.Run("nothing to seal", func(t *testing.T) {
-		forEachDatabase(t, func(t *testing.T, open opener) {
+		forEachDialect(t, func(t *testing.T, open opener) {
 			meshsecrettest.Use(t, "")
 			db := open(t)
 			history := steps(t)
@@ -251,7 +251,7 @@ func TestMeshSecretSealingStepNeedsTheRootKeyOnlyToSeal(t *testing.T) {
 	})
 
 	t.Run("a legacy key of another root key", func(t *testing.T) {
-		forEachDatabase(t, func(t *testing.T, open opener) {
+		forEachDialect(t, func(t *testing.T, open opener) {
 			meshsecrettest.Use(t)
 			db := open(t)
 			history, at := meshSecretsBefore(t, db, oldLegacyForm(t, meshsecrettest.Other, "old", legacyKey))
@@ -267,7 +267,7 @@ func TestMeshSecretSealingStepNeedsTheRootKeyOnlyToSeal(t *testing.T) {
 	})
 
 	t.Run("a legacy key already in the v1 form is kept", func(t *testing.T) {
-		forEachDatabase(t, func(t *testing.T, open opener) {
+		forEachDialect(t, func(t *testing.T, open opener) {
 			meshsecrettest.Use(t)
 			sealed, err := meshsecret.Seal(rootkey.LabelMeshLegacySecret, "legacy:old", legacyKey)
 			require.NoError(t, err)
