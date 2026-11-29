@@ -8,6 +8,7 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // R6 and P2 of the review: besides the inbound protocols, forwarding ports
@@ -16,56 +17,72 @@ import (
 // relay port of an L2 standby channel that leaves by the node are known
 // listening ports; the bridge is refused on any of them.
 func TestLegacyListenPortAgainstTheFeaturePortsOfANode(t *testing.T) {
-	db, cn, _ := legacyEnv(t)
-	ctx := context.Background()
-	require.NoError(t, db.AutoMigrate(&model.ReverseProxy{}, &model.NodeTemporaryProxy{}, &model.L2Standby{}))
-	row := newLegacy(t, db) // listens on 11011
-	for _, node := range []uint32{1, 2, 3, 4} {
-		_, err := AddNode(ctx, db, cn.ID, proxy(node), false, now)
-		require.NoError(t, err)
+	// Every case has an environment of its own: none depends on what
+	// another one left in the database.
+	env := func(t *testing.T) (*gorm.DB, func(node string) error) {
+		t.Helper()
+		db, cn, _ := legacyEnv(t)
+		ctx := context.Background()
+		require.NoError(t, db.AutoMigrate(&model.ReverseProxy{}, &model.NodeTemporaryProxy{}, &model.L2Standby{}))
+		row := newLegacy(t, db) // listens on 11011
+		for _, node := range []uint32{1, 2, 3, 4} {
+			_, err := AddNode(ctx, db, cn.ID, proxy(node), false, now)
+			require.NoError(t, err)
+		}
+		return db, func(node string) error {
+			_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: node, Address: "10.126.0.5"}, now)
+			return err
+		}
 	}
-	bridge := func(node string) error {
-		_, err := AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: node, Address: "10.126.0.5"}, now)
-		return err
-	}
 
-	// A reverse proxy: its port and its redirect port, only while enabled.
-	rp := model.ReverseProxy{Name: "blog", Enabled: true, EntriesJSON: `["proxy-9","proxy-1"]`, ListenPort: 11011, TLSMode: "none"}
-	require.NoError(t, db.Create(&rp).Error)
-	err := bridge("proxy-1")
-	require.ErrorIs(t, err, ErrInvalid)
-	require.ErrorContains(t, err, `the reverse proxy "blog"`)
-	require.NoError(t, db.Model(&rp).Updates(map[string]any{"listen_port": 443, "http_port": 11011}).Error)
-	err = bridge("proxy-1")
-	require.ErrorIs(t, err, ErrInvalid)
-	require.ErrorContains(t, err, "(redirect)")
-	require.NoError(t, db.Model(&rp).Update("enabled", false).Error)
-	require.NoError(t, bridge("proxy-1"), "a disabled reverse proxy listens on nothing")
-	require.NoError(t, db.Where("node_ref = ?", "proxy-1").Delete(&model.MeshLegacyBridge{}).Error)
-	require.NoError(t, db.Model(&rp).Updates(map[string]any{"enabled": true, "entries_json": `["proxy-2"]`}).Error)
-	require.NoError(t, bridge("proxy-1"), "another node's reverse proxy")
-	require.NoError(t, db.Where("node_ref = ?", "proxy-1").Delete(&model.MeshLegacyBridge{}).Error)
-
-	// A temporary proxy: while it is open.
-	open := model.NodeTemporaryProxy{NodeID: 3, Listen: "10.150.0.9", Port: 11011, Username: "tmp-a", Password: "p", ExpiresAt: time.Now().Add(time.Hour).UTC(), CreatedAt: now}
-	require.NoError(t, db.Create(&open).Error)
-	err = bridge("proxy-3")
-	require.ErrorIs(t, err, ErrInvalid)
-	require.ErrorContains(t, err, "a temporary proxy")
-	require.NoError(t, db.Model(&open).Update("closed_at", now).Error)
-	require.NoError(t, bridge("proxy-3"), "closed")
-	require.NoError(t, db.Where("node_ref = ?", "proxy-3").Delete(&model.MeshLegacyBridge{}).Error)
-	require.NoError(t, db.Model(&open).Updates(map[string]any{"closed_at": nil, "expires_at": time.Now().Add(-time.Hour).UTC()}).Error)
-	require.NoError(t, bridge("proxy-3"), "expired")
-	require.NoError(t, db.Where("node_ref = ?", "proxy-3").Delete(&model.MeshLegacyBridge{}).Error)
-
-	// An L2 standby channel that leaves by the node.
-	standby := model.L2Standby{TransportID: "t", Tier: model.L2StandbyTierReality, SourceNodeID: 1, ExitNodeID: 4, RelayPort: 11011, UUID: strings.Repeat("a", 36)}
-	require.NoError(t, db.Create(&standby).Error)
-	err = bridge("proxy-4")
-	require.ErrorIs(t, err, ErrInvalid)
-	require.ErrorContains(t, err, "an L2 standby relay (reality)")
-	require.NoError(t, bridge("proxy-1"), "its source node (proxy-1) listens on nothing")
+	t.Run("reverse proxy", func(t *testing.T) {
+		// Its port and its redirect port, only while enabled.
+		db, bridge := env(t)
+		rp := model.ReverseProxy{Name: "blog", Enabled: true, EntriesJSON: `["proxy-9","proxy-1"]`, ListenPort: 11011, TLSMode: "none"}
+		require.NoError(t, db.Create(&rp).Error)
+		err := bridge("proxy-1")
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, `the reverse proxy "blog"`)
+		require.NoError(t, db.Model(&rp).Updates(map[string]any{"listen_port": 443, "http_port": 11011}).Error)
+		err = bridge("proxy-1")
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "(redirect)")
+		require.NoError(t, db.Model(&rp).Update("enabled", false).Error)
+		require.NoError(t, bridge("proxy-1"), "a disabled reverse proxy listens on nothing")
+	})
+	t.Run("reverse proxy of another node", func(t *testing.T) {
+		db, bridge := env(t)
+		rp := model.ReverseProxy{Name: "blog", Enabled: true, EntriesJSON: `["proxy-2"]`, ListenPort: 11011, TLSMode: "none"}
+		require.NoError(t, db.Create(&rp).Error)
+		require.NoError(t, bridge("proxy-1"), "another node's reverse proxy")
+	})
+	t.Run("temporary proxy", func(t *testing.T) {
+		// While it is open.
+		db, bridge := env(t)
+		open := model.NodeTemporaryProxy{NodeID: 3, Listen: "10.150.0.9", Port: 11011, Username: "tmp-a", Password: "p", ExpiresAt: time.Now().Add(time.Hour).UTC(), CreatedAt: now}
+		require.NoError(t, db.Create(&open).Error)
+		err := bridge("proxy-3")
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "a temporary proxy")
+		require.NoError(t, db.Model(&open).Update("closed_at", now).Error)
+		require.NoError(t, bridge("proxy-3"), "closed")
+	})
+	t.Run("expired temporary proxy", func(t *testing.T) {
+		db, bridge := env(t)
+		expired := model.NodeTemporaryProxy{NodeID: 3, Listen: "10.150.0.9", Port: 11011, Username: "tmp-a", Password: "p", ExpiresAt: time.Now().Add(-time.Hour).UTC(), CreatedAt: now}
+		require.NoError(t, db.Create(&expired).Error)
+		require.NoError(t, bridge("proxy-3"), "expired")
+	})
+	t.Run("L2 standby relay", func(t *testing.T) {
+		// A channel that leaves by the node.
+		db, bridge := env(t)
+		standby := model.L2Standby{TransportID: "t", Tier: model.L2StandbyTierReality, SourceNodeID: 1, ExitNodeID: 4, RelayPort: 11011, UUID: strings.Repeat("a", 36)}
+		require.NoError(t, db.Create(&standby).Error)
+		err := bridge("proxy-4")
+		require.ErrorIs(t, err, ErrInvalid)
+		require.ErrorContains(t, err, "an L2 standby relay (reality)")
+		require.NoError(t, bridge("proxy-1"), "its source node (proxy-1) listens on nothing")
+	})
 }
 
 // The other direction: the ports the mesh uses on a node are what other

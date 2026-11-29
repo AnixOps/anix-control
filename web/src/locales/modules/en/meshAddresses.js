@@ -385,6 +385,9 @@ export default {
       responderPortHelp: 'UDP port of the probe responder on border nodes, 1024 to 65535. It differs from the region port 11010 and from the transition port.',
       transitionPort: 'Transition port',
       transitionPortHelp: 'Port of the region network on a node that keeps a local legacy network on the region port, 1024 to 65535. It differs from the region port, the responder port and every legacy listen port.',
+      portChangeTitle: 'Change the port?',
+      portChangeMessage: 'Changing the {ports} makes the affected nodes switch ports. Until each node has applied its new configuration, connections between nodes are briefly asymmetric. Continue?',
+      portChangeNames: { responder: 'responder port', transition: 'transition port', both: 'responder port and the transition port' },
       nameSuffixHelp: 'Names take the form name.region-code.suffix. The suffix has at least two labels and lies under internal, such as mesh.internal.',
       savedSuffixInvalid: 'The saved domain suffix does not meet the rules, so nodes do not use intranet names. Save a suffix under internal.',
       suffixProblems: {

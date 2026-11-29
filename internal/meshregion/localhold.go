@@ -51,6 +51,10 @@ func checkLegacyName(name string) error {
 type LocalLegacyRegistration struct {
 	model.MeshNodeLocalLegacy
 	Entered bool `json:"entered"`
+	// TransitionPortConflict: the node is a member and something else known
+	// listens on the transition port there (the registration is kept, the
+	// region network of the node would clash); empty otherwise.
+	TransitionPortConflict string `json:"transition_port_conflict,omitempty"`
 }
 
 // LocalLegacyInput registers a local legacy network name.
@@ -135,7 +139,38 @@ func AddLocalLegacy(ctx context.Context, db *gorm.DB, nodeRef, name string, now 
 	if err != nil {
 		return LocalLegacyRegistration{}, err
 	}
-	return LocalLegacyRegistration{MeshNodeLocalLegacy: row, Entered: entered[row.Name]}, nil
+	clash, err := transitionPortConflict(db.WithContext(ctx), node.String())
+	if err != nil {
+		return LocalLegacyRegistration{}, err
+	}
+	return LocalLegacyRegistration{MeshNodeLocalLegacy: row, Entered: entered[row.Name], TransitionPortConflict: clash}, nil
+}
+
+// transitionPortConflict answers what else listens on the transition port at
+// nodeRef, which must be a member of a region; empty for none or for a node
+// that is not a member.
+func transitionPortConflict(db *gorm.DB, nodeRef string) (string, error) {
+	if !db.Migrator().HasTable(&model.MeshMember{}) {
+		return "", nil
+	}
+	var members int64
+	if err := db.Model(&model.MeshMember{}).Where("node_ref = ?", nodeRef).Count(&members).Error; err != nil || members == 0 {
+		return "", err
+	}
+	settings, err := loadSettings(db)
+	if err != nil {
+		return "", err
+	}
+	uses, err := nodeListenPorts(db, nodeRef)
+	if err != nil {
+		return "", err
+	}
+	for _, use := range uses {
+		if use.Port == settings.TransitionPort {
+			return use.Use, nil
+		}
+	}
+	return "", nil
 }
 
 // RemoveLocalLegacy removes the registration id of nodeRef. ErrNotFound when
@@ -460,8 +495,9 @@ func regionPorts(db *gorm.DB, refs []string) (map[string]int, error) {
 // localReportChanged tells the listeners what a changed report means for
 // configurations. A node that now reports (or no longer reports) a kept local
 // legacy network changes the port its peers use (Machine), so every member
-// is told; a node with registrations whose features changed is told itself,
-// because its hold may have ended.
+// is told; so is every member when a node's hold or Machine state changes
+// (for instance when it starts to report mesh_legacy_keep); a node with
+// registrations whose features changed is told itself.
 func localReportChanged(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, member bool, before, after string) error {
 	was, now := readLocalReport(before), readLocalReport(after)
 	if was == now {
@@ -469,6 +505,22 @@ func localReportChanged(ctx context.Context, db *gorm.DB, node agentcontrol.Agen
 	}
 	if member && (was.legacyLocal != now.legacyLocal || was.keptAlert != now.keptAlert) {
 		return change(ctx, db, func(*gorm.DB) error { return nil })
+	}
+	if member {
+		// The hold ending (or starting) changes the port its peers use: the
+		// other members and devices are told, not the node alone.
+		ref := node.String()
+		held, err := localHolds(db.WithContext(ctx), []string{ref}, map[string]string{ref: before})
+		if err != nil {
+			return err
+		}
+		next, err := localHolds(db.WithContext(ctx), []string{ref}, map[string]string{ref: after})
+		if err != nil {
+			return err
+		}
+		if held[ref].Held != next[ref].Held || held[ref].Machine != next[ref].Machine {
+			return change(ctx, db, func(*gorm.DB) error { return nil })
+		}
 	}
 	if !db.Migrator().HasTable(&model.MeshNodeLocalLegacy{}) {
 		return nil

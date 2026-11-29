@@ -179,6 +179,10 @@ type MemberView struct {
 	// the transition port, because its legacy network comes from the machine (a
 	// held node keeps the member it has, so it is false there).
 	OnTransitionPort bool `json:"on_transition_port"`
+	// TransitionPortConflict: with OnTransitionPort, what else listens on
+	// the transition port at the node (a phrase naming the use); empty when
+	// nothing known does.
+	TransitionPortConflict string `json:"transition_port_conflict,omitempty"`
 	// DeliveredIDs: the ids of the networks the panel delivers to the node
 	// (its enabled regions and the legacy networks it bridges); a reported
 	// id outside them that has the form legacy-local[-N] is a kept local
@@ -297,6 +301,11 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		view.HeldForLocalLegacy = []string{}
 		if hold := holds[member.NodeRef]; member.Home {
 			view.OnTransitionPort = hold.Machine && !hold.Held
+			if view.OnTransitionPort {
+				if view.TransitionPortConflict, err = transitionPortConflict(db, member.NodeRef); err != nil {
+					return nil, err
+				}
+			}
 			if hold.Held {
 				view.HeldForLocalLegacy = hold.Unmatched
 			}

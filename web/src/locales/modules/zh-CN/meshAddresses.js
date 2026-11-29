@@ -384,6 +384,9 @@ export default {
       responderPortHelp: '边界节点探测响应器的 UDP 端口，1024 至 65535，不得与地区网络端口 11010 及过渡端口相同。',
       transitionPort: '过渡端口',
       transitionPortHelp: '本地旧网络占用地区网络端口的节点，其地区网络改用此端口，1024 至 65535，不得与地区网络端口、探测响应端口及任一旧网络监听端口相同。',
+      portChangeTitle: '确认修改端口？',
+      portChangeMessage: '修改{ports}后，相关节点将切换端口。各节点应用新配置之前，节点之间的连接会短暂不对称。是否继续？',
+      portChangeNames: { responder: '探测响应端口', transition: '过渡端口', both: '探测响应端口和过渡端口' },
       nameSuffixHelp: '名称格式为 名称.地区代码.后缀。后缀须位于 internal 之下且至少两级，例如 mesh.internal。',
       savedSuffixInvalid: '当前保存的域名后缀不符合规则，节点暂不启用内网域名。请改为 internal 之下的后缀后保存。',
       suffixProblems: {

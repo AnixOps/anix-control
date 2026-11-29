@@ -20,7 +20,7 @@
 // 组网 → 设置: the intranet domain suffix, the host group range and segment
 // length, and the ranges no region or host group may overlap.
 import { computed, reactive, ref, watch } from 'vue'
-import { UiButton, UiNumberField, UiSection, UiTextarea, UiTextField, useToast } from '@/ui'
+import { UiButton, UiNumberField, UiSection, UiTextarea, UiTextField, useConfirm, useToast } from '@/ui'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { saveKernelMeshSettings } from '@/api/kernel'
 import { inSharedAddressSpace, meshErrorMessage, nameSuffixProblem } from '../meshModel'
@@ -31,6 +31,7 @@ const props = defineProps({
 const emit = defineEmits(['changed'])
 const { t } = useAppI18n()
 const toast = useToast()
+const confirm = useConfirm()
 
 const form = reactive({ nameSuffix: '', hostGroupSupernet: '', hostGroupPrefix: 24, reserved: '', responderPort: 11013, transitionPort: 11012, preferredRegion: '' })
 const saving = ref(false)
@@ -50,11 +51,25 @@ watch(() => props.settings, settings => {
   form.preferredRegion = settings.preferred_region || ''
 }, { immediate: true })
 
+// 'responder', 'transition' or 'both' when the form differs from the saved
+// ports; '' when nothing changed or nothing is saved yet.
+function portsChanged() {
+  const saved = props.settings
+  if (!saved) return ''
+  const responder = Number(form.responderPort) !== (saved.responder_port || 11013)
+  const transition = Number(form.transitionPort) !== (saved.transition_port || 11012)
+  if (responder && transition) return 'both'
+  return responder ? 'responder' : transition ? 'transition' : ''
+}
+
 async function save() {
   if (saving.value) return
   const problem = nameSuffixProblem(form.nameSuffix)
   suffixError.value = problem ? t(`meshAddr.settings.suffixProblems.${problem}`) : ''
   if (problem) return
+  // Nodes switch ports when either one changes: ask once more.
+  const changed = portsChanged()
+  if (changed && !(await confirm({ title: t('meshAddr.settings.portChangeTitle'), message: t('meshAddr.settings.portChangeMessage', { ports: t(`meshAddr.settings.portChangeNames.${changed}`) }), tone: 'danger' }))) return
   saving.value = true
   error.value = ''
   try {

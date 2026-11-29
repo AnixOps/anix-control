@@ -2,6 +2,7 @@ package meshregion
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -209,6 +210,34 @@ type SettingsInput struct {
 	// network port, the responder port or the port of a legacy network; 0
 	// for the default.
 	TransitionPort int `json:"transition_port"`
+
+	// keepResponder and keepTransition: the request body did not have the
+	// field, so the saved value stays (set by UnmarshalJSON). A caller that
+	// builds the input in code has 0 for the default.
+	keepResponder, keepTransition bool
+}
+
+// UnmarshalJSON reads a request body. A body without responder_port or
+// transition_port keeps the saved value; 0 is still the default.
+func (in *SettingsInput) UnmarshalJSON(data []byte) error {
+	type plain SettingsInput
+	shape := struct {
+		plain
+		Responder  *int `json:"responder_port"`
+		Transition *int `json:"transition_port"`
+	}{}
+	if err := json.Unmarshal(data, &shape); err != nil {
+		return err
+	}
+	*in = SettingsInput(shape.plain)
+	in.keepResponder, in.keepTransition = shape.Responder == nil, shape.Transition == nil
+	if shape.Responder != nil {
+		in.ResponderPort = *shape.Responder
+	}
+	if shape.Transition != nil {
+		in.TransitionPort = *shape.Transition
+	}
+	return nil
 }
 
 // SaveSettings changes the global settings. The supernet and the segment
@@ -245,6 +274,18 @@ func SaveSettings(ctx context.Context, db *gorm.DB, input SettingsInput, now tim
 	}
 	if len(reserved) > 32 {
 		return Settings{}, invalid("reserved_ranges: at most 32")
+	}
+	if input.keepResponder || input.keepTransition {
+		saved, err := loadSettings(db.WithContext(ctx))
+		if err != nil {
+			return Settings{}, err
+		}
+		if input.keepResponder {
+			input.ResponderPort = saved.ResponderPort
+		}
+		if input.keepTransition {
+			input.TransitionPort = saved.TransitionPort
+		}
 	}
 	port := input.ResponderPort
 	if port == 0 {

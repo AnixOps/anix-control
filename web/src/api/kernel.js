@@ -838,7 +838,8 @@ export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, ho
       host_group_supernet: String(hostGroupSupernet || '').trim(),
       host_group_prefix: Number(hostGroupPrefix) || 0,
       reserved_ranges: (reservedRanges || []).map(item => String(item).trim()).filter(Boolean),
-      // The save replaces every setting; a port left out is reset to its default.
+      // The panel always sends both ports; 0 is the default. A request body
+      // without a port keeps the saved one.
       responder_port: Number(responderPort) || 0,
       transition_port: Number(transitionPort) || 0,
       preferred_region: String(preferredRegion || '').trim()

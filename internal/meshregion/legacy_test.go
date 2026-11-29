@@ -1252,6 +1252,16 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 		require.Len(t, networks, items)
 		return networks[0]["subnets"].(map[string]any)["advertise"].([]string)
 	}
+	// legacyItemAdvertise is what the legacy item itself advertises.
+	legacyItemAdvertise := func(node uint32, items int) []string {
+		t.Helper()
+		member, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		networks := member["networks"].([]map[string]any)
+		require.Len(t, networks, items)
+		require.Equal(t, KindLegacy, networks[items-1]["kind"])
+		return networks[items-1]["subnets"].(map[string]any)["advertise"].([]string)
+	}
 	// The legacy item is delivered to a Linux node and to one of which the
 	// platform is unknown.
 	advertise := func(node uint32) []string { t.Helper(); return advertiseOf(node, 2) }
@@ -1269,6 +1279,10 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	require.Equal(t, 3, count)
 	require.Equal(t, []bool{true, true, true}, flags)
 	require.Contains(t, advertise(1), "10.126.0.0/16")
+	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16", "a Linux bridge advertises the regions through the legacy item")
+	// proxy-2 had the legacy item delivered while it was a Linux node.
+	stored, err := NodeMember(db, proxy(2))
+	require.NoError(t, err)
 
 	// proxy-2 reports windows, proxy-3 reports nothing about its platform and
 	// joined without one: neither is online, neither advertises the range.
@@ -1285,6 +1299,14 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	// tests); either way it advertises no legacy range.
 	require.Equal(t, []string{}, advertiseOf(2, 1))
 	require.Equal(t, []string{}, advertise(3))
+	// Q2 of the review of #690: the legacy item that is delivered anyway (to
+	// the node of unknown platform, and to the non-Linux node that has it in
+	// its stored configuration) advertises no region range either.
+	require.Equal(t, []string{}, legacyItemAdvertise(3, 2))
+	storeMesh(t, db, 2, stored)
+	require.Equal(t, []string{}, advertiseOf(2, 2), "the item it already has is kept, advertising nothing")
+	require.Equal(t, []string{}, legacyItemAdvertise(2, 2))
+	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16")
 	views, err := LegacyNetworks(ctx, db, now)
 	require.NoError(t, err)
 	require.Equal(t, AlertLegacyBridgeInsufficient, views[0].BridgeAlerts[0].Code, "only one Linux bridge counts")

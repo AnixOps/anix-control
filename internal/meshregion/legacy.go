@@ -1205,6 +1205,13 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 	items := make([]map[string]any, 0, len(deliveries))
 	for _, delivery := range deliveries {
 		network := delivery.network
+		// A node that does not forward still gets the item, but advertises
+		// no region range through it: legacy nodes would route to it and be
+		// dropped.
+		itemAdvertise := advertise
+		if !delivery.forwards {
+			itemAdvertise = []string{}
+		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("legacy network %q: %w", network.Code, err)
@@ -1237,7 +1244,7 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 			"address": fmt.Sprintf("%s/%d", delivery.bridge.Address, prefix.Bits()), "role": "full",
 			"listen":  []map[string]any{{"transport": "tcp", "port": network.ListenPort}, {"transport": "udp", "port": network.ListenPort}},
 			"peers":   peers,
-			"subnets": map[string]any{"accept": []string{}, "advertise": advertise},
+			"subnets": map[string]any{"accept": []string{}, "advertise": itemAdvertise},
 		})
 	}
 	return items, nil

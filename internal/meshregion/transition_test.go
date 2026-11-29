@@ -2,6 +2,7 @@ package meshregion
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -195,4 +196,57 @@ func mustMember(t *testing.T, db *gorm.DB, node uint32) map[string]any {
 	member, err := NodeMember(db, proxy(node))
 	require.NoError(t, err)
 	return member
+}
+
+// Q4 of the review of #690: a request body that has no transition_port or
+// responder_port keeps the saved value; 0 still asks for the default.
+func TestSettingsRequestWithoutThePortsKeepsThem(t *testing.T) {
+	const rest = `"name_suffix":"mesh.internal","host_group_supernet":"10.127.0.0/16","host_group_prefix":24`
+	put := func(t *testing.T, db *gorm.DB, body string) Settings {
+		t.Helper()
+		var input SettingsInput
+		require.NoError(t, json.Unmarshal([]byte(body), &input))
+		settings, err := SaveSettings(context.Background(), db, input, now)
+		require.NoError(t, err)
+		return settings
+	}
+	saved := func(t *testing.T) *gorm.DB {
+		t.Helper()
+		db, _, _ := legacyEnv(t)
+		settings := put(t, db, `{`+rest+`,"responder_port":12345,"transition_port":12000}`)
+		require.Equal(t, 12345, settings.ResponderPort)
+		require.Equal(t, 12000, settings.TransitionPort)
+		return db
+	}
+
+	t.Run("both omitted", func(t *testing.T) {
+		db := saved(t)
+		settings := put(t, db, `{`+rest+`,"reserved_ranges":["10.126.0.0/16"]}`)
+		require.Equal(t, 12345, settings.ResponderPort)
+		require.Equal(t, 12000, settings.TransitionPort)
+	})
+	t.Run("only the transition port is given", func(t *testing.T) {
+		db := saved(t)
+		settings := put(t, db, `{`+rest+`,"transition_port":12001}`)
+		require.Equal(t, 12345, settings.ResponderPort)
+		require.Equal(t, 12001, settings.TransitionPort)
+	})
+	t.Run("only the responder port is given", func(t *testing.T) {
+		db := saved(t)
+		settings := put(t, db, `{`+rest+`,"responder_port":12346}`)
+		require.Equal(t, 12346, settings.ResponderPort)
+		require.Equal(t, 12000, settings.TransitionPort)
+	})
+	t.Run("zero is the default", func(t *testing.T) {
+		db := saved(t)
+		settings := put(t, db, `{`+rest+`,"responder_port":0,"transition_port":0}`)
+		require.Equal(t, DefaultResponderPort, settings.ResponderPort)
+		require.Equal(t, DefaultTransitionPort, settings.TransitionPort)
+	})
+	t.Run("nothing saved yet", func(t *testing.T) {
+		db, _, _ := legacyEnv(t)
+		settings := put(t, db, `{`+rest+`}`)
+		require.Equal(t, DefaultResponderPort, settings.ResponderPort)
+		require.Equal(t, DefaultTransitionPort, settings.TransitionPort)
+	})
 }

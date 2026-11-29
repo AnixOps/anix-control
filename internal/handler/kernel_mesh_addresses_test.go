@@ -65,6 +65,12 @@ func TestMeshAddressesAPI(t *testing.T) {
 	assert.Equal(t, "mesh_conflict", errorCode(t, response))
 	response = serveJSON(router, http.MethodPut, "/mesh/settings", `{"name_suffix":"mesh.internal","host_group_supernet":"10.127.0.0/16","host_group_prefix":24,"reserved_ranges":["10.126.0.0/16"]}`)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	response = serveJSON(router, http.MethodPut, "/mesh/settings", `{"name_suffix":"mesh.internal","host_group_supernet":"10.127.0.0/16","host_group_prefix":24,"transition_port":12000}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	// A body without the ports keeps them.
+	response = serveJSON(router, http.MethodPut, "/mesh/settings", `{"name_suffix":"mesh.internal","host_group_supernet":"10.127.0.0/16","host_group_prefix":24,"reserved_ranges":["10.126.0.0/16"]}`)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"transition_port":12000`)
 	response = serveJSON(router, http.MethodGet, "/mesh/summary", "")
 	require.Equal(t, http.StatusOK, response.Code)
 	assert.Contains(t, response.Body.String(), `"reserved_ranges":["10.126.0.0/16"]`)
