@@ -201,6 +201,7 @@ export default {
       problems: { required: 'Enter a network name.', length: 'The name has at most 64 bytes.', control: 'The name has no control characters.' }
     },
     errors: {
+      mesh_route_prefixes_exceeded: 'A node carries at most 256 route prefixes in one network: its advertised ranges plus the host groups it is gateway or backup gateway of. Remove some of them first.',
       legacy_bridge_cannot_migrate: 'A bridge node cannot be migrated out on its own; it leaves when the legacy network is decommissioned.',
       legacy_migrate_region_not_running: 'The region network of the node is not reported running by a report from the last 3 minutes. Wait for a fresh report and try again.',
       legacy_migrate_needs_keep: 'The node keeps a local network of this name and its Agent does not report mesh_legacy_keep. Upgrade the Agent first.',

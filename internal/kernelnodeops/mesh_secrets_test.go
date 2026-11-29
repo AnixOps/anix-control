@@ -338,6 +338,50 @@ func TestHeldMeshConfigurationKeepsTheStoredRow(t *testing.T) {
 	})
 }
 
+// A node that would carry more than 256 route prefixes in a network holds its
+// mesh configuration like a key that cannot be unsealed: no new desired row
+// is stored and the old row stays as it was, byte for byte.
+func TestRoutePrefixLimitKeepsTheStoredRow(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		env := meshKeys(t, db)
+		ctx := context.Background()
+		env.build(t)
+		before, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		payload := `{"networks":[],"instance_id":"2f6d7c1e-0b8a-4c55-9e0e-6a1f3b9d2c10"}`
+		require.NoError(t, meshregion.RecordStatus(ctx, db, env.node, []byte(payload), env.now, env.now))
+		// The legacy range is one prefix; 256 groups make 257.
+		for i := range 256 {
+			require.NoError(t, db.Create(&model.MeshHostGroup{
+				Name: fmt.Sprintf("g%d", i), Segment: fmt.Sprintf("10.200.%d.0/24", i),
+				GatewayRef: env.node.String(), CreatedAt: env.now, UpdatedAt: env.now,
+			}).Error)
+		}
+
+		_, err = BuildDesiredConfig(db, env.node)
+		require.ErrorIs(t, err, meshregion.ErrConfigHeld)
+		_, changed, err := RefreshDesiredConfig(ctx, db, env.node, env.now.Add(time.Hour))
+		require.ErrorIs(t, err, meshregion.ErrConfigHeld)
+		assert.False(t, changed)
+		_, err = SyncNode(ctx, db, nil, env.node, SyncNodeOptions{Force: true, Now: func() time.Time { return env.now.Add(time.Hour) }})
+		require.ErrorIs(t, err, meshregion.ErrConfigHeld, "node.sync pushes nothing either")
+
+		after, found, err := LoadDesiredConfig(ctx, db, env.node)
+		require.NoError(t, err)
+		require.True(t, found)
+		assert.Equal(t, before, after, "the stored row is untouched")
+		assert.Equal(t, before.ConfigJSON, after.ConfigJSON, "byte for byte")
+		assert.Contains(t, after.ConfigJSON, `"id":"cn"`)
+
+		// One group fewer is 256 prefixes: the configuration is built again.
+		require.NoError(t, db.Delete(&model.MeshHostGroup{}, "name = ?", "g0").Error)
+		_, err = BuildDesiredConfig(db, env.node)
+		require.NoError(t, err)
+	})
+}
+
 // A stored row that migration 0061 left with an orphan reference (a network
 // that no longer exists) is held: it is never delivered, whatever the root
 // key. The next rebuild replaces it from the database and ends the hold.

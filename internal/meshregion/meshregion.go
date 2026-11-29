@@ -254,6 +254,10 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
+	over, err := nodesOverRoutePrefixes(db, regions, members)
+	if err != nil {
+		return nil, err
+	}
 	delivered, err := deliveredIDs(db, members, regions)
 	if err != nil {
 		return nil, err
@@ -294,8 +298,11 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		if warnings, ok := keyWarnings[member.ID]; ok {
 			view.Warnings = warnings
 		}
-		if held[member.NodeRef] && !contains(view.Warnings, WarningMeshConfigHeld) {
+		if (held[member.NodeRef] || over[member.NodeRef]) && !contains(view.Warnings, WarningMeshConfigHeld) {
 			view.Warnings = append(view.Warnings, WarningMeshConfigHeld)
+		}
+		if over[member.NodeRef] {
+			view.Warnings = append(view.Warnings, WarningRoutePrefixesExceeded)
 		}
 		view.LocalLegacy = []LocalLegacy{}
 		view.HeldForLocalLegacy = []string{}
@@ -654,7 +661,11 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 			}
 		}
 		if boundary {
-			return joinOthers(tx, home.NodeRef, row.RegionID, now)
+			if err := joinOthers(tx, home.NodeRef, row.RegionID, now); err != nil {
+				return err
+			}
+			// A boundary node advertises the range of every other region.
+			return checkRoutePrefixes(tx, home.NodeRef)
 		}
 		return tx.Where("node_ref = ? AND home = ?", home.NodeRef, false).Delete(&model.MeshMember{}).Error
 	})
@@ -1087,6 +1098,10 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	instances, err := instanceIDs(db, []string{node.String()})
+	if err != nil {
+		return nil, err
+	}
 	keys, err := nativeKeys(db, ids)
 	if err != nil {
 		return nil, err
@@ -1117,14 +1132,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if err != nil {
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
 		}
-		advertise := []string{}
-		if boundary {
-			for _, other := range regions {
-				if other.ID != region.ID {
-					advertise = append(advertise, other.CIDR)
-				}
-			}
-		}
+		advertise := boundaryAdvertise(regions, region, boundary)
 		// A legacy network bridged in the node's home region (legacy.go):
 		// the region network also advertises its range and business subnets,
 		// and the node gets the legacy network item after it.
@@ -1148,6 +1156,11 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		groups := hostGroups[region.ID]
 		if groups == nil {
 			groups = []map[string]any{}
+		}
+		// The kernel refuses a network with more than maxRoutePrefixes
+		// prefixes, and so the whole configuration: it is held, never cut.
+		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), groupsOfInstance(groups, instances[node.String()]))); err != nil {
+			return nil, err
 		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
