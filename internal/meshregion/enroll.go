@@ -770,6 +770,27 @@ func reportedFeatures(payload string) map[string]bool {
 	return featureSet(shape.Features)
 }
 
+// agentOnlyFeatures are the names the Agent puts in the top-level "features"
+// of "mesh.status" for itself, next to the kernel's capabilities (the
+// kernel's GET /v1/status features). They say nothing about the kernel.
+var agentOnlyFeatures = map[string]bool{
+	// FeatureAgentLegacyKeep: the Agent keeps the local legacy networks.
+	FeatureAgentLegacyKeep: true,
+}
+
+// FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
+const FeatureAgentLegacyKeep = "mesh_legacy_keep"
+
+// reportedKernelFeatures answers reportedFeatures without the Agent-only
+// names: what the report says of the kernel.
+func reportedKernelFeatures(payload string) map[string]bool {
+	features := reportedFeatures(payload)
+	for name := range agentOnlyFeatures {
+		delete(features, name)
+	}
+	return features
+}
+
 // MaxFeatures bounds the capability names taken from one device.
 const MaxFeatures = 64
 

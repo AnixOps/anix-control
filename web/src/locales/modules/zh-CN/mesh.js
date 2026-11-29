@@ -67,6 +67,8 @@ export default {
       },
       alerts: {
         local_legacy_config_unreadable: '本机旧网络配置无法读取',
+        local_legacy_unmanaged: '本机旧网络未受管（原因未知）',
+        local_legacy_port_conflict: '与本机保留的旧网络端口冲突（端口 {port}），面板网络暂缓。请为该节点改用过渡端口，或修改冲突端口。',
         local_legacy_name_taken: '与本机保留的旧网络同名，面板网络未应用',
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',

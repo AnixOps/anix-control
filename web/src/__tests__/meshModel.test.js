@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { boundaryCount, deviceStatus, enrollmentState, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isLegacyLocalId, localLegacy, memberRows, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -131,6 +131,10 @@ describe('mesh model', () => {
     expect(unmanagedDetail({ delivered_ids: ['old'], status: { networks: [{ id: 'old', alerts: [{ code: 'legacy_network_unmanaged', detail: 'a local legacy network has this name; the panel\'s network is not applied' }] }] } })).toBe("a local legacy network has this name; the panel's network is not applied")
     expect(unmanagedDetail({ delivered_ids: [], status: { networks: [{ id: 'legacy-local', alerts: [{ code: 'legacy_network_unmanaged', detail: 'kept' }] }] } })).toBe('')
     expect(unmanagedDetail({})).toBe('')
+    // The port of a port conflict comes from its reason only.
+    expect(portConflictDetail({ delivered_ids: ['cn'], status: { networks: [{ id: 'cn', alerts: [{ code: 'legacy_network_unmanaged', detail: '11010', reason: 'port_conflict' }] }] } })).toBe('11010')
+    expect(portConflictDetail({ delivered_ids: ['cn'], status: { networks: [{ id: 'cn', alerts: [{ code: 'legacy_network_unmanaged', detail: '11010' }] }] } })).toBe('')
+    expect(portConflictDetail({})).toBe('')
   })
 
   it('recognizes the disabled feature', () => {

@@ -94,7 +94,7 @@ describe('MeshRegions', () => {
 
   const UNREADABLE = 'the local legacy configuration cannot be read by the Agent; run anix-agent mesh takeover as root'
   const NAME_TAKEN = "a local legacy network has this name; the panel's network is not applied"
-  const KEPT = 'kept from the local installer configuration: legacy network Old Net is not delivered by the panel'
+  const KEPT = 'Old Net'
 
   it('shows the kept local legacy networks and the unreadable configuration warning', async () => {
     api.listKernelMeshRegions.mockResolvedValue([
@@ -125,6 +125,27 @@ describe('MeshRegions', () => {
     expect(wrapper.findAll('[data-testid="mesh-local-legacy-item"]')).toHaveLength(2)
     expect(wrapper.find(`[title="${UNREADABLE}"]`).exists()).toBe(true)
     expect(members).not.toContain('legacy_network_unmanaged')
+    wrapper.unmount()
+  })
+
+  it('shows a delivered network held back by a kept port as a danger badge without the takeover hint', async () => {
+    api.listKernelMeshRegions.mockResolvedValue([
+      { id: 1, code: 'cn', name: '中国大陆', cidr: '10.150.0.0/16', enabled: true, members: [
+        { id: 11, node_ref: 'proxy-1', node_name: 'hk-01', address: '10.150.0.1', home: true, boundary: true, warnings: ['local_legacy_port_conflict'], local_legacy: [], delivered_ids: ['cn'],
+          status: { networks: [{ id: 'cn', running: false, alerts: [{ code: 'legacy_network_unmanaged', detail: '11010', reason: 'port_conflict' }] }] }, status_received_at: fresh() },
+        { id: 12, node_ref: 'proxy-2', node_name: 'jp-01', address: '10.150.0.2', home: true, boundary: false, warnings: ['local_legacy_unmanaged'], local_legacy: [], delivered_ids: ['cn'],
+          status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: '11010' }] }] }, status_received_at: fresh() }
+      ] }
+    ])
+    const wrapper = mount(MeshRegions, { attachTo: document.body })
+    await flushPromises()
+    const members = wrapper.get('[data-testid="mesh-member-table"]').text()
+    expect(members).toContain('与本机保留的旧网络端口冲突（端口 11010），面板网络暂缓。请为该节点改用过渡端口，或修改冲突端口。')
+    expect(members).toContain('本机旧网络未受管（原因未知）')
+    expect(members).not.toContain('本机旧网络配置无法读取')
+    expect(members).not.toContain('mesh takeover')
+    const badge = wrapper.findAll('span').find(node => node.text().startsWith('与本机保留的旧网络端口冲突'))
+    expect(badge.classes().join(' ')).toMatch(/danger/)
     wrapper.unmount()
   })
 
