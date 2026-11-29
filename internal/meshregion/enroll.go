@@ -861,9 +861,23 @@ const FeatureAgentLegacyKeep = "mesh_legacy_keep"
 // rest of the snapshot.
 const FeatureAgentHold = "mesh_hold"
 
-// reportedKernelFeatures answers reportedFeatures without the Agent-only
-// names: what the report says of the kernel.
+// reportedKernelFeatures answers what the report says of the kernel. An
+// Agent that sends "kernel_features" (Agent #224) names the kernel's
+// capabilities there, apart from its own "features"; that array is the
+// set. A report without the key (an older Agent, or a device) gets the
+// older reading: "features" without the Agent-only names.
+//
+// A present but empty "kernel_features" is the same as an unknown set: the
+// Agent sends it when it could not read the kernel status, and callers
+// treat an empty set as "not known" (no unsupported warning), so an
+// unreadable status never shows as a kernel lacking a capability.
 func reportedKernelFeatures(payload string) map[string]bool {
+	var shape struct {
+		KernelFeatures *[]string `json:"kernel_features"`
+	}
+	if json.Unmarshal([]byte(payload), &shape) == nil && shape.KernelFeatures != nil {
+		return featureSet(*shape.KernelFeatures)
+	}
 	features := reportedFeatures(payload)
 	for name := range agentOnlyFeatures {
 		delete(features, name)
