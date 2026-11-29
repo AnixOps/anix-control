@@ -353,6 +353,16 @@ export default {
       failed: 'Could not rotate the credentials: {message}'
     }
   },
+  certLifetime: {
+    title: 'Certificate lifetime',
+    notAfter: 'Current certificate ends',
+    label: 'Certificate lifetime (days)',
+    unit: 'days',
+    help: 'For nodes that stay offline for long periods. Takes effect from the next renewal.',
+    save: 'Save',
+    saved: 'Certificate lifetime saved.',
+    failed: 'Could not save the certificate lifetime: {message}'
+  },
   credentials: {
     title: 'Credentials',
     description: `The ${AGENT_NAME} authenticates to the control plane with an mTLS certificate; the node has no API key.`,

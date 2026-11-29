@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/agentpki"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/modulepki"
@@ -123,6 +124,9 @@ type NodeTransports struct {
 	// Certificate is the newest valid certificate, nil when there is none:
 	// nil also means never enrolled to the readiness check.
 	Certificate *Certificate `json:"certificate"`
+	// CertificateLifetimeDays is the lifetime, in days, the node's next
+	// certificate gets (agentpki.SetCertificateDays; 7 by default).
+	CertificateLifetimeDays int `json:"certificate_lifetime_days"`
 	// CertificateState is CertificateValid, CertificateRevoked,
 	// CertificateExpired or CertificateNone.
 	CertificateState string `json:"certificate_state"`
@@ -256,16 +260,18 @@ type Inventory struct {
 // inventoryProxyNode and inventoryForwardNode read only the columns the
 // inventory shows: never a node's credentials.
 type inventoryProxyNode struct {
-	ID            uint
-	Name          string
-	Status        model.NodeStatus
-	ServerVersion *string
+	ID                    uint
+	Name                  string
+	Status                model.NodeStatus
+	ServerVersion         *string
+	AgentCertLifetimeDays int
 }
 
 type inventoryForwardNode struct {
-	ID      uint
-	Name    string
-	Enabled bool
+	ID                    uint
+	Name                  string
+	Enabled               bool
+	AgentCertLifetimeDays int
 }
 
 // Options select what Build returns.
@@ -308,11 +314,11 @@ func Build(ctx context.Context, db *gorm.DB, options Options) (Inventory, error)
 	db = db.WithContext(ctx)
 
 	var proxies []inventoryProxyNode
-	if err := db.Model(&model.Node{}).Select("id, name, status, server_version").Order("id").Scan(&proxies).Error; err != nil {
+	if err := db.Model(&model.Node{}).Select("id, name, status, server_version, agent_cert_lifetime_days").Order("id").Scan(&proxies).Error; err != nil {
 		return Inventory{}, err
 	}
 	var forwards []inventoryForwardNode
-	if err := db.Model(&model.ForwardNode{}).Select("id, name, enabled").Order("id").Scan(&forwards).Error; err != nil {
+	if err := db.Model(&model.ForwardNode{}).Select("id, name, enabled, agent_cert_lifetime_days").Order("id").Scan(&forwards).Error; err != nil {
 		return Inventory{}, err
 	}
 	var rows []model.AgentTransport
@@ -379,12 +385,15 @@ func Build(ctx context.Context, db *gorm.DB, options Options) (Inventory, error)
 	for _, node := range options.Nodes {
 		wanted[nodeKey{node.Kind, uint(node.ID)}] = true
 	}
-	add := func(kind string, id uint, name string, enabled bool, fallbackVersion string) {
+	add := func(kind string, id uint, name string, enabled bool, fallbackVersion string, days int) {
 		key := nodeKey{kind, id}
 		node := NodeTransports{
 			Node: agentcontrol.AgentNode{Kind: kind, ID: uint32(id)}.String(), Kind: kind, ID: id, Name: name, // #nosec G115 -- node ids are uint32 on every agent channel.
 			Enabled: enabled, Certificate: newestCertificate[key], LastCertificate: latestCertificate[key],
-			Transports: seen[key], Session: liveSessions[key],
+			Transports: seen[key], Session: liveSessions[key], CertificateLifetimeDays: agentpki.DefaultCertificateDays,
+		}
+		if days != 0 {
+			node.CertificateLifetimeDays = days
 		}
 		if node.Transports == nil {
 			node.Transports = []TransportSeen{}
@@ -418,10 +427,10 @@ func Build(ctx context.Context, db *gorm.DB, options Options) (Inventory, error)
 		if proxy.ServerVersion != nil {
 			version = *proxy.ServerVersion
 		}
-		add(agentcontrol.NodeKindProxy, proxy.ID, proxy.Name, proxy.Status != model.NodeStatusDisabled, version)
+		add(agentcontrol.NodeKindProxy, proxy.ID, proxy.Name, proxy.Status != model.NodeStatusDisabled, version, proxy.AgentCertLifetimeDays)
 	}
 	for _, forward := range forwards {
-		add(agentcontrol.NodeKindForward, forward.ID, forward.Name, forward.Enabled, "")
+		add(agentcontrol.NodeKindForward, forward.ID, forward.Name, forward.Enabled, "", forward.AgentCertLifetimeDays)
 	}
 	for _, node := range inventory.Nodes {
 		inventory.Summary.Total++

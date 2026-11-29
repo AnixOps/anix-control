@@ -43,7 +43,17 @@ import (
 const (
 	// DefaultCertificateLifetime is the lifetime of agent certificates
 	// (decision D9): nodes can be offline longer than modules.
-	DefaultCertificateLifetime = 7 * 24 * time.Hour
+	DefaultCertificateLifetime = DefaultCertificateDays * 24 * time.Hour
+	// DefaultCertificateDays is DefaultCertificateLifetime in days.
+	DefaultCertificateDays = 7
+	// MinCertificateDays and MaxCertificateDays bound the per-node
+	// certificate lifetime an administrator may set (SetCertificateDays), for
+	// nodes expected to be offline for long periods.
+	MinCertificateDays = DefaultCertificateDays
+	MaxCertificateDays = 90
+	// MaxCertificateLifetime is the longest an Agent certificate lives; the
+	// trust bundle retention is sized by it.
+	MaxCertificateLifetime = MaxCertificateDays * 24 * time.Hour
 	// ExpiredRenewalGrace is how long after its end an unrevoked agent
 	// certificate may still renew itself: a node offline for longer than
 	// the certificate lifetime comes back without a new credential.
@@ -92,6 +102,7 @@ type Options struct {
 	DB        *gorm.DB
 	Authority *modulepki.Authority
 	// Lifetime of issued certificates; DefaultCertificateLifetime when zero.
+	// A node with its own lifetime (SetCertificateDays) overrides it.
 	Lifetime time.Duration
 	// RevocationCacheTTL defaults to RevocationCacheTTL and may not exceed it.
 	RevocationCacheTTL time.Duration
@@ -185,13 +196,14 @@ func LinkAuthorityFromConfig(cfg *config.Config, db *gorm.DB) (*LinkAuthority, e
 // Cluster returns the cluster named in every agent SPIFFE ID.
 func (s *Service) Cluster() string { return s.cluster }
 
-// Lifetime returns the lifetime of issued certificates.
+// Lifetime returns the default lifetime of issued certificates.
 func (s *Service) Lifetime() time.Duration { return s.lifetime }
 
 // TrustBundle returns every CA that may have signed an agent certificate
-// that is valid or still renewable (ExpiredRenewalGrace).
+// that is valid or still renewable (ExpiredRenewalGrace), whatever lifetime
+// its node was given.
 func (s *Service) TrustBundle(ctx context.Context) ([]*x509.Certificate, error) {
-	return s.authority.TrustBundleRetaining(ctx, s.lifetime+ExpiredRenewalGrace)
+	return s.authority.TrustBundleRetaining(ctx, max(s.lifetime, MaxCertificateLifetime)+ExpiredRenewalGrace)
 }
 
 // Roots returns TrustBundle as a pool, reloaded at most every minute; a

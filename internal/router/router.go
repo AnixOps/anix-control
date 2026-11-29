@@ -583,6 +583,7 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		// a network call (any administrator).
 		v4.GET("/kernel/agents/install-readiness", agentInstall.Readiness)
 		v4.POST("/kernel/agents/rotate-credentials", agents.RotateCredentials)
+		v4.PUT("/kernel/agents/certificate-lifetime", agents.SetCertificateLifetime)
 		v4.GET("/kernel/agents/transports", handler.NewAgentTransportsHandler().List)
 		// Node groups (5.0 node onboarding): a group's join token makes any
 		// machine that runs its install command a node of the group. The

@@ -43,6 +43,11 @@ type Node struct {
 	Approval           string `gorm:"size:16;not null;default:'approved'" json:"-"`
 	LastPublicAddress  string `gorm:"size:64" json:"-"`
 
+	// AgentCertLifetimeDays is the lifetime of the Agent's mTLS certificate an
+	// administrator chose for this node (agentpki.SetCertificateDays); 0 is the
+	// default. It stays out of the /api/v2 answers.
+	AgentCertLifetimeDays int `gorm:"not null;default:0" json:"-"`
+
 	// 月流量限额 (仅本节点自身, 不含子节点单独限额; 子节点流量会同时累加到父节点)
 	MonthlyLimit    *int64 `json:"monthly_limit"`                      // 月流量限额(字节), nil=不限
 	MonthlyUpload   int64  `gorm:"default:0" json:"monthly_upload"`    // 本月已用上传流量

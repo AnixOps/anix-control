@@ -310,7 +310,7 @@ type SignedLeaf struct {
 // Leaf lifetimes SignLeaf accepts.
 const (
 	MinLeafLifetime = 10 * time.Minute
-	MaxLeafLifetime = 30 * 24 * time.Hour
+	MaxLeafLifetime = 90 * 24 * time.Hour
 )
 
 // SignLeaf issues, inside tx, a certificate whose only identity is the URI

@@ -5,6 +5,8 @@
         <UiGroupedListRow :label="t('admin.nodes.credentials.nodeId')" :value="String(node.id)" />
       </UiGroupedList>
 
+      <NodeCertificateLifetime :node-id="node.id" />
+
       <UiGroupedList :title="t('admin.nodes.rotate.title')" :footer="t('admin.nodes.rotate.footer')">
         <UiGroupedListRow
           :label="t('admin.nodes.rotate.row')"
@@ -32,6 +34,7 @@ import UiGroupedList from '@/ui/UiGroupedList.vue'
 import UiGroupedListRow from '@/ui/UiGroupedListRow.vue'
 import UiSection from '@/ui/UiSection.vue'
 import { useAppI18n } from '@/composables/useAppI18n'
+import NodeCertificateLifetime from './NodeCertificateLifetime.vue'
 import NodeRotateCredentials from './NodeRotateCredentials.vue'
 import { NODE_STATUS } from './nodeData'
 

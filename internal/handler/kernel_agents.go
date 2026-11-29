@@ -213,6 +213,47 @@ func (h *AgentPKIHandler) RotateCredentials(c *gin.Context) {
 	})
 }
 
+type setAgentCertificateLifetimeRequest struct {
+	// Node is "proxy-<id>" or "forward-<id>".
+	Node string `json:"node" binding:"required"`
+	// Days is the lifetime of the node's Agent certificates, 7 to 90.
+	Days int `json:"days" binding:"required"`
+}
+
+// SetCertificateLifetime gives a node's Agent certificates a longer
+// lifetime (7 to 90 days) for machines that are expected to be offline for
+// long periods. Any administrator; it takes effect at the node's next
+// enrollment or renewal and is audited as agent_certificate_lifetime_set
+// (written by agentpki). Forward link certificates keep their lifetime.
+func (h *AgentPKIHandler) SetCertificateLifetime(c *gin.Context) {
+	var request setAgentCertificateLifetimeRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	node, err := agentcontrol.ParseAgentNode(request.Node)
+	if err != nil {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "node must be proxy-<id> or forward-<id>")
+		return
+	}
+	if request.Days < agentpki.MinCertificateDays || request.Days > agentpki.MaxCertificateDays {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "days must be between 7 and 90")
+		return
+	}
+	err = agentpki.SetCertificateDays(c.Request.Context(), h.database(), agentpki.LifetimeRequest{
+		Node: node, Days: request.Days, CreatedBy: kernelActorID(c), Actor: c.GetString("email"), IP: c.ClientIP(),
+	})
+	switch {
+	case errors.Is(err, agentpki.ErrInvalidNode):
+		kernelError(c, http.StatusNotFound, "node_not_found", "the node does not exist")
+		return
+	case err != nil:
+		kernelDBError(c, err)
+		return
+	}
+	kernelData(c, http.StatusOK, gin.H{"node": node.String(), "days": request.Days})
+}
+
 func (h *AgentPKIHandler) database() *gorm.DB {
 	if h.db != nil {
 		return h.db()

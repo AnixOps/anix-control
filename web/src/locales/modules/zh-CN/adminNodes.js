@@ -353,6 +353,16 @@ export default {
       failed: '无法轮换凭据：{message}'
     }
   },
+  certLifetime: {
+    title: '证书有效期',
+    notAfter: '当前证书到期时间',
+    label: '证书有效期（天）',
+    unit: '天',
+    help: '适用于长期离线的节点；下次续期起生效。',
+    save: '保存',
+    saved: '证书有效期已保存。',
+    failed: '无法保存证书有效期：{message}'
+  },
   credentials: {
     title: '凭据',
     description: `${AGENT_NAME} 使用 mTLS 证书连接控制面，节点无 API 密钥。`,

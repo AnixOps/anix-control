@@ -104,3 +104,34 @@ func TestAgentEnrollmentTokenWithoutBuiltinPKI(t *testing.T) {
 	assert.Equal(t, http.StatusConflict, response.Code)
 	assert.Contains(t, response.Body.String(), "agent_pki_disabled")
 }
+
+func TestAgentCertificateLifetimeAdministration(t *testing.T) {
+	_, db, node := agentPKITestService(t)
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("user_id", uint(7))
+		c.Set("email", "admin@example.com")
+	})
+	router.PUT("/certificate-lifetime", (&AgentPKIHandler{db: func() *gorm.DB { return db }}).SetCertificateLifetime)
+	nodeName := "proxy-" + strconv.FormatUint(uint64(node.ID), 10)
+
+	for body, code := range map[string]int{
+		`{"node":"` + nodeName + `","days":90}`: http.StatusOK,
+		`{"node":"` + nodeName + `","days":7}`:  http.StatusOK,
+		`{"node":"` + nodeName + `","days":91}`: http.StatusBadRequest,
+		`{"node":"` + nodeName + `","days":6}`:  http.StatusBadRequest,
+		`{"node":"` + nodeName + `"}`:           http.StatusBadRequest,
+		`{"node":"module-1","days":30}`:         http.StatusBadRequest,
+		`{"node":"proxy-4242","days":30}`:       http.StatusNotFound,
+	} {
+		assert.Equal(t, code, serveModuleRequest(router, http.MethodPut, "/certificate-lifetime", body).Code, body)
+	}
+	assert.Equal(t, http.StatusOK, serveModuleRequest(router, http.MethodPut, "/certificate-lifetime", `{"node":"`+nodeName+`","days":45}`).Code)
+	var stored model.Node
+	require.NoError(t, db.First(&stored, node.ID).Error)
+	assert.Equal(t, 45, stored.AgentCertLifetimeDays)
+	var audit model.OperationLog
+	require.NoError(t, db.Where("action = ? AND content LIKE ?", agentpki.AuditActionCertificateLifetimeSet, `%"days":45%`).First(&audit).Error)
+	assert.Equal(t, "admin@example.com", audit.Username)
+}
