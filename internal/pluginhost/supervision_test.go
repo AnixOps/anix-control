@@ -139,16 +139,23 @@ func TestManagerStopEndsTheHostCleanly(t *testing.T) {
 
 func TestShutdownCancelsPendingRestart(t *testing.T) {
 	manager, _ := newSupervisedTestManager(t)
-	manager.restartBaseDelay = 150 * time.Millisecond
+	// The timer never fires during the test; the pending restart is fired by
+	// hand after the shutdown (see TestLifecycleOperationsCancelPendingRestart).
+	manager.restartBaseDelay = time.Hour
+	manager.restartMaxDelay = time.Hour
 	ref := writeVerifiedArtifactRef(t, "knowledge", "4.0.0")
 	require.NoError(t, manager.Start(context.Background(), ref, 7))
 	host := currentTestHost(manager, ref.PackageID)
 
 	crashTestHost(t, host)
 	waitForTestHostState(t, manager, ref.PackageID, HostStateRestarting)
+	manager.mu.Lock()
+	token := host.recoveryToken
+	manager.mu.Unlock()
+	require.NotZero(t, token, "a restart is pending")
 	require.NoError(t, manager.Shutdown(context.Background()))
 
-	time.Sleep(3 * manager.restartBaseDelay)
+	manager.recoverHost(host, token)
 	stats := hostStatsFor(t, manager, ref.PackageID)
 	require.Zero(t, stats.Restarts)
 	require.EqualValues(t, 1, stats.Starts)
@@ -201,7 +208,11 @@ func TestLifecycleOperationsCancelPendingRestart(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			manager, _ := newSupervisedTestManager(t)
-			manager.restartBaseDelay = 300 * time.Millisecond
+			// The timer never fires during the test: the pending restart is
+			// fired by hand below, after the operation, so a slow runner
+			// cannot let it win the race against the operation.
+			manager.restartBaseDelay = time.Hour
+			manager.restartMaxDelay = time.Hour
 			ref := writeVerifiedArtifactRef(t, "knowledge", "4.0.0")
 			next := writeVerifiedArtifactRef(t, "knowledge", "4.1.0")
 			require.NoError(t, manager.Start(context.Background(), ref, 7))
@@ -209,9 +220,15 @@ func TestLifecycleOperationsCancelPendingRestart(t *testing.T) {
 
 			crashTestHost(t, host)
 			waitForTestHostState(t, manager, ref.PackageID, HostStateRestarting)
+			manager.mu.Lock()
+			token := host.recoveryToken
+			manager.mu.Unlock()
+			require.NotZero(t, token, "a restart is pending")
 			test.operate(t, manager, ref, next)
 
-			time.Sleep(3 * manager.restartBaseDelay)
+			// The pending restart fires after the operation: it must find
+			// itself cancelled and restart nothing.
+			manager.recoverHost(host, token)
 			require.Zero(t, hostStatsFor(t, manager, ref.PackageID).Restarts)
 			test.check(t, manager, ref)
 		})
