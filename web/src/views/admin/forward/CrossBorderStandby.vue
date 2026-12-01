@@ -6,7 +6,7 @@
       <template #actions>
         <UiButton :variant="links.length ? 'secondary' : 'primary'" :icon="Wrench" data-testid="standby-prepare" @click="openSheet">{{ t('standby.page.prepare') }}</UiButton>
         <UiButton v-if="links.length" variant="primary" :icon="Undo2" data-testid="standby-all-off" @click="switchTo(null, 'off')">{{ t('standby.page.allOff') }}</UiButton>
-        <UiMenu v-if="links.length" :label="t('standby.page.title')" :items="bulkSwitchItems" data-testid="standby-bulk-menu" />
+        <UiMenu v-if="links.length" :label="t('standby.page.bulkSwitch')" :items="bulkSwitchItems" data-testid="standby-bulk-menu" />
       </template>
     </UiPageHeader>
 
