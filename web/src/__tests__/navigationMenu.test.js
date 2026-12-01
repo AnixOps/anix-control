@@ -129,7 +129,7 @@ describe('navigation/menu.js: palette entries', () => {
     expect(paths).not.toContain('/admin/orders')
     // The flux-clone pages and their wizard were removed in v4.2 (F5d);
     // without the forward package only 分流 and 反向代理 (kernel APIs) are left.
-    expect(paths.filter(path => path.startsWith('/admin/forward'))).toEqual(['/admin/forward/egress', '/admin/forward/standby', '/admin/forward/reverse-proxies', '/admin/forward/mesh'])
+    expect(paths.filter(path => path.startsWith('/admin/forward'))).toEqual(['/admin/forward/egress', '/admin/forward/standby', '/admin/forward/reverse-proxies'])
     expect(actions.map(action => action.id)).toEqual(['join-node', 'add-user', 'upgrade-nodes'])
     expect(actions.find(action => action.id === 'join-node').to).toEqual({ path: '/admin/nodes', query: { join: '1' } })
   })
@@ -236,6 +236,10 @@ describe('forwarding area capability', () => {
     const sectionIds = groups => paletteEntries({ t, groups }).pages.map(page => page.id)
     expect(sectionIds(without)).toContain('forward-egress')
     expect(sectionIds(without)).not.toContain('forward-routes')
+    // 组网 is listed only while the panel offers the mesh.
+    expect(sectionIds(without)).not.toContain('forward-mesh')
+    const withMesh = buildAdminMenu({ t, editionAllows: () => true, hasCapability: name => name === 'mesh' })
+    expect(sectionIds(withMesh)).toContain('forward-mesh')
     expect(sectionIds(withV4)).toEqual(expect.arrayContaining(['forward-overview', 'forward-routes', 'forward-dns', 'forward-egress']))
     expect(paletteEntries({ t, groups: without }).actions.map(action => action.id)).not.toContain('forward-route')
     expect(paletteEntries({ t, groups: withV4 }).actions.map(action => action.id)).toContain('forward-route')
