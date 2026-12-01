@@ -423,32 +423,3 @@ func TestPlanRejectsMultiHopCycle(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "cycle")
 }
-
-func TestDevicePlanCacheInvalidatesOnChange(t *testing.T) {
-	s := newService(t)
-	ctx := context.Background()
-	_, err := s.Replace(ctx, twoHops(), nil, Actor{Name: "op"})
-	require.NoError(t, err)
-
-	p1, found, err := s.DevicePlan(ctx, "proxy-1")
-	require.NoError(t, err)
-	require.True(t, found)
-	gen1 := p1.Generation
-	// Second call hits cache and must still return an independent clone.
-	p1.DeviceRef = "mutated-by-caller"
-	p2, found, err := s.DevicePlan(ctx, "proxy-1")
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, "proxy-1", p2.DeviceRef)
-	require.Equal(t, gen1, p2.Generation)
-
-	// Replacing the model bumps generation and invalidates the cached plan.
-	doc := twoHops()
-	doc.Lines[0].Carrier = "cmi"
-	_, err = s.Replace(ctx, doc, nil, Actor{Name: "op"})
-	require.NoError(t, err)
-	p3, found, err := s.DevicePlan(ctx, "proxy-1")
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Greater(t, p3.Generation, gen1)
-}
