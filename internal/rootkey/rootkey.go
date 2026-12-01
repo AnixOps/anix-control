@@ -35,6 +35,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -69,6 +70,16 @@ const (
 	// LabelACMECache derives the key that seals the ACME cache entries
 	// holding a private key (internal/panelcert).
 	LabelACMECache = "anixops acme cache v1"
+	// LabelMeshLegacySecret derives the key that seals the legacy mesh
+	// network secrets (internal/meshregion).
+	LabelMeshLegacySecret = "anixops mesh legacy secret v1" // #nosec G101 -- an HKDF label, not a credential.
+	// LabelMeshRegionSecret derives the key that seals the network keys of
+	// the mesh regions (internal/meshsecret).
+	LabelMeshRegionSecret = "anixops mesh region secret v1" // #nosec G101 -- an HKDF label, not a credential.
+	// LabelMeshOrphanSecret derives the key that seals the plaintext network
+	// key of a stored desired configuration that names a network no longer
+	// there (migration 0061). Such a value is only held, never delivered.
+	LabelMeshOrphanSecret = "anixops mesh orphan secret v1" // #nosec G101 -- an HKDF label, not a credential.
 	// LabelLicenseCA derives the Ed25519 seed of the license CA that signs
 	// device licenses (internal/entitlement): the ANX nodes trust its public
 	// key as license_ca.
@@ -77,6 +88,13 @@ const (
 	// fingerprint (Key.Fingerprint): a backup manifest names its root key
 	// without a digest of the key itself.
 	LabelFingerprint = "anixops root key fingerprint v1"
+	// LabelKEKID derives the bytes whose first 8 are the key's version
+	// identifier (Key.KEKID): sealed values name the root key they were
+	// sealed under without revealing anything about it.
+	LabelKEKID = "anixops kek id v1"
+	// LabelConfigHashMAC derives the key of the MAC under which the
+	// configuration hashes an Agent reports are stored (Key.ConfigHashMAC).
+	LabelConfigHashMAC = "anixops config hash mac v1"
 )
 
 const (
@@ -147,6 +165,32 @@ func (k Key) DerivedIdentityKEK() string {
 func (k Key) Fingerprint() string {
 	sum := sha256.Sum256(k.Derive(LabelFingerprint))
 	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// KEKID is the key-version identifier sealed values carry (internal/meshsecret,
+// "v1:<kek_id>:..."): the first 8 bytes of the LabelKEKID derivation, in hex
+// (16 characters). It tells a value sealed under another root key from a
+// corrupt one, and reveals nothing about the key.
+func (k Key) KEKID() string {
+	return hex.EncodeToString(k.Derive(LabelKEKID)[:8])
+}
+
+// ConfigHashPrefix starts a stored configuration hash (ConfigHashMAC).
+const ConfigHashPrefix = "h1:"
+
+// ConfigHashMAC is the form in which a configuration hash an Agent reported
+// is stored: "h1:" and the hex HMAC-SHA256 of reported under the key derived
+// with LabelConfigHashMAC (67 characters). The reported hash is the SHA-256
+// of a document that may hold a network key; stored raw it would let a
+// reader of the database guess a weak key offline. Equal inputs give equal
+// outputs under one root key, so a stored hash is compared with the MAC of
+// the freshly computed hash.
+func (k Key) ConfigHashMAC(reported string) string {
+	derived := k.Derive(LabelConfigHashMAC)
+	defer clear(derived) // best effort: Go strings and the runtime may keep copies
+	mac := hmac.New(sha256.New, derived)
+	mac.Write([]byte(reported))
+	return ConfigHashPrefix + hex.EncodeToString(mac.Sum(nil))
 }
 
 // Generate returns a new random root key.

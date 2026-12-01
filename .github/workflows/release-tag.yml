@@ -64,6 +64,9 @@ jobs:
             [[ "${status}" == "404" ]] || { echo "${TAG} has a release (HTTP ${status}); it cannot move"; exit 1; }
             echo "${TAG} exists without a release; deleting it before tagging ${COMMIT}"
             git push origin ":refs/tags/${TAG}"
+            # The checkout fetched the old tag too; drop it so the new one can
+            # be created here.
+            git tag -d "${TAG}"
           fi
           git checkout --detach "${COMMIT}"
           python3 config/scripts/check_release_version.py --tag "${TAG}"

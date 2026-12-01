@@ -318,7 +318,11 @@ func (s *Service) issue(ctx context.Context, tx *gorm.DB, node agentcontrol.Agen
 	if err != nil {
 		return Issued{}, err
 	}
-	leaf, err := s.authority.SignLeaf(ctx, tx, identity.URL(), s.lifetime, csrDER)
+	lifetime, err := s.nodeLifetime(tx, node)
+	if err != nil {
+		return Issued{}, err
+	}
+	leaf, err := s.authority.SignLeaf(ctx, tx, identity.URL(), lifetime, csrDER)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -329,6 +333,27 @@ func (s *Service) issue(ctx context.Context, tx *gorm.DB, node agentcontrol.Agen
 		return Issued{}, err
 	}
 	return Issued{SignedLeaf: leaf, Identity: identity, EnrollmentID: enrollmentID}, nil
+}
+
+// nodeLifetime is the lifetime of node's certificates: the days an
+// administrator set for it, else the service default.
+func (s *Service) nodeLifetime(tx *gorm.DB, node agentcontrol.AgentNode) (time.Duration, error) {
+	var days int
+	if err := tx.Model(nodeModel(node)).Where("id = ?", node.ID).Select("agent_cert_lifetime_days").Scan(&days).Error; err != nil {
+		return 0, err
+	}
+	if days == 0 {
+		return s.lifetime, nil
+	}
+	return time.Duration(days) * 24 * time.Hour, nil
+}
+
+// nodeModel is the table row type of node's kind.
+func nodeModel(node agentcontrol.AgentNode) any {
+	if node.Kind == agentcontrol.NodeKindForward {
+		return &model.ForwardNode{}
+	}
+	return &model.Node{}
 }
 
 type auditEntry struct {

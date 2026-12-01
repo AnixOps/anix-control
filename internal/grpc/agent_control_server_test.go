@@ -187,8 +187,7 @@ func TestAgentControlStreamDispatchAckObservedAndHeartbeat(t *testing.T) {
 	require.NotNil(t, helloAck)
 	require.NotEmpty(t, helloAck.SessionId)
 
-	snapshot, connected := environment.manager.Connection(uint32(environment.node.ID))
-	require.True(t, connected)
+	snapshot := requireRegisteredConnection(t, environment.manager, uint32(environment.node.ID))
 	assert.Equal(t, "test-agent-v1", snapshot.AgentVersion)
 	assert.Contains(t, snapshot.Capabilities, "agent.ping")
 

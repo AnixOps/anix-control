@@ -58,6 +58,11 @@ func (h *DestinationStatsHandler) summarize(c *gin.Context, userID, nodeID uint)
 	if !ok {
 		return
 	}
+	transport := c.Query("transport")
+	if transport != "" && transport != destinationstats.TransportTCP && transport != destinationstats.TransportUDP {
+		kernelError(c, http.StatusBadRequest, "invalid_request", "transport must be tcp or udp")
+		return
+	}
 	db := h.db()
 	if db == nil {
 		kernelError(c, http.StatusServiceUnavailable, "database_unavailable", "database is not initialized")
@@ -70,7 +75,7 @@ func (h *DestinationStatsHandler) summarize(c *gin.Context, userID, nodeID uint)
 		return
 	}
 	query := destinationstats.LastHours(hours, h.now())
-	query.UserID, query.NodeID, query.Limit = userID, nodeID, limit
+	query.UserID, query.NodeID, query.Transport, query.Limit = userID, nodeID, transport, limit
 	summary, err := destinationstats.Summarize(db, query)
 	if err != nil {
 		kernelDBError(c, err)
@@ -82,13 +87,14 @@ func (h *DestinationStatsHandler) summarize(c *gin.Context, userID, nodeID uint)
 
 // AdminSummary godoc
 // @Summary 访问统计 (按目标域名与流量类型)
-// @Description 最近 hours 小时 (默认 24, 最多 4320) 各目标域名与流量类型 (视频、音乐、通讯、社交、游戏、AI、下载、网站、未知) 的上下行字节与连接数, 来自节点 Agent 的 destinations.v1 上报, 按 UTC 小时汇总。user_id、node_id 为 0 或省略时统计全部用户或节点。domains 按字节从大到小, 最多 limit 个 (默认 50, 最多 500), domain_count 为总数; 空域名是超出 Agent 每窗口上限的其余流量。类型按当前规则判定。settings 为统计开关与保留天数。字节为原始字节, 不乘节点倍率。
+// @Description 最近 hours 小时 (默认 24, 最多 4320) 各目标域名与流量类型 (视频、音乐、通讯、社交、游戏、AI、下载、系统与软件更新、云存储、开发、办公、购物与支付、广告与统计、网络服务、网站、未知) 的上下行字节与连接数, 来自节点 Agent 的 destinations.v1 上报, 按 UTC 小时汇总。user_id、node_id 为 0 或省略时统计全部用户或节点。domains 按字节从大到小, 最多 limit 个 (默认 50, 最多 500), domain_count 为总数; 空域名是超出 Agent 每窗口上限的其余流量。类型按当前规则判定。transport 为 tcp 或 udp 时只统计该传输协议 (内核上报的 quic、udp 流量为 UDP, 其余为 TCP); 响应的 transports 按 TCP、UDP 给出本次查询全部流量的拆分 (不受 transport 过滤), 每个域名的 transports 为其流量用到的传输协议。settings 为统计开关与保留天数。字节为原始字节, 不乘节点倍率。
 // @Tags 管理端-流量
 // @Produce json
 // @Security BearerAuth
 // @Param hours query int false "小时数, 1 到 4320"
 // @Param user_id query int false "用户 ID"
 // @Param node_id query int false "节点 ID"
+// @Param transport query string false "传输协议, tcp 或 udp; 省略为全部"
 // @Param limit query int false "域名条数, 1 到 500"
 // @Success 200 {object} map[string]any
 // @Failure 400 {object} map[string]any
@@ -112,6 +118,7 @@ func (h *DestinationStatsHandler) AdminSummary(c *gin.Context) {
 // @Produce json
 // @Security BearerAuth
 // @Param hours query int false "小时数, 1 到 4320"
+// @Param transport query string false "传输协议, tcp 或 udp; 省略为全部"
 // @Param limit query int false "域名条数, 1 到 500"
 // @Success 200 {object} map[string]any
 // @Failure 400 {object} map[string]any

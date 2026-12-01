@@ -27,7 +27,9 @@ import (
 //     missed.
 //   - Status. A PackageReport with plugin_id "mesh" and kind "mesh.status"
 //     is accepted only on a session that negotiated mesh.v1, at version
-//     v1, and recorded by meshregion.RecordStatus, from a node in a region.
+//     v1, and recorded by meshregion.RecordStatus. A node in no region and
+//     not waiting for one may report with no networks: only its platform
+//     and features are kept, with no log line; with networks it is refused.
 //   - Region requests. A PackageReport with plugin_id "mesh" and kind
 //     "mesh.region_request" (v1, same session rule) is the node's own
 //     request for another region, recorded as a pending region change for

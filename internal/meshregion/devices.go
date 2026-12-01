@@ -302,7 +302,15 @@ func UpdateDevice(ctx context.Context, db *gorm.DB, id uint, input DeviceInput, 
 
 // DeleteDevice removes a device; its pending region changes are rejected.
 func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) error {
-	return change(ctx, db, func(tx *gorm.DB) error {
+	_, err := DeleteDeviceWithPaths(ctx, db, id, now)
+	return err
+}
+
+// DeleteDeviceWithPaths is DeleteDevice that answers how many custom paths
+// naming the device it deleted, as the transaction deleted them.
+func DeleteDeviceWithPaths(ctx context.Context, db *gorm.DB, id uint, now time.Time) (int, error) {
+	paths := 0
+	err := change(ctx, db, func(tx *gorm.DB) error {
 		var row model.MeshDevice
 		if err := findDevice(tx, id, &row); err != nil {
 			return err
@@ -322,9 +330,11 @@ func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) erro
 		if err := tx.Where("node_ref = ?", DeviceRef(id)).Delete(&model.MeshStatus{}).Error; err != nil {
 			return err
 		}
-		if err := deleteMemberPaths(tx, deviceEntry(id)); err != nil {
+		deleted, err := deleteMemberPaths(tx, deviceEntry(id))
+		if err != nil {
 			return err
 		}
+		paths = deleted
 		// A full node's credential stays as its record, without the device.
 		// Its pending subnet request goes with the device.
 		if err := tx.Model(&model.MeshFullNode{}).Where("device_id = ?", id).Updates(map[string]any{"device_id": nil, "requested_subnets": nil, "requested_at": nil, "updated_at": now}).Error; err != nil {
@@ -332,6 +342,7 @@ func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) erro
 		}
 		return tx.Delete(&row).Error
 	})
+	return paths, err
 }
 
 // Devices answers the devices of region regionID, or of every region for

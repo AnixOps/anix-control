@@ -26,33 +26,35 @@ are the enforcing copy.
 | Dismiss stale approvals / require Code Owner review | off (`CODEOWNERS` only requests review) |
 | Allowed merge method | squash |
 | Require status checks to pass | on |
+| Require merge queue | on (squash; checks are required on both the PR and the queue) |
 | Block force pushes | on |
 | Restrict deletions | on |
 
 ## Required Status Checks
 
-These are job names from `.github/workflows/ci.yml` and must match exactly:
+One job name from `.github/workflows/ci.yml` must match exactly:
 
-- `Go Quality Gates`
-- `Go Lint Gate`
-- `Backend Tests`
-- `Frontend Build`: passes when `Frontend Checks` (audit, lint, unit tests,
-  live Control gate, build, bundle budget) and every `Frontend E2E (n/3)`
-  shard passed; the shards are skipped on PRs that leave `web/` alone
-- `Documentation Sync Check`
-- `Release Workflow Policy Check`
-- `Frontend Visual Regression` (required since 2026-10-03, after 26 green runs; owner decision H9)
+- `CI summary`: reports on `pull_request` and `merge_group` runs and fails when
+  any job it needs (every test and check job, such as Go Quality Gates, Go
+  Lint Gate, Backend Tests, Frontend Build, Documentation Sync Check, Release
+  Workflow Policy Check, Frontend Visual Regression) failed or was cancelled.
+  Skipped jobs count as passed, so a PR runs the fast lane and the merge
+  queue the full lane.
+
+Merge queue: merge with "Merge when ready" (or auto-merge); GitHub then builds
+the temporary merge commit and `ci.yml` runs the full lane on it
+(`merge_group`, `checks_requested`). A push to `main` does not run `ci.yml`
+again; the nightly schedule runs the full lane on `main`. `edge-image.yml`
+publishes the `:edge` image on each push to `main`.
 
 Deliberately not required:
 
-- `Go Security Scans`: `govulncheck` reads a vulnerability database that
-  changes daily, so a new advisory could block unrelated PRs. It still runs on
-  every push and PR and must be triaged when it fails.
-- The remaining `ci.yml` jobs (race detector, integration-style gates, package
-  release contracts, Docker smoke, and so on) run on every PR and should be
-  green before merge, but are not merge-blocking.
+- `Go Security Scans` is a `CI summary` input, but `govulncheck` reads a
+  vulnerability database that changes daily, so triage a new advisory quickly:
+  it blocks the queue while it fails.
+- The race detector runs only in the nightly and manual runs.
 
-If a required job is renamed in `ci.yml`, update the ruleset and this file in
+If `CI summary` is renamed in `ci.yml`, update the ruleset and this file in
 the same PR.
 
 ## Bypass
@@ -76,8 +78,9 @@ with the same rules as `main`:
   deletions
 - Bypass: repository administrators, mode "pull requests only"
 
-`ci.yml` runs on pull requests to and pushes on `release/**`, so the required
-checks report there as on `main`. A release branch is cut only with the
+`ci.yml` runs on pull requests to and pushes on `release/**`, so `CI summary`
+reports there as on `main`. Enable the merge queue on that ruleset too, or the
+pushes on `release/**` remain the only full-lane evidence. A release branch is cut only with the
 owner's approval. Create the branch before the ruleset, or set "Do not enforce
 on create" on its status check rule, so that the first push is not refused for
 missing checks.
@@ -88,4 +91,5 @@ missing checks.
    maintenance line).
 2. Open a PR against that branch; include the documentation update required
    by `config/scripts/check_docs_updated.sh` in the same PR.
-3. Wait for the required checks, then squash-merge.
+3. Wait for the fast lane, then use "Merge when ready" (or auto-merge): the
+   PR enters the merge queue, which runs the full lane and squash-merges.

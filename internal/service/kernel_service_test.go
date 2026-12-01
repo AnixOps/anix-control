@@ -1103,7 +1103,7 @@ func TestAdminCapabilitiesNeedTheEnabledRouteAndItsPermission(t *testing.T) {
 
 	capabilities, err := AdminCapabilities(db, 7, true)
 	require.NoError(t, err)
-	require.Empty(t, capabilities, "no installation")
+	require.Equal(t, []string{"mesh"}, capabilities, "no installation: only the stable mesh")
 
 	installation := model.PluginInstallation{
 		PluginID: manifest.ID, Target: "control", DesiredVersion: manifest.Version,
@@ -1112,7 +1112,7 @@ func TestAdminCapabilitiesNeedTheEnabledRouteAndItsPermission(t *testing.T) {
 	require.NoError(t, db.Create(&installation).Error)
 	capabilities, err = AdminCapabilities(db, 7, true)
 	require.NoError(t, err)
-	require.Equal(t, []string{"forward.v4"}, capabilities)
+	require.Equal(t, []string{"forward.v4", "mesh"}, capabilities)
 
 	// An administrator restricted to the package's view permission does not
 	// get the API capability.
@@ -1125,10 +1125,10 @@ func TestAdminCapabilitiesNeedTheEnabledRouteAndItsPermission(t *testing.T) {
 	require.NoError(t, db.Create(&model.AccessGroupUser{GroupID: group.ID, UserID: 7}).Error)
 	capabilities, err = AdminCapabilities(db, 7, true)
 	require.NoError(t, err)
-	require.Empty(t, capabilities)
+	require.Equal(t, []string{"mesh"}, capabilities)
 
 	require.NoError(t, db.Model(&installation).Update("enabled", false).Error)
 	capabilities, err = AdminCapabilities(db, 8, true)
 	require.NoError(t, err)
-	require.Empty(t, capabilities, "disabled installation")
+	require.Equal(t, []string{"mesh"}, capabilities, "disabled installation")
 }

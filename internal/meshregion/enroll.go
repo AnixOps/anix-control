@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -431,6 +432,13 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 				return ErrUnauthorized
 			}
 		}
+		// The configuration the device is to get cannot be built while its
+		// region's key does not open: the whole enrollment rolls back, so
+		// the credential is not used up and the device enrolls again,
+		// with the same credential, once the key opens.
+		if err := enrollHeld(tx, device, request.Features); err != nil {
+			return err
+		}
 		row := model.MeshDeviceToken{DeviceID: device.ID, TokenHash: hashToken(token), LastSeenAt: &now, CreatedAt: now}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "device_id"}},
@@ -442,6 +450,34 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 	}
 	config, err := DeviceConfig(ctx, db, device, request.Features, now)
 	return Enrolled{DeviceID: device.ID, DeviceToken: token, Config: config}, err
+}
+
+// enrollHeld answers ErrConfigHeld when DeviceConfig would, for the device
+// and the capabilities it names now, because its region's network key does
+// not open. It reads only, and names the region by its code.
+func enrollHeld(tx *gorm.DB, device model.MeshDevice, features []string) error {
+	capabilities, err := deviceFeatures(tx, device.ID)
+	if err != nil {
+		return err
+	}
+	if features != nil {
+		capabilities = featureSet(features)
+	}
+	if !capabilities[FeatureNativeKeys] {
+		return nil
+	}
+	var region model.MeshRegion
+	if err := readRegion(tx, device.RegionID, &region); err != nil {
+		return err
+	}
+	if !region.Enabled {
+		return nil
+	}
+	if _, err := openRegionSecret(region); err != nil {
+		slog.Warn("mesh: a device's enrollment is held, its credential is not used up", "region", region.Code, "device", device.ID, "error", err)
+		return fmt.Errorf("%w: region %q", ErrConfigHeld, region.Code)
+	}
+	return nil
 }
 
 // PreferredFactor is the factor of the preferred region's latency in the
@@ -572,6 +608,10 @@ func RevokeDevice(ctx context.Context, db *gorm.DB, id uint) error {
 // The configuration follows the capabilities of the device's kernel:
 // features, when the request names them (non-nil), or else those of its
 // latest report.
+//
+// A region whose network key cannot be unsealed answers ErrConfigHeld and no
+// configuration (never an empty "networks", which a device reads as "stop
+// this network").
 func DeviceConfig(ctx context.Context, db *gorm.DB, device model.MeshDevice, features []string, now time.Time) (map[string]any, error) {
 	db = db.WithContext(ctx)
 	capabilities, err := deviceFeatures(db, device.ID)
@@ -655,6 +695,14 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	if err := db.Where("region_id = ? AND (home = ? OR boundary = ?)", region.ID, false, true).Order("id ASC").Find(&boundaries).Error; err != nil {
 		return nil, nil, err
 	}
+	peerRefs := make([]string, 0, len(boundaries))
+	for _, peer := range boundaries {
+		peerRefs = append(peerRefs, peer.NodeRef)
+	}
+	ports, err := regionPorts(db, peerRefs)
+	if err != nil {
+		return nil, nil, err
+	}
 	peers := []map[string]any{}
 	for _, peer := range boundaries {
 		info, err := lookupNode(db, peer.NodeRef)
@@ -662,7 +710,7 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 			return nil, nil, err
 		}
 		if info.host != "" {
-			peers = append(peers, map[string]any{"server": info.host, "port": Port, "transport": "tcp"})
+			peers = append(peers, map[string]any{"server": info.host, "port": ports[peer.NodeRef], "transport": "tcp"})
 		}
 	}
 	dns, err := dnsSection(db)
@@ -693,9 +741,20 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	if !capabilities[FeatureNativeKeys] {
 		return map[string]any{"networks": []any{}}, nil, nil
 	}
+	// The device reads its configuration directly, so it gets the key
+	// itself. A region whose key does not open is answered as held
+	// (ErrConfigHeld, HTTP 503 mesh_config_held): never as an empty
+	// "networks", which a device reads as "stop this network", and never as
+	// 401, which a device reads as a refused token. The device treats any
+	// other failure as a failed read and keeps the configuration it has.
+	secret, err := openRegionSecret(region)
+	if err != nil {
+		slog.Warn("mesh: a region network is not delivered, the device's configuration read is answered as held", "region", region.Code, "device", device.ID, "error", err)
+		return nil, nil, fmt.Errorf("%w: region %q", ErrConfigHeld, region.Code)
+	}
 	network := map[string]any{
 		"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-		"secret": region.Secret, "secure_mode": true, "cipher": cipher,
+		"secret": secret, "secure_mode": true, "cipher": networkCipher,
 		"address": fmt.Sprintf("%s/%d", *device.Address, prefix.Bits()), "role": role, "listen": listen,
 		"peers":   peers,
 		"subnets": map[string]any{"accept": []string{}, "advertise": advertise},
@@ -726,6 +785,15 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	case capabilities[FeatureResolverAddress]:
 		network["dns"] = regionDNS(dns, resolvers[region.ID])
 	}
+	// The region's display information, for a kernel that lists
+	// mesh_region_info only: the key is left out otherwise, never null.
+	if capabilities[FeatureRegionInfo] {
+		info, err := regionInfo(db, region, prefix)
+		if err != nil {
+			return nil, nil, err
+		}
+		network["region_info"] = info
+	}
 	return map[string]any{"networks": []map[string]any{network}}, &region, nil
 }
 
@@ -735,14 +803,25 @@ const (
 	FeatureNativeKeys      = "mesh_native_keys"
 	FeatureDNS             = "mesh_dns"
 	FeatureResolverAddress = "mesh_resolver_address"
+	// FeatureRegionInfo: the kernel takes the network's "region_info"
+	// (regioninfo.go); the panel sends it to a managed network of a member
+	// that names the capability, and leaves the key out otherwise.
+	FeatureRegionInfo = "mesh_region_info"
 )
 
 // deviceFeatures answers the capabilities the device's latest report
 // names in "features": none before its first report, or from a report
 // without them.
 func deviceFeatures(db *gorm.DB, deviceID uint) (map[string]bool, error) {
+	return reportedFeaturesOf(db, DeviceRef(deviceID))
+}
+
+// reportedFeaturesOf answers the capabilities the latest report of nodeRef
+// (a node or a device) names in its top-level "features": none before its
+// first report, or from a report without them.
+func reportedFeaturesOf(db *gorm.DB, nodeRef string) (map[string]bool, error) {
 	var rows []model.MeshStatus
-	if err := db.Where("node_ref = ?", DeviceRef(deviceID)).Limit(1).Find(&rows).Error; err != nil {
+	if err := db.Where("node_ref = ?", nodeRef).Limit(1).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	if len(rows) == 0 {
@@ -760,6 +839,50 @@ func reportedFeatures(payload string) map[string]bool {
 		return map[string]bool{}
 	}
 	return featureSet(shape.Features)
+}
+
+// agentOnlyFeatures are the names the Agent puts in the top-level "features"
+// of "mesh.status" for itself, next to the kernel's capabilities (the
+// kernel's GET /v1/status features). They say nothing about the kernel.
+var agentOnlyFeatures = map[string]bool{
+	// FeatureAgentLegacyKeep: the Agent keeps the local legacy networks.
+	FeatureAgentLegacyKeep: true,
+	// FeatureAgentHold: the Agent honours a member "hold" (the mesh member
+	// {"hold": true} keeps the current network state).
+	FeatureAgentHold: true,
+}
+
+// FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
+const FeatureAgentLegacyKeep = "mesh_legacy_keep"
+
+// FeatureAgentHold is the Agent feature "mesh_hold": the Agent honours a
+// mesh member {"hold": true}. The panel sends that form only to a node whose
+// report lists the feature; an older Agent ignores the flag and applies the
+// rest of the snapshot.
+const FeatureAgentHold = "mesh_hold"
+
+// reportedKernelFeatures answers what the report says of the kernel. An
+// Agent that sends "kernel_features" (Agent #224) names the kernel's
+// capabilities there, apart from its own "features"; that array is the
+// set. A report without the key (an older Agent, or a device) gets the
+// older reading: "features" without the Agent-only names.
+//
+// A present but empty "kernel_features" is the same as an unknown set: the
+// Agent sends it when it could not read the kernel status, and callers
+// treat an empty set as "not known" (no unsupported warning), so an
+// unreadable status never shows as a kernel lacking a capability.
+func reportedKernelFeatures(payload string) map[string]bool {
+	var shape struct {
+		KernelFeatures *[]string `json:"kernel_features"`
+	}
+	if json.Unmarshal([]byte(payload), &shape) == nil && shape.KernelFeatures != nil {
+		return featureSet(*shape.KernelFeatures)
+	}
+	features := reportedFeatures(payload)
+	for name := range agentOnlyFeatures {
+		delete(features, name)
+	}
+	return features
 }
 
 // MaxFeatures bounds the capability names taken from one device.

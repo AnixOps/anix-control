@@ -1149,12 +1149,13 @@ ensure_users() {
 }
 
 # identity_status prints the Agent's identity record for NODE as one line of
-# JSON, or nothing.
+# JSON, or nothing. It runs as the Agent's user: the identity store refuses
+# files owned by anyone else, so root would read state "invalid".
 identity_status() {
   local bin
   bin="$(path "${LIB_DIR}/${BIN_NAME}")"
   [[ -x "${bin}" ]] || return 0
-  "${bin}" identity --json --pki-dir "${PKI_DIR}" 2>/dev/null | tr -d '\n\t ' |
+  as_agent "${bin}" identity --json --pki-dir "${PKI_DIR}" 2>/dev/null | tr -d '\n\t ' |
     grep -o "{[^{}]*\"node\":\"${NODE}\"[^{}]*}" | head -n 1 || true
 }
 

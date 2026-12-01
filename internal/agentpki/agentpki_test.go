@@ -273,6 +273,36 @@ func TestRenewAtTwoThirdsOfTheLifetime(t *testing.T) {
 	})
 }
 
+// A node offline past its certificate's end renews with the expired
+// certificate within ExpiredRenewalGrace; later, or once revoked, it cannot.
+func TestExpiredCertificateRenewsWithinTheGrace(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, f *fixture) {
+		issued, err := f.enroll(t, agentpki.Bootstrap{Node: f.proxyNode(), Secret: f.token(t, f.proxyNode(), time.Hour)})
+		require.NoError(t, err)
+		f.clock.Advance(agentpki.DefaultCertificateLifetime + 30*24*time.Hour)
+		chain := [][]byte{issued.CertificateDER}
+		_, _, err = f.pki.VerifyPeer(t.Context(), chain)
+		require.ErrorIs(t, err, agentpki.ErrCertificateExpired, "an expired certificate authenticates nothing but its renewal")
+		_, leaf, err := f.pki.VerifyRenewalPeer(t.Context(), chain)
+		require.NoError(t, err)
+		_, csr := newCSR(t)
+		renewed, err := f.pki.Renew(t.Context(), leaf, csr)
+		require.NoError(t, err)
+		requireNodeCertificate(t, f, renewed, f.proxyNode())
+		assert.Equal(t, issued.EnrollmentID, renewed.EnrollmentID)
+
+		f.clock.Advance(agentpki.ExpiredRenewalGrace)
+		_, _, err = f.pki.VerifyRenewalPeer(t.Context(), chain)
+		require.ErrorIs(t, err, agentpki.ErrCertificateExpired, "past the grace the expired certificate is refused")
+
+		// A revoked certificate does not renew in the grace either.
+		f.clock.Advance(-agentpki.ExpiredRenewalGrace + agentpki.DefaultCertificateLifetime + time.Hour)
+		require.NoError(t, agentpki.RevokeNode(t.Context(), f.db, f.proxyNode(), agentpki.RevokeReasonCredentialsRevoked))
+		_, _, err = f.pki.VerifyRenewalPeer(t.Context(), [][]byte{renewed.CertificateDER})
+		require.ErrorIs(t, err, agentpki.ErrCertificateRevoked)
+	})
+}
+
 func TestRevokedSerialsAreRefusedWithinTheCacheWindow(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, f *fixture) {
 		issued, err := f.enroll(t, agentpki.Bootstrap{Node: f.forwardNode(), Secret: f.token(t, f.forwardNode(), time.Hour)})
@@ -417,8 +447,12 @@ func TestPruneDropsExpiredRecords(t *testing.T) {
 		require.NoError(t, f.pki.Prune(t.Context(), cutoff))
 		require.NoError(t, f.db.Model(&model.AgentCertificate{}).Count(&certificates).Error)
 		require.NoError(t, f.db.Model(&model.AgentEnrollment{}).Count(&enrollments).Error)
-		assert.Equal(t, int64(0), certificates)
+		assert.Equal(t, int64(1), certificates, "an expired certificate stays while it may renew")
 		assert.Equal(t, int64(1), enrollments, "the used enrollment stays; the unused expired credential goes")
+
+		require.NoError(t, f.pki.Prune(t.Context(), cutoff.Add(agentpki.ExpiredRenewalGrace)))
+		require.NoError(t, f.db.Model(&model.AgentCertificate{}).Count(&certificates).Error)
+		assert.Equal(t, int64(0), certificates)
 	})
 }
 

@@ -696,6 +696,17 @@ export default {
     if (scenario === 'editor-preview') {
       await page.getByTestId('forward-preview').getByText(/nodes \+1/).waitFor()
     }
+    // The save button is disabled while the debounced preview runs and enabled
+    // when it finishes. Under reduced motion its opacity and colours fade over
+    // 100 ms, so axe could sample it half way (a flaky color-contrast on
+    // forward-save). Wait for the state a user sees: preview done, button
+    // enabled, fade finished.
+    if (scenario === 'editor-copy-ha' || scenario === 'editor-ha') {
+      await page.waitForFunction(() => document.querySelector('[data-testid="forward-save"]')?.disabled === false)
+      await page.evaluate(() => Promise.all(document.getAnimations()
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity)
+        .map(animation => animation.finished.catch(() => {}))))
+    }
     if (scenario === 'diagnose') {
       await page.getByTestId('forward-diagnosis').getByText(/Some steps failed|有步骤失败/).waitFor()
     }

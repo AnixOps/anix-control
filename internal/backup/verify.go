@@ -74,6 +74,11 @@ type Verified struct {
 	// Dir holds the extracted members while the caller keeps them
 	// (VerifyOptions.Keep); "" otherwise.
 	Dir string
+	// Warnings are what the verification found worth saying while it
+	// passed, never a key: a snapshot of a release before migration 0062
+	// holds mesh network keys in the old sealed form, which the root key
+	// opens and migration 0062 seals again.
+	Warnings []string
 }
 
 // VerifyOptions configure VerifyFile.
@@ -133,6 +138,7 @@ func VerifyFile(ctx context.Context, path string, options VerifyOptions) (*Verif
 	if err != nil {
 		return nil, err
 	}
+	var warnings []string
 	if manifest.Kind() == KindPostgres {
 		if options.Postgres == nil {
 			return nil, ErrPostgresBundle
@@ -140,13 +146,13 @@ func VerifyFile(ctx context.Context, path string, options VerifyOptions) (*Verif
 		if err := options.Postgres.CheckTools(); err != nil {
 			return nil, err
 		}
-		if err := checkPostgresDump(ctx, options.Postgres, filepath.Join(work, MemberDatabasePG), manifest, contents[MemberRootKey], options.ProgramVersion); err != nil {
+		if err := checkPostgresDump(ctx, options.Postgres, filepath.Join(work, MemberDatabasePG), manifest, contents[MemberRootKey], options.ProgramVersion, &warnings); err != nil {
 			return nil, err
 		}
-	} else if err := checkSnapshot(ctx, filepath.Join(work, MemberDatabase), manifest, contents[MemberRootKey], options.ProgramVersion); err != nil {
+	} else if err := checkSnapshot(ctx, filepath.Join(work, MemberDatabase), manifest, contents[MemberRootKey], options.ProgramVersion, &warnings); err != nil {
 		return nil, err
 	}
-	verified := &Verified{Manifest: *manifest}
+	verified := &Verified{Manifest: *manifest, Warnings: warnings}
 	if options.Keep {
 		keep, verified.Dir = true, work
 	}
@@ -281,7 +287,7 @@ func readManifest(reader io.Reader, size int64) (*Manifest, error) {
 
 // checkSnapshot runs the database checks of a verification on the
 // extracted snapshot.
-func checkSnapshot(ctx context.Context, path string, manifest *Manifest, rootKeyFile []byte, programVersion string) error {
+func checkSnapshot(ctx context.Context, path string, manifest *Manifest, rootKeyFile []byte, programVersion string, warnings *[]string) error {
 	db, closeDB, err := openSnapshot(path)
 	if err != nil {
 		return problem(ProblemIntegrity, "the snapshot does not open: %v", err)
@@ -290,13 +296,13 @@ func checkSnapshot(ctx context.Context, path string, manifest *Manifest, rootKey
 	if err := integrityCheck(ctx, db); err != nil {
 		return err
 	}
-	return checkDatabase(ctx, db, manifest, rootKeyFile, programVersion)
+	return checkDatabase(ctx, db, manifest, rootKeyFile, programVersion, warnings)
 }
 
 // checkPostgresDump restores the dump into a scratch database and runs the
 // database checks of a verification on it; the scratch database is dropped
 // afterwards.
-func checkPostgresDump(ctx context.Context, pg *Postgres, dump string, manifest *Manifest, rootKeyFile []byte, programVersion string) error {
+func checkPostgresDump(ctx context.Context, pg *Postgres, dump string, manifest *Manifest, rootKeyFile []byte, programVersion string, warnings *[]string) error {
 	name, drop, err := pg.scratchDatabase(ctx)
 	if err != nil {
 		return err
@@ -310,13 +316,13 @@ func checkPostgresDump(ctx context.Context, pg *Postgres, dump string, manifest 
 		return problem(ProblemIntegrity, "the restored dump does not open: %v", err)
 	}
 	defer closeDB()
-	return checkDatabase(ctx, db, manifest, rootKeyFile, programVersion)
+	return checkDatabase(ctx, db, manifest, rootKeyFile, programVersion, warnings)
 }
 
 // checkDatabase is what a verification checks in a restored database
 // (SQLite snapshot or PostgreSQL scratch database): migrations, the root
 // key and the row counts.
-func checkDatabase(ctx context.Context, db *gorm.DB, manifest *Manifest, rootKeyFile []byte, programVersion string) error {
+func checkDatabase(ctx context.Context, db *gorm.DB, manifest *Manifest, rootKeyFile []byte, programVersion string, warnings *[]string) error {
 	status, err := migrations.Check(ctx, db, programVersion)
 	if err != nil {
 		return &VerifyError{Kind: ProblemMigrations, Err: err}
@@ -339,7 +345,17 @@ func checkDatabase(ctx context.Context, db *gorm.DB, manifest *Manifest, rootKey
 	if fingerprint := file.Key.Fingerprint(); fingerprint != manifest.RootKeyFingerprint {
 		return problem(ProblemRootKey, "root.key has the fingerprint %s, the manifest says %s", fingerprint, manifest.RootKeyFingerprint)
 	}
-	if err := rootkeycheck.Check(ctx, db, file.Key.Bytes(), nil); err != nil {
+	// A key that opens only in the form before migration 0062 is the right
+	// key: it is reported, not refused (the snapshot needs that migration).
+	// Any other warning is a key a CA-less snapshot cannot vouch for.
+	note := func(what string, cause error) {
+		if errors.Is(cause, rootkeycheck.ErrOldForm) {
+			*warnings = append(*warnings, fmt.Sprintf("the %s is sealed in the form before migration 0062: it opens under root.key, and the snapshot needs that migration", what))
+			return
+		}
+		*warnings = append(*warnings, fmt.Sprintf("the %s does not open under root.key (%v); the match with root.key cannot be confirmed from it", what, cause))
+	}
+	if err := rootkeycheck.Check(ctx, db, file.Key.Bytes(), note); err != nil {
 		return problem(ProblemRootKey, "%v: the bundle's root.key and database are not a pair", err)
 	}
 

@@ -16,13 +16,14 @@
         <span class="mesh-badges">
           <span class="mesh-mono">{{ row.fqdn }}</span>
           <UiBadge v-if="row.duplicate" tone="warning" :label="t('meshAddr.names.duplicate')" />
+          <UiBadge v-if="row.bridged_by?.length" tone="warning" :label="t('meshAddr.names.bridgedBy', { nodes: row.bridged_by.map(nodeName).join(t('meshAddr.common.listSeparator')) })" />
         </span>
       </template>
       <template #cell-address="{ row }"><span class="mesh-mono">{{ row.address }}</span></template>
       <template #cell-source="{ row }">{{ t(`meshAddr.names.sources.${row.source}`) }}</template>
     </UiDataTable>
     <p v-if="list?.unnamed?.length" class="mesh-muted" data-testid="mesh-names-unnamed">
-      {{ t('meshAddr.names.unnamed', { names: list.unnamed.map(node => node.node_name || node.node_ref).join('、') }) }}
+      {{ t('meshAddr.names.unnamed', { names: list.unnamed.map(node => node.node_name || node.node_ref).join(t('meshAddr.common.listSeparator')) }) }}
     </p>
   </UiSection>
 </template>
@@ -36,8 +37,13 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import { getKernelMeshNames } from '@/api/kernel'
 import { meshErrorMessage } from '../meshModel'
 
+const props = defineProps({
+  // The nodes in the mesh: home memberships with node_ref and node_name.
+  members: { type: Array, default: () => [] }
+})
 const { t } = useAppI18n()
 const list = ref(null)
+const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
 const loadError = ref(null)
 
 const rows = computed(() => (list.value?.entries || []).map(entry => ({ ...entry, key: `${entry.source} ${entry.ref} ${entry.fqdn}` })))

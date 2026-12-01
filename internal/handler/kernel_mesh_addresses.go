@@ -55,7 +55,7 @@ func (h *MeshHandler) MeshSummary(c *gin.Context) {
 
 // SaveMeshSettings godoc
 // @Summary Change the mesh settings
-// @Description name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap), preferred_region (a region code, empty for none: the default preferred region of the automatic region choice, whose latency counts 0.8 times; 400 for an unknown code). 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).
+// @Description name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap), preferred_region (a region code, empty for none: the default preferred region of the automatic region choice, whose latency counts 0.8 times; 400 for an unknown code), responder_port (the UDP port of the border nodes' probe responders; 0 for the default; omitted keeps the saved port) and transition_port (the port of the region network at a node that keeps a local legacy network on the region port, and of the peers that point to it; 1024 to 65535, 0 for the default 11012, omitted keeps the saved port; not the region network port, the responder port or the listen port of a legacy network, and not a port that something else listens on at such a node; 400 invalid_request, 409 mesh_conflict for a legacy network's port). The settings answer has both ports. 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -200,13 +200,9 @@ func (h *MeshHandler) DeleteMeshDevice(c *gin.Context) {
 		return
 	}
 	// The custom paths that name the device go with it; the audit counts
-	// them.
-	paths, err := meshregion.MemberPaths(c.Request.Context(), db, meshregion.DeviceEntry(id))
+	// the ones the deletion removed.
+	paths, err := meshregion.DeleteDeviceWithPaths(c.Request.Context(), db, id, h.now())
 	if err != nil {
-		meshError(c, err)
-		return
-	}
-	if err := meshregion.DeleteDevice(c.Request.Context(), db, id, h.now()); err != nil {
 		meshError(c, err)
 		return
 	}
@@ -390,7 +386,7 @@ func (h *MeshHandler) RejectMeshDeviceSubnets(c *gin.Context) {
 
 // ListMeshHostGroups godoc
 // @Summary The mesh's host groups
-// @Description Every host group by segment, with its gateway node, standby node and the gateway's home region.
+// @Description Every host group by segment, with its gateway node, standby node and the gateway's home region. warnings may include gateway_windows when the gateway or the standby runs Windows and the range is not advertised; the data is not changed.
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth
@@ -411,7 +407,7 @@ func (h *MeshHandler) ListMeshHostGroups(c *gin.Context) {
 
 // CreateMeshHostGroup godoc
 // @Summary Add a host group
-// @Description A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create).
+// @Description A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -440,7 +436,7 @@ func (h *MeshHandler) CreateMeshHostGroup(c *gin.Context) {
 
 // UpdateMeshHostGroup godoc
 // @Summary Change a host group
-// @Description Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update).
+// @Description Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -682,7 +678,7 @@ func (h *MeshHandler) CreateMeshChange(c *gin.Context) {
 
 // ApproveMeshChange godoc
 // @Summary Approve a region change
-// @Description Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve).
+// @Description Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of).
 // @Tags Kernel
 // @Accept json
 // @Produce json

@@ -35,7 +35,13 @@ func TestAutoNodeIsPlacedByItsLatencies(t *testing.T) {
 	require.ErrorIs(t, err, ErrNotFound)
 	_, err = AddAutoNode(ctx, db, proxy(1), nil, now)
 	require.ErrorIs(t, err, ErrConflict, "already in a region")
-	require.ErrorIs(t, RecordStatus(ctx, db, proxy(2), probeStatus(`[]`), now, now), ErrNotMember, "neither a member nor waiting")
+	// Neither a member nor waiting: an empty report is accepted, kept as
+	// platform and features only, and places nothing.
+	require.NoError(t, RecordStatus(ctx, db, proxy(2), probeStatus(`[{"region":"cn","rtt_ms":5}]`), now, now))
+	var members, marks int64
+	require.NoError(t, db.Model(&model.MeshMember{}).Where("node_ref = ?", "proxy-2").Count(&members).Error)
+	require.NoError(t, db.Model(&model.MeshAutoNode{}).Where("node_ref = ?", "proxy-2").Count(&marks).Error)
+	require.Zero(t, members+marks)
 	pushed = nil
 	admin := uint(7)
 	waiting, err := AddAutoNode(ctx, db, proxy(2), &admin, now)
@@ -65,7 +71,7 @@ func TestAutoNodeIsPlacedByItsLatencies(t *testing.T) {
 		require.NoError(t, RecordStatus(ctx, db, proxy(2), probeStatus(regions), now, now), regions)
 	}
 	require.NoError(t, RecordStatus(ctx, db, proxy(2), []byte(`{"networks":[]}`), now, now))
-	var marks int64
+	marks = 0
 	require.NoError(t, db.Model(&model.MeshAutoNode{}).Count(&marks).Error)
 	require.EqualValues(t, 1, marks)
 	var stored model.MeshStatus

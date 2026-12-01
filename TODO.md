@@ -11,11 +11,17 @@ from this file in the same PR that records it in `CHANGELOG.md`.
 
 ## 5.0.x Line
 
+- [ ] Rotate the mesh network keys periodically (today only on request through `rotate-secret` or by editing a legacy network); a rotation changes the sealed reference and so redelivers the region once.
+- [ ] Rotating the root key needs downtime today: `mesh reseal-secrets` opens every sealed network key under the old root key and seals it under the new one in one transaction while Control is stopped. Support the old and the new root key side by side (select the key by `kek_id`, seal again in the background, retire the old key when done) so that a rotation needs no stop, and so that several Control instances on one PostgreSQL database do not hold their nodes while the rotation runs. After a rotation the stored configuration hashes of the nodes (MAC under the old root key, `h1:`) no longer match, so each node is sent its configuration once more.
+- [ ] Without a root key the stored configuration hash of a node is empty, so a config.v1 Agent's configuration is pushed again on its Hello and every minute (bounded: once per node per minute, not a loop). In practice this does not happen: the server always generates or adopts a root key at start (`resolveRootKey`). Log a one-time warning or assert the key at start if the path ever becomes reachable.
+- [ ] The delivery path opens a legacy network key into a Go string, which cannot be zeroed after use (a known limitation; the list only checks that the key opens and zeroes the bytes). Zeroing the bytes is best effort in any case: Go strings and the runtime may keep copies. The same holds for region keys opened when a configuration is pushed, and for the Go strings the in-memory rewrite of the desired configuration builds.
+- [ ] Mesh legacy networks, still to do after the review fixes of migration 0063 (online rule, platform source, distinct ports, the name never changes): the transition port setting and the home region item's port while a node keeps a local legacy network (PR-G2), the registration and hold of local legacy networks, the waiting member for a node that has never reported its features, and the check of a bridge's other listening ports that the panel cannot know (the services of the host, a raw configuration, a temporary proxy, the port range the forwarding planner allocates from).
 - [ ] Decide when nodes stop accepting the legacy UUID-derived Shadowsocks
   2022 user key, and how nodes and their relay child nodes move to random
   server keys (`docs/manual-intervention.md`). Random user keys exist since
   5.0.2; server keys are still derived.
 
+- [ ] Mesh (PR-G2 follow-up): a node that acts only as a connecting side of a local legacy network still switches to the transition port; skip it when the Agent reports no listen. A held node with no stored mesh section on an old Agent gets a memberless snapshot on any other push, which may stop its kept legacy network: confirm the Agent's behaviour. The suggested-port helper `SuggestListenPort` has no endpoint yet.
 - [ ] Intranet mesh (组网, `docs/design/mesh-regions`), after the first
   step (regions, fixed addresses, boundary nodes, configuration and status;
   gated feature `mesh`) and the second (device pool, host groups and
@@ -24,16 +30,23 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   with a fixed address and confirmed subnets, the admission list
   `native_keys`): the `takeover` setting,
   forward nodes in the node picker, and turning the
-  feature on once the node kernel runs the mesh. Also: the bridge to the
-  old network during a migration (nodes of other implementations never
-  join a managed network directly: they stay in the old network, bridged
-  by this platform's nodes; the admission list `native_keys` keeps a
-  node holding the region key out), the 「未启用前向保密」 display and the
-  migration progress (R30); the result of a node's own region request back
-  to the node (a refused `mesh.region_request` is only in the panel); a
-  warning when two gateways report the same instance id; IPv6 (fc00::/7)
-  subnets for full nodes and listing the subnets a full node discovers
-  for confirmation. The members', devices' and full node credentials'
+  feature on once the node kernel runs the mesh. Also: the rest of the
+  bridge to the old network during a migration (R30; the panel records
+  legacy networks and their bridge nodes, `docs/design/mesh-regions/README.md`,
+  and shows the 「未启用前向保密」 mark): the records of which nodes belong
+  to each legacy network, delivering the legacy network to taken-over nodes
+  that are not in a region yet, removing it from a node automatically when it
+  joins a region, the migration progress (counting the kept local legacy
+  networks by address as still on the old network, a follow-up to the
+  panel support for them), removing the legacy network from the bridges before its key is deleted (PR-B), and the prompt to decommission the
+  legacy network after 24 hours without members other than the bridges
+  (core spec 15.11.3, under revision); the result of a node's own region
+  request back to the node (a refused `mesh.region_request` is only in the
+  panel); a
+  warning for every pair of nodes of a region that report the same
+  instance id (spec section 1; the host groups warn only for their
+  gateways and standbys); IPv6 (fc00::/7) subnets for full nodes and
+  listing the subnets a full node discovers for confirmation. The members', devices' and full node credentials'
   addresses are kept unique by the region lock, not by the database: one
   address table with a (region_id, address) unique index across the
   three would make it a constraint. The PostgreSQL tests of
@@ -77,10 +90,10 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   External bridge nodes (R36, spec section 15.12): the panel side is
   done for nodes with an Agent (0051_mesh_external_bridges). Still open:
   bridges on full nodes without an Agent (0.5 installer); intranet names
-  for external devices (section 15.12 item 5); IPv6 allow entries once
-  members have IPv6 addresses; members of other regions in an allow list
-  (the external routes are advertised in the bridge's region only). The
-  Agent gives `external_bridge` only to kernels listing
+  of IPv6 external devices (device names take IPv4 addresses only);
+  IPv6 allow entries once members have IPv6 addresses; members of other regions in
+  an allow list (the external routes are advertised in the bridge's
+  region only). The Agent gives `external_bridge` only to kernels listing
   `mesh_external_bridge` and passes the kernel status's `externalBridge`
   (allow list digest and applied time, spec #339) on as it is, which
   releases held addresses; a missing `externalBridge` is unknown and only
@@ -89,9 +102,8 @@ from this file in the same PR that records it in `CHANGELOG.md`.
   of #647 left for the next minor: every mesh change takes the global
   bridge lock and expands every allow list twice (skip both when there is
   no bridge, or when the change touches no address, key, host group or
-  bridge); members' IPv6 /128 entries with IPv6 addresses; the Linux limit
-  rests on the kernel capability (check the node's system if the panel
-  learns it); tests for host group segment holds and concurrent changes
+  bridge); members' IPv6 /128 entries with IPv6 addresses;
+  tests for host group segment holds and concurrent changes
   on PostgreSQL.
   A report with `external_bridge_unsupported` counts as no bridge and
   releases holds (#650): a kernel downgraded from a version that bridged

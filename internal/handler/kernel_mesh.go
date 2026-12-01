@@ -78,16 +78,50 @@ func (h *MeshHandler) audit(c *gin.Context, db *gorm.DB, action string, targetID
 
 func meshError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, meshregion.ErrGatewayWindows):
+		// Before ErrInvalid, which it wraps.
+		kernelError(c, http.StatusBadRequest, "mesh_host_group_gateway_windows", err.Error())
 	case errors.Is(err, meshregion.ErrInvalid):
 		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, meshregion.ErrNotFound):
 		kernelError(c, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, meshregion.ErrRoutePrefixesExceeded):
+		// Before ErrConflict, which it wraps: the message names the node, the
+		// network and the count.
+		kernelError(c, http.StatusConflict, "mesh_route_prefixes_exceeded", err.Error())
 	case errors.Is(err, meshregion.ErrConflict):
 		kernelError(c, http.StatusConflict, "mesh_conflict", err.Error())
+	case errors.Is(err, meshregion.ErrBridgeCannotMigrate):
+		kernelError(c, http.StatusBadRequest, "legacy_bridge_cannot_migrate", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateRegionNotRunning):
+		kernelError(c, http.StatusConflict, "legacy_migrate_region_not_running", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateNeedsKeep):
+		kernelError(c, http.StatusConflict, "legacy_migrate_needs_keep", err.Error())
+	case errors.Is(err, meshregion.ErrMigrateNameAmbiguous):
+		kernelError(c, http.StatusConflict, "legacy_migrate_name_ambiguous", err.Error())
+	case errors.Is(err, meshregion.ErrMemberAddressMismatch):
+		kernelError(c, http.StatusConflict, "legacy_member_address_mismatch", err.Error())
+	case errors.Is(err, meshregion.ErrRegionHasLegacyNodes):
+		kernelError(c, http.StatusConflict, "legacy_region_has_legacy_nodes", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissionNotReady):
+		kernelError(c, http.StatusConflict, "legacy_decommission_not_ready", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissionDone):
+		kernelError(c, http.StatusConflict, "legacy_decommission_done", err.Error())
+	case errors.Is(err, meshregion.ErrDecommissioning):
+		kernelError(c, http.StatusConflict, "legacy_decommissioning", err.Error())
+	case errors.Is(err, meshregion.ErrDeleteNotDecommissioned):
+		kernelError(c, http.StatusConflict, "legacy_delete_not_decommissioned", err.Error())
+	case errors.Is(err, meshregion.ErrBridgeDelivered):
+		kernelError(c, http.StatusConflict, "legacy_bridge_delivered", err.Error())
 	case errors.Is(err, meshregion.ErrFull):
 		kernelError(c, http.StatusConflict, "segment_full", err.Error())
 	case errors.Is(err, meshregion.ErrPoolFull):
 		kernelError(c, http.StatusConflict, "pool_full", err.Error())
+	case errors.Is(err, meshregion.ErrConfigHeld):
+		// A fixed message: the answer never names a network or holds a key.
+		// 503, never 401: a device treats a refused token as the end of its
+		// credential, and a non-200 answer as a read to retry later.
+		kernelError(c, http.StatusServiceUnavailable, "mesh_config_held", "the mesh configuration is held; the device keeps its current configuration and reads again later")
 	default:
 		kernelDBError(c, err)
 	}
@@ -116,7 +150,7 @@ func (h *MeshHandler) ListRegions(c *gin.Context) {
 
 // CreateRegion godoc
 // @Summary Create a mesh region
-// @Description A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create).
+// @Description A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -145,7 +179,7 @@ func (h *MeshHandler) CreateRegion(c *gin.Context) {
 
 // UpdateRegion godoc
 // @Summary Change a mesh region
-// @Description Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update).
+// @Description Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -231,7 +265,7 @@ func (h *MeshHandler) RotateRegionSecret(c *gin.Context) {
 
 // AddMember godoc
 // @Summary Add a node to a mesh region
-// @Description Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add).
+// @Description Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -357,7 +391,7 @@ func (h *MeshHandler) RemoveAutoMember(c *gin.Context) {
 
 // UpdateMember godoc
 // @Summary Change a node's mesh membership
-// @Description On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update).
+// @Description On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.
 // @Tags Kernel
 // @Accept json
 // @Produce json
@@ -408,22 +442,9 @@ func (h *MeshHandler) RemoveMember(c *gin.Context) {
 		return
 	}
 	// The custom paths that name the node go with it; the audit counts
-	// them.
-	paths := 0
-	var members []model.MeshMember
-	if err := db.WithContext(c.Request.Context()).Where("id = ?", id).Limit(1).Find(&members).Error; err != nil {
-		meshError(c, err)
-		return
-	}
-	if len(members) > 0 {
-		count, err := meshregion.MemberPaths(c.Request.Context(), db, meshregion.NodeEntry(members[0].NodeRef))
-		if err != nil {
-			meshError(c, err)
-			return
-		}
-		paths = count
-	}
-	if err := meshregion.RemoveNode(c.Request.Context(), db, id); err != nil {
+	// the ones the removal deleted.
+	paths, err := meshregion.RemoveNodeWithPaths(c.Request.Context(), db, id)
+	if err != nil {
 		meshError(c, err)
 		return
 	}

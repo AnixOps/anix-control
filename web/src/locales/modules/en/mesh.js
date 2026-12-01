@@ -22,6 +22,7 @@ export default {
       sharedAddressSpace: 'In shared address space',
       resolverAddress: 'Resolver {address}',
       resolverAddressHeld: 'Resolver address held',
+      secretUnavailable: 'Network key unavailable: not delivered',
       memberCount: '{n} node | {n} nodes',
       boundaryCount: '{n} boundary node | {n} boundary nodes',
       note: 'Region networks always use forward secrecy. The nodes of a disabled region stop its network.',
@@ -54,7 +55,25 @@ export default {
         stopped: 'Not running',
         lost: 'Control link lost'
       },
+      // The command is fixed to the installer's service and process names until the panel has a takeover setting; then it follows that list.
+      takeoverHelp: 'The original mesh program is still running on this node, so the Agent holds the mesh configuration. Run anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh as root on the node, from the deployment tool, to stop it.',
+      transitionPort: 'Transition port',
+      heldForLocalLegacy: 'Enter the legacy network {name} under "Legacy networks" first. No mesh configuration is sent to this node until it is entered.',
+      regionProbeHint: 'The node kernel does not report mesh_region_probe: upgrade the kernel, or enter the legacy network first.',
+      localLegacy: {
+        badge: 'Local legacy network kept',
+        help: 'Register a legacy network with the same name under "Legacy networks" (network name: {name}). Until delivery sets are available, add the node as a bridge only when it is certain to act as one; otherwise leave it as it is and the legacy network keeps running.',
+        helpNoName: 'Register a legacy network with the same name under "Legacy networks". Until delivery sets are available, add the node as a bridge only when it is certain to act as one; otherwise leave it as it is and the legacy network keeps running.',
+        refused: 'Refused by the kernel, not applied'
+      },
+      security: {
+        no_forward_secrecy: 'Forward secrecy off'
+      },
       alerts: {
+        local_legacy_config_unreadable: 'Local legacy configuration unreadable',
+        local_legacy_unmanaged: 'Local legacy network not managed (reason unknown)',
+        local_legacy_port_conflict: 'Conflicts with the port of a kept local legacy network (port {port}); the panel network is on hold. Use a transition port for this node, or change the conflicting port.',
+        local_legacy_name_taken: 'Has the name of a kept local legacy network; the panel network is not applied',
         address_conflict: 'Address conflict',
         address_unmanaged: 'Unmanaged address',
         unsupported: 'Kernel without mesh',
@@ -65,12 +84,20 @@ export default {
         native_keys_unsupported: 'Kernel without admission list',
         invalid_kind: 'Invalid network kind',
         static_key_taken: 'Static key used by another member',
+        mesh_config_held: 'Mesh configuration held: a network key cannot be unsealed',
+        route_prefixes_exceeded: 'Too many route prefixes (over 256 in one network): the mesh configuration is held',
+        mesh_held: 'Mesh configuration on hold',
         external_bridge_unsupported: 'Kernel without external network bridges',
         external_bridge_apply_failed: 'External network bridge not applied',
         external_bridge_ipv6_forwarding_off: 'IPv6 forwarding off',
         external_bridge_downgrade_residue: 'External network bridge rules may remain. Remove them, then delete the record file.',
         external_bridge_lock_held: 'Another process on this host holds the external network bridge; the bridge capability is not enabled.',
-        paths_unsupported: 'The kernel on this host does not support custom paths; the paths are not applied.'
+        paths_unsupported: 'The kernel on this host does not support custom paths; the paths are not applied.',
+        advertise_withdrawn: 'Some advertised ranges are not advertised because this host cannot carry them',
+        ipv6_forwarding_off: 'IPv6 forwarding off on this host',
+        subnet_router_lock_held: 'Another process on this host holds the subnet routing; no advertised range is carried',
+        reverse_zones_truncated: 'Reverse zones were truncated',
+        subnets_left_out: 'Some advertised ranges do not fit in the route information (at most 256) and are not sent'
       }
     },
     region: {

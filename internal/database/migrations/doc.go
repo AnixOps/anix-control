@@ -223,4 +223,48 @@
 //   - 0058_mesh_auto_nodes: the Agent nodes added to the mesh without a
 //     region, which the panel places by their measured latencies
 //     (v5_mesh_auto_node, internal/meshregion).
+//   - 0059_mesh_legacy_networks: the networks of the previous implementation
+//     registered for a migration, with their sealed network key, and the
+//     nodes that bridge them (v5_mesh_legacy_network,
+//     v5_mesh_legacy_bridge, internal/meshregion).
+//   - 0060_mesh_legacy_listen_port: the port a legacy network item listens
+//     on at its bridge nodes (v5_mesh_legacy_network.listen_port,
+//     internal/meshregion).
+//   - 0061_mesh_secret_sealing: the network key of a mesh region is sealed
+//     under the root key (v5_mesh_region.secret_sealed, internal/meshsecret),
+//     the legacy network keys of 0059 are written again in the v1 sealed
+//     form, and the stored desired configurations hold references to the
+//     sealed keys instead of the keys (a network that no longer exists is sealed
+//     as an orphan reference, which is held and never delivered). A Go step; it needs the root key
+//     (meshsecret.KEK) only when there is a key to seal.
+//   - 0062_mesh_secret_aad: the sealed mesh network keys, and the references to
+//     them in the stored desired configurations, are sealed again with
+//     additional data that covers the format version and the kek_id, each
+//     checked by opening it at once; the configuration hashes an Agent reported
+//     (v4_kernel_node_config_status) are stored as "h1:" and the HMAC of the
+//     hash, and the two columns are widened. A Go step; it needs the root key
+//     (meshsecret.KEK) only when there is a value to convert.
+//   - 0063_mesh_legacy_ports: 0060 gave every legacy network the listen port
+//     11011; by id, the first network keeps it and each later one with the
+//     same port gets the next free one that is not the region network port,
+//     the transition port or the responder port
+//     (v5_mesh_legacy_network.listen_port, internal/meshregion). A Go step.
+//   - 0064_mesh_local_legacy_transition_port: the names of the local legacy
+//     networks an administrator registers for a node
+//     (v5_mesh_node_local_legacy), and the transition port setting
+//     (v5_mesh_settings.transition_port, internal/meshregion).
+//   - 0065_mesh_legacy_members: the nodes of a legacy network's delivery set
+//     that do not bridge (v5_mesh_legacy_member, internal/meshregion): node
+//     reference, virtual address, state and dates; never a key.
+//   - 0066_mesh_legacy_progress: the membership record of a legacy network
+//     (v5_mesh_legacy_seen: address, node reference, source, first and last
+//     seen; never a key) and the decommission columns of
+//     v5_mesh_legacy_network (ready_since, ready_checked_at,
+//     decommission_state, decommission_requested_at, secret_deleted_at and
+//     decommission_nodes, the node references the confirmation of a
+//     decommissioning waits for), internal/meshregion.
+//   - 0067_agent_cert_lifetime: the Agent certificate lifetime in days an
+//     administrator chose for a node (v5_node.agent_cert_lifetime_days,
+//     v5_forward_node.agent_cert_lifetime_days; 0 is the default of 7 days,
+//     internal/agentpki).
 package migrations

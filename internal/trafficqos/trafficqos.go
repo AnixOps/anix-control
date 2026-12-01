@@ -94,12 +94,16 @@ var SteamDownloadDomains = []string{
 	"st.dl.pinyuncloud.com", "steam.cdn.on.net", "steam.naeu.qtlglb.com", "steam.apac.qtlglb.com",
 }
 
-// Defaults are the settings without a stored document: on, downloads at
-// low priority, Steam downloads capped at 5 Mbit/s per user.
+// Defaults are the settings without a stored document: on, downloads,
+// updates, cloud storage and developer traffic at low priority, Steam
+// downloads capped at 5 Mbit/s per user.
 func Defaults() Settings {
 	return Settings{
-		Enabled:         true,
-		Priorities:      map[string]string{destinationstats.CategoryDownload: PriorityLow},
+		Enabled: true,
+		Priorities: map[string]string{
+			destinationstats.CategoryDownload: PriorityLow, destinationstats.CategoryUpdate: PriorityLow,
+			destinationstats.CategoryCloud: PriorityLow, destinationstats.CategoryDeveloper: PriorityLow,
+		},
 		MinSharePercent: DefaultMinShare,
 		NodeEgressMbps:  map[string]int{},
 		Caps: []Cap{{

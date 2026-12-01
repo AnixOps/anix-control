@@ -16,12 +16,29 @@ const (
 	MaxLimit     = 500
 )
 
+// The transports of a flow.
+const (
+	TransportTCP = "tcp"
+	TransportUDP = "udp"
+)
+
+// Transport answers the transport of a flow by its sniffed protocol: the
+// kernel reports UDP flows as quic or udp, everything else is TCP.
+func Transport(protocol string) string {
+	if protocol == "quic" || protocol == "udp" {
+		return TransportUDP
+	}
+	return TransportTCP
+}
+
 // Query selects the rows of a summary: the hours [Since, Until), one user
-// or all (UserID 0), one node or all (NodeID 0), and at most Limit domains.
+// or all (UserID 0), one node or all (NodeID 0), one transport or all
+// (Transport empty), and at most Limit domains.
 type Query struct {
 	Since, Until time.Time
 	UserID       uint
 	NodeID       uint
+	Transport    string
 	Limit        int
 }
 
@@ -59,11 +76,19 @@ type CategoryTotal struct {
 	Totals
 }
 
+// TransportTotal is one transport's traffic.
+type TransportTotal struct {
+	Transport string `json:"transport"`
+	Totals
+}
+
 // DomainTotal is one destination's traffic; Domain is empty for the traffic
-// beyond the Agents' per-window limit.
+// beyond the Agents' per-window limit. Transports are the transports its
+// traffic used.
 type DomainTotal struct {
-	Domain   string `json:"domain"`
-	Category string `json:"category"`
+	Domain     string   `json:"domain"`
+	Category   string   `json:"category"`
+	Transports []string `json:"transports"`
 	Totals
 }
 
@@ -79,6 +104,11 @@ type Summary struct {
 	// at most the query's limit; DomainCount counts them all.
 	Domains     []DomainTotal `json:"domains"`
 	DomainCount int           `json:"domain_count"`
+	// Transport echoes the query's transport filter. Transports splits all
+	// the rows of the query, filter or not, tcp first, only those with
+	// traffic.
+	Transport  string           `json:"transport"`
+	Transports []TransportTotal `json:"transports"`
 }
 
 type summaryRow struct {
@@ -102,6 +132,7 @@ func Summarize(db *gorm.DB, query Query) (Summary, error) {
 	summary := Summary{
 		SinceUnixMs: query.Since.UnixMilli(), UntilUnixMs: query.Until.UnixMilli(),
 		Categories: []CategoryTotal{}, Domains: []DomainTotal{},
+		Transport: query.Transport, Transports: []TransportTotal{},
 	}
 	scope := db.Model(&model.DestinationStat{}).
 		Select("domain, protocol, SUM(upload) AS upload, SUM(download) AS download, SUM(connections) AS connections").
@@ -126,10 +157,17 @@ func Summarize(db *gorm.DB, query Query) (Summary, error) {
 		total    Totals
 		category string
 		largest  int64
+		udp, tcp bool
 	}
 	domains := map[string]*domainParts{}
+	transports := map[string]*Totals{TransportTCP: {}, TransportUDP: {}}
 	for _, row := range rows {
 		totals := Totals{Upload: row.Upload, Download: row.Download, Connections: row.Connections}
+		transport := Transport(row.Protocol)
+		transports[transport].add(totals)
+		if query.Transport != "" && query.Transport != transport {
+			continue
+		}
 		category := classifier.Classify(row.Domain, row.Protocol)
 		summary.add(totals)
 		if categories[category] == nil {
@@ -142,6 +180,8 @@ func Summarize(db *gorm.DB, query Query) (Summary, error) {
 			domains[row.Domain] = parts
 		}
 		parts.total.add(totals)
+		parts.udp = parts.udp || transport == TransportUDP
+		parts.tcp = parts.tcp || transport == TransportTCP
 		// A domain reached over several protocols takes the category of
 		// the one with the most bytes.
 		if totals.bytes() > parts.largest {
@@ -156,8 +196,20 @@ func Summarize(db *gorm.DB, query Query) (Summary, error) {
 	sort.SliceStable(summary.Categories, func(i, j int) bool {
 		return summary.Categories[i].bytes() > summary.Categories[j].bytes()
 	})
+	for _, transport := range []string{TransportTCP, TransportUDP} {
+		if total := transports[transport]; total.Connections != 0 || total.bytes() != 0 {
+			summary.Transports = append(summary.Transports, TransportTotal{Transport: transport, Totals: *total})
+		}
+	}
 	for domain, parts := range domains {
-		summary.Domains = append(summary.Domains, DomainTotal{Domain: domain, Category: parts.category, Totals: parts.total})
+		used := []string{}
+		if parts.tcp {
+			used = append(used, TransportTCP)
+		}
+		if parts.udp {
+			used = append(used, TransportUDP)
+		}
+		summary.Domains = append(summary.Domains, DomainTotal{Domain: domain, Category: parts.category, Transports: used, Totals: parts.total})
 	}
 	sort.Slice(summary.Domains, func(i, j int) bool {
 		a, b := summary.Domains[i], summary.Domains[j]

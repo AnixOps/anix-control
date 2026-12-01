@@ -53,6 +53,7 @@
             <UiBadge v-if="row.enabled && boundaryCount(row) < 2" tone="warning" :label="t('mesh.page.fewBoundaries')" />
             <UiBadge v-if="(row.warnings || []).includes('shared_address_space')" tone="warning" :label="t('mesh.page.sharedAddressSpace')" />
             <UiBadge v-if="(row.warnings || []).includes('resolver_address_held')" tone="warning" :label="t('mesh.page.resolverAddressHeld')" />
+            <UiBadge v-if="(row.warnings || []).includes('secret_unavailable')" tone="danger" :label="t('mesh.page.secretUnavailable')" data-testid="mesh-region-secret-unavailable" />
           </span>
         </template>
       </UiDataTable>
@@ -94,7 +95,21 @@
           <span class="mesh-badges">
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
             <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
-            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" tone="warning" :label="alertLabel(code)" />
+            <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" :tone="DANGER_WARNINGS.has(code) ? 'danger' : 'warning'" :label="warningLabel(row, code)" :title="warningHint(row, code)" />
+            <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
+            <UiBadge v-if="localLegacy(row).length" tone="warning" :label="t('mesh.page.localLegacy.badge')" data-testid="mesh-local-legacy" />
+          </span>
+          <span v-for="item in localLegacy(row)" :key="item.id" class="fwd-muted" data-testid="mesh-local-legacy-item">
+            {{ item.address || item.id }} · {{ item.running ? t('mesh.page.status.running') : t('mesh.page.status.stopped') }}<template v-if="item.refused"> · {{ t('mesh.page.localLegacy.refused') }}</template>.
+            {{ item.name ? t('mesh.page.localLegacy.help', { name: item.name }) : t('mesh.page.localLegacy.helpNoName') }}
+          </span>
+          <UiBadge v-if="row.on_transition_port" tone="info" :label="t('mesh.page.transitionPort')" data-testid="mesh-transition-port" />
+          <span v-if="heldForLocalLegacy(row).length" class="fwd-muted" data-testid="mesh-held-local-legacy">
+            {{ t('mesh.page.heldForLocalLegacy', { name: heldForLocalLegacy(row).join(', ') }) }}
+            <template v-if="lacksRegionProbe(row)"> {{ t('mesh.page.regionProbeHint') }}</template>
+          </span>
+          <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
+            {{ t('mesh.page.takeoverHelp') }}
           </span>
         </template>
       </UiDataTable>
@@ -108,8 +123,9 @@
       </template>
       <MeshHostGroups v-else-if="section === 'hostGroups'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshBridges v-else-if="section === 'bridges'" :regions="regions" :members="members" @changed="refreshAll" />
+      <MeshLegacy v-else-if="section === 'legacy'" :regions="regions" :members="members" :settings="meshSummary?.settings || null" @changed="refreshAll" />
       <MeshPaths v-else-if="section === 'paths'" :regions="regions" :members="members" @changed="refreshAll" />
-      <MeshNames v-else-if="section === 'names'" />
+      <MeshNames v-else-if="section === 'names'" :members="members" />
       <MeshChanges v-else-if="section === 'changes'" :regions="regions" :members="members" @changed="refreshAll" />
       <MeshSettings v-else-if="section === 'settings'" :settings="meshSummary?.settings || null" @changed="refreshAll" />
     </template>
@@ -132,13 +148,14 @@ import MeshMemberSheet from '@/components/forward/MeshMemberSheet.vue'
 import MeshRegionSheet from '@/components/forward/MeshRegionSheet.vue'
 import MeshBridges from '@/components/forward/mesh/MeshBridges.vue'
 import MeshChanges from '@/components/forward/mesh/MeshChanges.vue'
+import MeshLegacy from '@/components/forward/mesh/MeshLegacy.vue'
 import MeshDevices from '@/components/forward/mesh/MeshDevices.vue'
 import MeshEnrollments from '@/components/forward/mesh/MeshEnrollments.vue'
 import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, isFeatureDisabled, memberRows, meshErrorMessage, statusSummary } from '@/components/forward/meshModel'
+import { boundaryCount, heldForLocalLegacy, isFeatureDisabled, lacksRegionProbe, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
@@ -176,10 +193,10 @@ const { loading, secondsAgo, refresh } = usePolling(async () => {
 const members = computed(() => memberRows(regions.value))
 
 // The sections of the page: the regions and nodes, then the devices, host
-// groups, external network bridges, custom paths, intranet names, region changes and
+// groups, external network bridges, legacy networks, custom paths, intranet names, region changes and
 // settings, with the summary (settings, device pools, pending changes) they
 // share.
-const SECTIONS = ['regions', 'devices', 'hostGroups', 'bridges', 'paths', 'names', 'changes', 'settings']
+const SECTIONS = ['regions', 'devices', 'hostGroups', 'bridges', 'legacy', 'paths', 'names', 'changes', 'settings']
 const section = ref('regions')
 const meshSummary = ref(null)
 const sectionOptions = computed(() => SECTIONS.map(value => ({
@@ -209,7 +226,12 @@ const freeNodes = computed(() => {
 const homeCount = region => region.members.filter(member => member.home).length
 const summary = member => statusSummary(member)
 const STATE_TONES = { none: 'neutral', running: 'success', pending: 'warning', stopped: 'warning', lost: 'danger' }
+// The Agent's text of legacy_network_unmanaged, a hint on the warnings it makes, except the port conflict, whose detail is the port in its label.
+const HINTED_WARNINGS = new Set(['local_legacy_config_unreadable', 'local_legacy_name_taken', 'local_legacy_unmanaged'])
+const DANGER_WARNINGS = new Set(['local_legacy_name_taken', 'local_legacy_port_conflict'])
+const warningHint = (row, code) => (HINTED_WARNINGS.has(code) ? unmanagedDetail(row) : '')
 const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
+const warningLabel = (row, code) => (code === 'local_legacy_port_conflict' ? t('mesh.page.alerts.local_legacy_port_conflict', { port: portConflictDetail(row) || '-' }) : alertLabel(code))
 
 const regionColumns = computed(() => [
   { key: 'region', label: t('mesh.page.columns.region'), primary: true },

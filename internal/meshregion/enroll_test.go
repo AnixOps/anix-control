@@ -179,7 +179,8 @@ func TestEnrollmentOfAnAdministratorsDevice(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 
 	// A new network key reaches the devices with their next read.
-	before := cn.Secret
+	before, err := openRegionSecret(cn)
+	require.NoError(t, err)
 	require.NoError(t, RotateRegionSecret(ctx, db, cn.ID, now))
 	config, err := DeviceConfig(ctx, db, row, meshFeatures, now)
 	require.NoError(t, err)

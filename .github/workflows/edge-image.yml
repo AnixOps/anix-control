@@ -1,0 +1,77 @@
+name: Edge Image
+
+# Publishes ghcr.io/anixops/anix-control:edge for every commit that lands on
+# main. The commit already passed the full lane in the merge queue (ci.yml,
+# required check "CI summary"), so nothing is re-tested here.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer main push replaces a pending one; a running publish is not cut off.
+concurrency:
+  group: edge-image
+  cancel-in-progress: false
+
+jobs:
+  docker-edge:
+    name: Publish Edge Docker Image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/anixops/anix-control
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push edge image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: source
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: |
+            ${{ env.IMAGE }}:edge
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+          build-args: |
+            VERSION=edge
+            BUILD_TIME=${{ github.event.head_commit.timestamp }}
+            BUILD_CODE=${{ github.run_number }}
+            COMMIT=${{ github.sha }}
+          cache-from: |
+            type=gha,scope=docker-edge
+            type=gha,scope=docker-smoke
+          cache-to: type=gha,scope=docker-edge,mode=max
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4.1.2
+
+      - name: Sign the edge image digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+

@@ -95,3 +95,26 @@ link, they must not be shared.
 The subscription page (用户中心 → 订阅) reads `GET /s/{token}/client` from
 its own origin and shows the "AnixOps Net (ANX edition)" section only when a
 release is there.
+
+## Region
+
+The AnixOps Net client is not offered in mainland China (`TERMS.md`
+section 1, terms 2.2.1). Control itself does not look up countries; the
+reverse proxy in front of it judges requests for the subscriber routes
+`/{subscribe_path}/{token}/client` and
+`/{subscribe_path}/{token}/client/{version}/{file}`. The AnixOps-ansible
+`control-host` nginx template does this with the address ranges APNIC
+registers for mainland China (and Cloudflare's country header when a request
+arrives through Cloudflare), refreshed weekly. Its `control_region_mode`:
+
+- `warn` (default): the response is unchanged and carries
+  `X-AnixOps-Region: mainland`. The subscription page then shows a warning
+  above the files that the client is not offered in mainland China and must
+  not be downloaded, installed or used there. Downloads still work.
+- `block`: the routes answer `451 Unavailable For Legal Reasons`. The
+  subscription page treats `451` as "not available in this region": the ANX
+  section shows that sentence instead of the files.
+- `off`: no check.
+
+Every subscription page without the warning states that the client is not
+offered in mainland China.

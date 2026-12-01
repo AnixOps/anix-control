@@ -1,11 +1,14 @@
 name: CI/CD Pipeline
 
-# Maintenance branches (release/vX.Y, docs/RELEASING.md) get the same checks
-# as main: their pull requests run the fast lane and their pushes the full
-# lane. Release tags may be on either.
+# Pull requests run the fast lane. The merge queue (merge_group) runs the full
+# lane once per batch, so a push to main is not re-tested; the nightly still
+# runs the full lane on main. Maintenance branches (release/vX.Y,
+# docs/RELEASING.md) keep pull-request fast lane plus full-lane pushes.
+# Release tags may be on either. The "CI summary" job is the single required
+# check for pull requests and the merge queue.
 on:
   push:
-    branches: [ main, 'release/**' ]
+    branches: [ 'release/**' ]
     tags: [ 'v*.*.*' ]
   pull_request:
     branches: [ main, 'release/**' ]
@@ -13,6 +16,8 @@ on:
   schedule:
     # Nightly full run on main.
     - cron: '17 19 * * *'
+  merge_group:
+    types: [ checks_requested ]
   workflow_dispatch:
 
 # GITHUB_TOKEN is read-only by default; jobs that publish declare their own
@@ -20,7 +25,7 @@ on:
 permissions:
   contents: read
 
-# Superseded pull-request runs are cancelled. Every other run (main and
+# Superseded pull-request runs are cancelled. Every other run (merge queue,
 # release branch pushes, the nightly, manual runs) gets its own group, because
 # GitHub drops a run that is pending behind a running run of the same group when
 # a newer one queues, and a dropped push run leaves that commit with no CI
@@ -36,7 +41,7 @@ env:
   # The one anix-agent commit every checkout below builds and tests: the
   # signed Agent plugins, the cross-repository E2E and the live Control gate.
   # Move it to the Agent release commit with every Agent tag (docs/RELEASING.md).
-  AGENT_REF: '63aaedd223862ad471c84a123e20a50b94f47096'   # anix-agent v5.0.12
+  AGENT_REF: '43db10cde1c1bcafd1cd2a7cbc785d7b8e7eca6e'   # anix-agent v5.0.14
   # The networkcore_anixops commit whose anixcore the cross-repository E2E
   # runs as the Agent's node kernel.
   NETWORKCORE_REF: 'c0418ad48313045bf3c07691a8d083c6ddaf2252'
@@ -59,9 +64,9 @@ jobs:
           fetch-depth: 0
 
       # Pull requests run the fast lane: required checks plus the heavy jobs
-      # whose paths changed (config/scripts/classify_changes.py). Pushes,
-      # tags, the nightly schedule, manual runs and the ci:full label run
-      # everything.
+      # whose paths changed (config/scripts/classify_changes.py). The merge
+      # queue, pushes, tags, the nightly schedule, manual runs and the ci:full
+      # label run everything.
       - name: Classify the change
         id: classify
         shell: bash   # pipefail: a crashing classifier must fail the job, not publish empty outputs
@@ -1662,7 +1667,7 @@ jobs:
           set -euo pipefail
           mkdir -p "${E2E_BIN}" "${E2E_LOGS}"
           go -C anix-agent build -trimpath -tags anixcore \
-            -ldflags "-X github.com/AnixOps/anix-agent/v5/cmd.version=5.0.12-e2e" \
+            -ldflags "-X github.com/AnixOps/anix-agent/v5/cmd.version=5.0.14-e2e" \
             -o "${E2E_BIN}/anix-agent" .
           go test -c -o "${E2E_BIN}/agente2e.test" ./internal/tests/agente2e
 
@@ -2270,66 +2275,6 @@ jobs:
           name: docker-metadata
           path: release/docker-image.txt
 
-  docker-edge:
-    name: Publish Edge Docker Image
-    runs-on: ubuntu-24.04
-    needs: [docker-smoke, go-quality, go-security, backend-test, frontend-build]
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    env:
-      IMAGE: ghcr.io/anixops/anix-control
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push edge image
-        id: build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: source
-          platforms: linux/amd64,linux/arm64
-          push: true
-          provenance: mode=max
-          sbom: true
-          tags: |
-            ${{ env.IMAGE }}:edge
-            ${{ env.IMAGE }}:sha-${{ github.sha }}
-          build-args: |
-            VERSION=edge
-            BUILD_TIME=${{ github.event.head_commit.timestamp }}
-            BUILD_CODE=${{ github.run_number }}
-            COMMIT=${{ github.sha }}
-          cache-from: |
-            type=gha,scope=docker-edge
-            type=gha,scope=docker-smoke
-          cache-to: type=gha,scope=docker-edge,mode=max
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v4.1.2
-
-      - name: Sign the edge image digest
-        shell: bash
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
-
   release:
     name: Create Release
     runs-on: ubuntu-24.04
@@ -2506,3 +2451,14 @@ jobs:
           make_latest: ${{ !contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ci-summary:
+    name: CI summary
+    runs-on: ubuntu-24.04
+    if: ${{ always() }}
+    needs: [changes, deploy-script-test, docs-sync, release-workflow-policy, go-quality, go-benchmark-smoke, go-lint, go-security, build-images, docker-smoke, helm-chart, kubernetes-smoke, backend-test-shard, backend-test, postgres-stats-test, package-storage-postgres, migration-dry-run-test, postgres-restore-rehearsal, plugin-package-release-test, cross-repository-agent-chaos-e2e, e2e-test, frontend-checks, frontend-e2e, frontend-build, frontend-visual, backend-build]
+    steps:
+      - name: Fail on any failed or cancelled job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: echo "$NEEDS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")'

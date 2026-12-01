@@ -39,6 +39,7 @@ const kernelApi = vi.hoisted(() => ({
   getKernelAgentTransports: vi.fn(),
   getKernelNodeTraffic: vi.fn(),
   rotateKernelAgentCredentials: vi.fn(),
+  setKernelAgentCertificateLifetime: vi.fn(),
   createKernelAgentInstallToken: vi.fn(),
   getKernelReach: vi.fn()
 }))
@@ -112,6 +113,7 @@ describe('NodeDetail', () => {
     kernelApi.getKernelAgentTransports.mockResolvedValue({ nodes: [] })
     kernelApi.getKernelNodeTraffic.mockReset()
     kernelApi.rotateKernelAgentCredentials.mockReset()
+    kernelApi.setKernelAgentCertificateLifetime.mockReset()
     kernelApi.createKernelAgentInstallToken.mockReset()
     engine.charts.length = 0
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -152,6 +154,13 @@ describe('NodeDetail', () => {
       expect(within(group).getByTestId('node-certificate-renew-after').textContent).toContain('2999-01-20')
       expect(within(group).queryByTestId('node-certificate-revoked-at')).toBeNull()
       expect(within(group).queryByTestId('node-certificate-overdue')).toBeNull()
+    })
+
+    it('shows the Agent version the transport reported, not the stored join version', async () => {
+      kernelApi.getKernelAgentTransports.mockResolvedValue(entry({ agent_version: 'v5.0.12' }))
+      await renderPage()
+      expect(await screen.findByText('v5.0.12')).toBeTruthy()
+      expect(screen.queryByText('v1.4.2')).toBeNull()
     })
 
     it('shows the kernel the live session reported, with 升级内核', async () => {
@@ -254,6 +263,27 @@ describe('NodeDetail', () => {
       expect(await screen.findByText('Could not load the traffic')).toBeTruthy()
       expect(screen.getByText('node not found')).toBeTruthy()
       expect(screen.getByRole('heading', { level: 1, name: 'hk-01' })).toBeTruthy()
+    })
+  })
+
+  describe('Certificate lifetime', () => {
+    it('shows the node\'s lifetime in Credentials and saves a new one for this proxy node', async () => {
+      const user = userEvent.setup()
+      kernelApi.getKernelAgentTransports.mockResolvedValue({ nodes: [{
+        node: 'proxy-5', certificate_state: 'valid', certificate_lifetime_days: 30, connection: { type: 'offline' },
+        last_certificate: { serial: 'ab12', issued_at: '2026-10-01T12:00:00Z', not_after: '2999-02-01T12:00:00Z', renew_after: '2999-01-20T12:00:00Z' }
+      }] })
+      kernelApi.setKernelAgentCertificateLifetime.mockResolvedValue({ node: 'proxy-5', days: 90 })
+      await renderPage('/admin/nodes/5?section=credentials')
+      const field = await screen.findByRole('spinbutton', { name: 'Certificate lifetime (days)' })
+      await waitFor(() => expect(field.value).toBe('30'))
+      expect(screen.getByText('For nodes that stay offline for long periods. Takes effect from the next renewal.')).toBeTruthy()
+      expect(screen.getByTestId('node-cert-lifetime-not-after').textContent).toContain('2999-02-01')
+      await user.clear(field)
+      await user.type(field, '90')
+      await user.tab()
+      await user.click(screen.getByTestId('node-cert-lifetime-save'))
+      await waitFor(() => expect(kernelApi.setKernelAgentCertificateLifetime).toHaveBeenCalledWith({ node: 'proxy-5', days: 90 }))
     })
   })
 

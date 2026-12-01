@@ -44,6 +44,17 @@ Manual action required:
 - Approve rollback windows and maintenance windows.
 - Confirm retention policy for traffic logs and audit logs.
 
+Database backups taken before migration 0061 (mesh network key sealing) hold network keys in plaintext. Operators must destroy or encrypt them according to the backup policy (a backup also carries its own `root.key`, so sealing alone does not protect a backup bundle). This includes the pre-migration backup written automatically at the upgrade, and every earlier daily and manual backup. Affected tables and columns:
+
+- `v5_mesh_region.secret`: the plaintext network key of each region (the column is emptied by 0061).
+- `v4_kernel_node_desired_config.config_json`: the `mesh.networks[].secret` of each stored desired configuration (region keys and legacy network keys).
+- `v4_kernel_node_config_status.reported_hash` and `applied_hash`: before migration 0062 these held the SHA-256 of such a document, from which a weak legacy network key can be guessed offline.
+- `v5_mesh_legacy_network.secret_sealed`: sealed under the root key, so only as strong as the protection of the `root.key` in the same backup.
+
+Migration 0062 (sealing with version and root key in the additional data, hash MACs) needs the root key whenever a sealed mesh key or a reported configuration hash exists: without `root.key` (data_dir) or `module_runtime.ca_kek` the upgrade stops and changes nothing. 0062 cannot be rolled back: an earlier release cannot open the new sealed values, holds every mesh node and pushes their configuration again.
+
+Region keys can be rotated (`rotate-secret`). Legacy network keys cannot be rotated by the panel alone; control access to the old backups.
+
 Required evidence before production migration:
 
 - Migration dry run on a copy of production data.
