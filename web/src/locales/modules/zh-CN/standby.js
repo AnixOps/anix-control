@@ -9,6 +9,7 @@ export default {
       prepare: '准备通道…',
       allReality: '全部切换至第一档',
       allXhttp: '全部切换至第二档',
+      bulkSwitch: '批量切换',
       allOff: '全部切回',
       loadFailed: '无法加载过境链路',
       emptyTitle: '暂无跨境链路',
