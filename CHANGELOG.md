@@ -2,6 +2,479 @@
 
 ## Unreleased
 
+## 5.0.18 - 2026-11-29
+
+### Changed
+
+- The subscription page warns instead of hiding the AnixOps Net downloads when
+  the reverse proxy marks a request from mainland China
+  (`X-AnixOps-Region: mainland`, the AnixOps-ansible default
+  `control_region_mode=warn`). A `451` (block mode) still hides the files.
+- Mesh: the intranet mesh runs in release builds; feature `mesh` is now
+  stable, so the mesh routes no longer answer `feature_disabled` and the Agent
+  negotiation offers `mesh.v1` in releases. The four default regions stay
+  disabled until an administrator enables them. A node receives a mesh
+  configuration only as a member of an enabled region (or while it waits for
+  its region), and a legacy network is delivered only to the bridge nodes and
+  delivery members registered for it, so nothing changes on a node until a
+  region is enabled or a legacy network is registered.
+- `TERMS.md` follows terms 2.2.1: the region clause no longer says our own
+  download channels refuse requests from mainland China. Wording only.
+
+### Fixed
+
+- TestAgentControlServerAdvertisesTheDataPlane and the other Agent Control tests that read the manager right after the HelloAck no longer fail at random: they now wait for the session, which the server registers just after the ack by design (test-only fix, no product change).
+- The protocol runtime compatibility tests no longer fail at random when two
+  Agent Control fixtures drew the same node id: ids now count up within the
+  test process and inherit no revision from an earlier test.
+- The forward configuration push test no longer fails at random: it now waits for the snapshot counter, which is bumped just after the send, instead of reading it the instant the snapshot arrives.
+- A test-only fix makes the lease tests wait for the lease elector to stop before the test's temporary database is removed.
+- Release: the Release Tag workflow with `replace_unreleased` also deletes the
+  old tag from its own checkout, so it can create the new tag instead of
+  failing with "tag already exists" after deleting the remote one.
+
+## 5.0.17 - 2026-11-29
+
+### Changed
+
+- Control installs Agent v5.0.14 on nodes (was v5.0.13).
+- Migration 0062 is one-way: upgrading from a release before 5.0.16 runs it, it seals the mesh network keys in the new form and converts the stored configuration hashes to `h1:` MACs, and a program from before it opens neither. Restore a backup instead of running an older release on a migrated database; see `docs/manual-intervention.md`. It needs the root key when a value must be converted.
+
+## 5.0.16 - 2026-11-29
+
+### Added
+
+- An administrator can give a node a longer Agent certificate lifetime, 7 to 90 days (default 7), for machines that stay offline for long periods: the 凭据 tab of the node page has a 证书有效期（天） field and `PUT /api/v4/kernel/agents/certificate-lifetime` sets it (audited as `agent_certificate_lifetime_set`). It applies from the node's next enrollment or renewal, for every Agent version; the trust bundle keeps retired CAs for the longest lifetime. Migration `0067_agent_cert_lifetime` adds the column to `v5_node` and `v5_forward_node`. Forward link certificates are unchanged.
+- Mesh: a node that is in no region reports its platform and features with no networks (Agent #223). The report is accepted and only the platform and features are kept; it is not a member status, makes no member view and writes no warning log. A report with networks from such a node is still refused.
+- Mesh: a delivered network held back because its port clashes with a kept local legacy network shows the danger warning "Conflicts with the port of a kept local legacy network" with the port and no takeover hint. A delivered network whose alert has no or an unknown reason shows "Local legacy network not managed (reason unknown)".
+- Mesh: the host groups page shows which node advertises each group now (the gateway, the backup gateway or none), and notes when the gateway withholds the range because its host cannot carry it. It reads the `hostGroups` of the status each node reports; a node without it shows nothing extra.
+- Mesh: alert labels for `subnets_left_out`, `advertise_withdrawn`, `ipv6_forwarding_off`, `subnet_router_lock_held` and `reverse_zones_truncated`.
+- Mesh: a legacy network has a delivery set of members next to its bridge nodes (table `v5_mesh_legacy_member`, migration 0065; no key is stored in it). `GET/POST /api/v4/kernel/mesh/legacy-networks/{id}/members` lists the members and adds one node (`node_ref`, `address`) or several (`members: [{node_ref, address}]`), all or none. A member gets the legacy network item with its address and the network's `listen_port` (listen, and peers that point to the other nodes of the delivery set); it does not forward, so the item advertises nothing, its region network advertises no legacy range and it is not counted among the bridge nodes. The node must be in a region, must not bridge the network, must not be in the delivery set of another legacy network, and the port must be free on it (as for a bridge); any platform is accepted. Audited as `mesh_legacy_member_add`.
+- Mesh: `POST /api/v4/kernel/mesh/legacy-networks/{id}/members/migrate-out` (`node_ref` or `node_refs`, all or none) takes nodes out of a legacy network. The node must report the network of its region running in a report received within 3 minutes (409 `legacy_migrate_region_not_running`), and a bridge is refused (400 `legacy_bridge_cannot_migrate`). The state becomes `migrating_out`, the next build leaves the item out, the node and the nodes that pointed to it are rebuilt, and the state turns `migrated` once the node's report no longer lists the network (an item with its code, or a `legacy-local*` item with its name). Audited as `mesh_legacy_member_migrate_out`. There is no way to delete a member.
+- Mesh: when the node's report lists a `legacy-local*` network with the legacy network's name, the panel never delivered it and cannot withdraw it. The node is put in the delivery set first when it is not in it (at the address that network reports, or the given one), the item keeps being delivered (`phase` `replacing`), and it is withdrawn once the report no longer lists the local network and shows the item running. That needs `mesh_legacy_keep` in the report (409 `legacy_migrate_needs_keep`) and one legacy network of that name (409 `legacy_migrate_name_ambiguous`).
+- Mesh: the legacy network list has a "Delivery members…" action: the members with their state (active, migrating out, migrated) and time of joining, adding one node or several, and migrating out, with a confirmation that says the node leaves the network, its legacy connections break and its Agent will not merge the local item back.
+- Mesh: a node whose Agent keeps the legacy network configured by its local installer (reported as `legacy-local`, `legacy-local-2`, ...) is accepted. The network shows on the node as "Local legacy network kept" with a hint to register it under "Legacy networks"; it is not counted in region statistics, bridge online counts or the node state. A delivered network that reports the local legacy configuration unreadable shows the warning "Local legacy configuration unreadable".
+- Mesh: legacy networks for a migration (`/api/v4/kernel/mesh/legacy-networks`, migration 0059). An administrator registers the name, key, mode, virtual subnet, business subnets and access addresses of an existing network; the key is stored sealed and never appears in an answer, an audit record or an error. Mesh nodes designated as bridges get the legacy network next to their home region network, and the home region network advertises the legacy ranges.
+- Mesh: a legacy network warns with `legacy_bridge_insufficient` while a region has fewer than two online bridge nodes; the configuration is delivered all the same. Region, host group, full node and external bridge ranges are checked against the legacy ranges in both directions, and a bridge node cannot move or leave the mesh until its bridge is removed.
+- Mesh: a "Legacy networks" section on the mesh page to register, edit and delete legacy networks and to add and remove their bridge nodes.
+- Mesh: migration 0066 adds the legacy membership record (`v5_mesh_legacy_seen`) and the decommission columns of a legacy network. Each bridge report, bridge peer list and local legacy item is recorded per address (kept 30 days, written at most every 5 minutes per row).
+- Mesh: `GET /admin/kernel/mesh/legacy/:id/progress` shows migrated, still-in-legacy and offline counts, the nodes that still use the legacy network and the readiness conditions (a bridge is present, all bridges report, no member remains, statistics are complete) held for 24 hours.
+- Mesh: `GET` and `POST /admin/kernel/mesh/legacy/:id/decommission` and `POST .../decommission/cancel` start, inspect and cancel the decommission. While withdrawing, the network is delivered to nobody and no region advertises its ranges, without holding any node. When every node of the confirmation set has confirmed the withdrawal, the sealed secret is deleted, the members become migrated and the system writes the operation log `mesh_legacy_key_deleted` (legacy id, code and nodes, never the key). A node confirms only when its report received after the confirmation no longer lists the network and shows its home region network running, its stored desired configuration has no item of the network, and the configuration it applied (revision and hash) is that configuration; a failed apply or a restart that reports no networks never counts.
+- Mesh: `POST .../decommission/drop-nodes` (`node_refs`, `confirm: true`) stops waiting for nodes of the confirmation set while the network is withdrawing, for nodes that will never confirm, and then settles at once (the key is deleted when no node is left pending). It is audited per node (`mesh_legacy_decommission_drop_node`); the web UI offers it as "Stop waiting" on the pending nodes with a dialog that states the consequences.
+- Mesh: the legacy members list shows `unmanaged_reason`, the reason of the Agent alert on the network item, for a member in the replacing phase, and the web UI shows why the replacement does not end.
+- Mesh: `POST .../members/cancel-replace` returns a member in the replacing phase to active.
+- Mesh: the web UI has a progress and decommission sheet, a cancel-replace button, and a node picker with an optional address to replace a non-member.
+- Mesh: error codes `legacy_decommission_not_ready`, `legacy_decommission_done`, `legacy_decommissioning`, `legacy_delete_not_decommissioned`, `legacy_bridge_delivered`, `legacy_region_has_legacy_nodes` and `legacy_member_address_mismatch` (409) have zh-CN and en text, as do the PR-B1 codes.
+- Mesh: a legacy bridge node's platform is the `platform` its Agent reports, else the system recorded when the node joined (`v5_node.server_os`, `<os>/<arch>`), else unknown. The legacy network list shows it for each bridge (`platform`) and warns `legacy_bridge_platform_unknown` when neither source says what a bridge node runs; the item is delivered to such a node all the same.
+- Mesh: assigning a bridge and changing the `listen_port` of a network that has bridges are compared with the listening ports the panel knows of the node: the enabled inbound protocols of a proxy node, the ports of a forward node (port, API, metrics), the forwarding hops planned on it, its hop ingress port and the ports the forwarding inventory reserves. A conflict is refused with 400 and names the use. Ports of the host that the panel has no row for (other services, raw configuration, temporary proxies) are not compared.
+- Mesh: a managed network now carries `region_info` (the region's code, the directory of enabled regions with their subnets, and the virtual addresses of the region's border nodes) for a device whose kernel lists `mesh_region_info`, and always for Agent nodes (the Agent passes it on only to a kernel that lists the capability). It is display information only; a device without the capability gets no key, and legacy networks never have it.
+- The mesh refuses a configuration in which a node would carry more than 256
+  route prefixes in one network (its advertised ranges plus the host groups it
+  is gateway or backup gateway of), which the kernel would reject as a whole.
+  Creating or changing a host group, adding a legacy network bridge, changing a
+  legacy network's business subnets and making a node a boundary node answer
+  `409 mesh_route_prefixes_exceeded` with the node, the network and the count.
+- Mesh: a node whose report lists the Agent feature `mesh_hold` and whose mesh network key cannot be unsealed now holds only its mesh configuration. The panel sends the mesh member as `{"hold": true}` with the usual region object and no `networks`; the other sections (protocols, users, routes, QoS) are built and pushed as usual, and the stored hash is that of the delivered bytes. Nodes that do not report `mesh_hold` keep the whole-node hold (no new snapshot). The member list shows 「组网配置暂缓中」 (`mesh_held`) while an Agent reports `held: true`.
+- `anix-control mesh reseal-secrets --old-root-key <file>` re-seals both key tables and the stored desired configuration after a root key change; the nodes receive one full redelivery.
+- Mesh: the setting `transition_port` (default 11012, 1024 to 65535). It differs from the region port, the responder port and every legacy `listen_port`, and the responder port and a legacy `listen_port` are refused when they equal it. A node whose legacy network comes from the machine (installer registration, a reported `legacy-local*` network, or a `legacy_network_unmanaged` alert with reason `kept` or `name_taken`) gets its region network on that port, and its peers use it too; the member view shows `on_transition_port`.
+- Mesh: administrators register the names of the local legacy networks a node already runs (`GET/POST /api/v4/kernel/mesh/nodes/{node_ref}/local-legacy`, `DELETE .../local-legacy/{id}`, table `v5_mesh_node_local_legacy`, migration 0064, operation logs `mesh_local_legacy_add` and `mesh_local_legacy_remove`). A node with a registered name that is not yet entered under legacy networks, and whose Agent does not report `mesh_legacy_keep`, keeps its stored mesh section byte for byte (other sections update as usual); the member view lists the names in `held_for_local_legacy` and the page asks to enter the legacy network first. A registered node that never reported its features gets only the waiting member.
+- Mesh: the legacy network list warns `legacy_port_conflict` when its listen port is another known listening port of a bridge node; the reverse proxy, temporary proxy, L2 standby and forwarding inventory ports avoid legacy listen ports and the transition port.
+- Mesh: the settings page edits the responder port and the transition port.
+
+### Changed
+
+- Mesh: `legacy_network_unmanaged` on a delivered network is classified by its reason alone and the detail is shown only; the exact-detail matching and the old long form of the kept-network detail are removed. A missing or unknown reason is no longer read as an unreadable configuration. A kept entry is named by its `name`, then by the detail of the reason `kept`.
+- Mesh: a Windows node can no longer be chosen as a host group gateway or backup gateway, because it cannot carry the group's range and yields it. Creating or changing a host group with such a node is refused with 400 `mesh_host_group_gateway_windows`; a node whose platform is unknown is still allowed. A stored host group whose gateway or backup gateway runs Windows shows the warning `gateway_windows` and is not changed. The gateway and backup gateway pickers disable Windows nodes.
+- Mesh: the kernel capabilities of a node are read from the `kernel_features` array of its `mesh.status` report when the Agent sends it (Agent #224), apart from the Agent's own `features`. A report without the key is read as before. An empty `kernel_features` means the kernel status was unreadable and is treated as unknown, so it never shows the external bridge as unsupported.
+- Mesh: the settings page asks for a second confirmation when the transition port or the responder port changes, because nodes switch ports and their connections are briefly asymmetric.
+- Mesh: the member view (`transition_port_conflict`) and the registration of a local legacy network report another known listener on the transition port of the node; the registration is kept.
+- Mesh: the refresh of every member that a node's report asks for (its hold or transition port state flipped) runs at most once per 30 seconds and node; a flip back inside the window is one more refresh at the end of it, so the last state is not lost. Changes an administrator makes are not limited.
+- Mesh: a node in the delivery set of a legacy network cannot be moved out of its region or the mesh, and a legacy network that still has delivered members cannot be deleted; they leave only by migrating out.
+- Mesh: a legacy network can be deleted only when it is decommissioned or has no bridge or member, and a bridge whose node still has the network delivered cannot be removed.
+- Mesh: the reported local address of a kept legacy item wins when a member is added or replaced; a different given address is refused, and an address used by another node is refused.
+- Mesh: a legacy bridge is online only when its report is fresh and both the legacy network item and the network of the node's home region (its id is the region code) are running, so a bridge whose region network is down no longer counts toward the bridge alerts.
+- Mesh: assigning a legacy bridge is refused with 400 `legacy_bridge_platform_unknown` when neither the report nor the join record says what the node runs (it must first report with a new Agent or be recorded when it joins); a known non-Linux node is still refused with `legacy_bridge_linux_only`. A bridge node that is known not to run Linux is not given a legacy network item it never had (the region network is delivered as usual) and the list warns `legacy_bridge_platform_unsupported`. An item it already has is kept in its configuration as it is until the network is migrated out, because the Agent retires an item that is left out.
+- Mesh: the name of a legacy network never changes after registration (an update with another name is refused with 400), it is unique among the legacy networks by bytes and is never the network name `mesh-<code>` of a region.
+- Mesh: the form suggests a free port from 11011 that is not 11010 (region network), 11012 (transition) or 11013 (responder).
+- Mesh: the local legacy networks a node keeps are classified by the reason of their alert alone; the name of a kept network is the one the entry reports, and none is taken from the text of an alert.
+- Mesh: the comments and the README state that zeroing opened network keys is best effort, because Go strings and the runtime may keep copies.
+- Mesh: the limit of 256 route prefixes per node in one network now also counts the routes of the node's external network bridge (`external_bridge.routes`, home network only), as the kernel does. The build of the node's configuration holds it, the save of a bridge (create or update) and of every other change checks it and answers 409 `mesh_route_prefixes_exceeded` (the message lists the advertised ranges, the external bridge routes and the host groups), and the list of held nodes counts the same way.
+- Creating a mesh region, enabling it, changing its range, adding a boundary
+  node and moving a node to another region (also by approving a region change)
+  answer `409 mesh_route_prefixes_exceeded` when a node would carry more than
+  256 route prefixes in a network, instead of leaving the node's mesh
+  configuration held when it is built.
+- Enabling a mesh region also counts the route prefixes of the nodes in it and
+  answers `409 mesh_route_prefixes_exceeded` when one of them would carry more
+  than 256, instead of leaving its mesh configuration held when it is built.
+- Migration 0062 is one-way: it seals the mesh network keys in the new form and converts the stored configuration hashes to `h1:` MACs, and a program from before it opens neither (every mesh node would be held, and each node's configuration pushed again every minute). Restore a backup instead of running an older release on a migrated database; see `docs/manual-intervention.md`.
+- Mesh: a legacy bridge node that is not known to run Linux is not counted online and its region network does not advertise the legacy subnets; the legacy network item itself is still delivered.
+- Mesh: the suggested legacy listen port skips the saved responder and transition ports and the other known ports of the bridge nodes.
+- Mesh: the design document describes the zeroing of unsealed keys as best-effort.
+
+### Fixed
+
+- Frontend E2E: the axe sweep of the forward route editor (copy and HA scenarios) no longer samples the Save button half way through its enable fade, which reported a flaky `color-contrast` finding. The fixture waits for the preview to finish, the button to be enabled and its transitions to end; CI also prints per-test durations with the `list` reporter.
+- The Agent installer checks the host's identity as the Agent's user. Run as root, the check reported the identity as invalid, so running the same install command again without a token failed with "this host's Agent has no valid identity: a token (-t) is required".
+- Mesh: Linux bridge nodes were reported as unsupported because the Agent feature `mesh_legacy_keep` was read as a kernel capability. Agent-only features are now excluded from the kernel capability checks.
+- Mesh: a legacy bridge node that does not forward (known non-Linux, or platform unknown) no longer advertises the region ranges in its legacy network item either; the item is still delivered under the usual rule.
+- Mesh: when the hold of a node for its local legacy network ends, or its transition port state changes, every member is told to rebuild its configuration, so the peers that point to the node follow its port.
+- Mesh: a settings request without `transition_port` or `responder_port` keeps the saved value (0 is still the default).
+- Mesh: a legacy network item no longer listens on the same port as the region network of its bridge node. Each legacy network has a required `listen_port` (migration 0060, 1024 to 65535, not the region network port or the responder port, unique among the legacy networks); the item's `listen` and the peers that point to the network's other bridge nodes use it, and registered peers keep the port as entered. The form suggests the first unused port from 11011.
+- Mesh: the bridge counts are `bridge_alerts` (`legacy_bridge_missing` when no designated bridge of a region is online, `legacy_bridge_insufficient` with one, one `legacy_bridge_missing` without a region when no bridge is designated); `legacy_bridge_insufficient` is no longer in `warnings`. Regions without designated bridges are not alerted.
+- Mesh: business subnets of a legacy network are checked against full node subnets, external bridge routes and the other legacy networks, and the range against their subnets, in both orders.
+- Mesh: creating or changing a legacy network answers the same view as the list. Region and legacy network codes starting with `legacy-local` are refused. The list zeroes the opened key bytes at once. `bridge_address_conflict` warns when a report shows another peer on a bridge address. The page asks before the designated bridges of a region stay or drop below two.
+- Mesh: the ids the panel delivers to a node (`delivered_ids`) skip disabled regions and the legacy networks bridged from them; the page treats a reported network as a kept local one only outside them. A delivered network held back by the name of a kept local network warns with `local_legacy_name_taken`, the Agent's text is a hint, each kept network shows whether it runs and whether the kernel refused it, and the takeover and registration hints are corrected.
+- Mesh: legacy bridge nodes must run Linux. Adding a bridge is refused with 400 `legacy_bridge_linux_only` when the node's latest `mesh.status` reports a top-level `platform` other than `linux` (Agent #222); a missing `platform` counts as linux because older Agents are Linux-only builds, and no status at all is allowed. A listed network whose bridge now reports another platform carries the warning `legacy_bridge_platform_unsupported`.
+- Mesh: a region with live legacy bridge or delivered member nodes can no longer be disabled.
+- Mesh: migrating out checks the member state before the region and freshness checks, and one address belongs to at most one non-migrated member of a network (partial unique index).
+- Migration 0063 gives each legacy network after the first one a listen port of its own. Migration 0060 had given every existing network 11011, so a node that bridged two of them listened on one port twice. By id, the first network keeps 11011 and each later one that has the same, an invalid or a reserved port gets the next free one that is not 11010, 11012 or the saved responder port (default 11013). A second run changes nothing; bridge nodes get the configuration again with the new port.
+- The list of nodes held for carrying too many route prefixes now counts host
+  groups as the built configuration does: a node that has not reported an
+  instance id is not shown as held for its host groups.
+- A node that would still exceed 256 route prefixes when its configuration is
+  built (for example after a new region) keeps the configuration it has: the
+  mesh configuration is held, nothing is cut, and the member shows
+  `route_prefixes_exceeded` and `mesh_config_held`.
+- Mesh: a device without an Agent that reads its configuration (or enrolls) while its region's network key cannot be unsealed now gets `503` with the error code `mesh_config_held`, instead of a configuration with an empty `networks` list, which a device reads as "stop this network". The answer holds no network and no key. The device keeps the configuration it has and reads again later; `401` is never used for this case.
+- Mesh: the Agent feature `mesh_hold` is listed as an Agent-only name, so a bridge node that reports it is no longer flagged as `bridge_unsupported`.
+- Mesh: sealed network keys are authenticated with additional data that also covers the format version and the root key's version (`v1|<kek_id>|region:<id>`), so a value whose version or key id is changed no longer opens. Migration 0062 seals every region, legacy and orphan value again in the same transaction, gives the stored desired configurations the new references (hash recomputed, revision raised by one, so each affected node gets its configuration once more), and opens each new value at once to compare it with the original; a difference fails the migration and rolls it back. At runtime only the current form opens: the unprefixed AES-GCM values of migration 0059 and the old additional data are read by migrations alone.
+- Mesh: `mesh reseal-secrets` writes an operation log entry of type `mesh_secret_reseal` with the row counts and the old and new key ids, never a key.
+- Mesh: a device enrollment whose region network key cannot be unsealed is answered `503` with the error code `mesh_config_held` and rolls back as a whole: the one-time enrollment credential is not used up, no device or token is written, and the device enrolls again with the same credential while it is valid, once the key opens. `401` is never used for this case, and neither the answer nor the log holds a key.
+- Backup: `backup verify` (and the verification of a restore) accepts a snapshot taken before migration 0062 whose mesh network keys are still in the old sealed form (additional data without the version and the key id, or the unprefixed legacy keys of migration 0059) when the bundle's root key opens them in that form. It reports that the snapshot needs migration 0062 instead of failing with "the bundle's root.key and database are not a pair", also when the snapshot has no CA. A key the root key opens in no form still fails.
+- The node page shows the Agent version the connected Agent reported, the same value as the node list. It showed `server_version`, which is only the version stored when the node joined and never updates.
+
+### Security
+
+- Mesh: a delivered legacy network item is withdrawn only by migrating the node out; a hold, a platform, a port clash or a changed setting never takes it from a member.
+- Mesh: the sealed legacy secret is cleared once the decommission completes; the decommission operation logs never contain secrets.
+- Mesh: the configuration hashes an Agent reports (`v4_kernel_node_config_status.reported_hash` and `applied_hash`) are stored as `h1:` and the HMAC-SHA256 of the hash under a key derived from the root key (label `anixops config hash mac v1`), instead of the raw hash of a document that holds network keys, which a database reader could use to guess a weak legacy network key offline. A reported hash is compared by taking the MAC of the freshly computed hash; the hash of each stored row is kept in a small in-memory cache so a verdict or a list does not unseal the keys again. The two columns are not returned by any API. Migration 0062 converts the stored values in place and fails clearly when there is a value to convert and no root key. The previous changelog entry said the delivered hash is never stored; the hash an Agent reports was, and no longer is.
+- Mesh: a database backup taken before migration 0061 holds the network keys in plaintext; see `docs/manual-intervention.md`.
+- Mesh: network keys are sealed in the database. Region keys (new column `secret_sealed`, migration 0061) and legacy network keys use XChaCha20-Poly1305 under keys derived from the root key, stored as `v1:<kek_id>:<base64>` with the row as additional data. The old plaintext `secret` column is cleared and never written again, and the unprefixed AES-GCM values of migration 0059 are re-sealed to the new format.
+- Mesh: the stored desired configuration holds a reference to the sealed key instead of the key. The key is opened in memory only when the configuration is pushed, so the document an Agent receives is unchanged. The stored hash covers the reference form; the hash sent and compared is that of the delivered document (the wire hash, computed from the stored row), which is what the Agent checks and echoes. The delivered document and its hash are not stored as such: the hash an Agent reports is stored only as a keyed MAC of it (see the Security entry of the following release). A document without a reference has the same two hashes. Migration 0061 rewrites existing rows (no plaintext left, hash recomputed, revision raised).
+- Mesh: when any network key of a node (a region's or a legacy network's) cannot be unsealed, the panel holds the node's whole mesh configuration instead of dropping that item, because the Agent retires a dropped item for good. No new desired configuration is stored (the old row stays), nothing is pushed, and a document with a corrupted reference is never sent partly. The region or legacy network is marked `secret_unavailable` and the node `mesh_config_held`. When a stored plaintext network matches no region or legacy record, migration 0061 does not fail (a failing migration would keep the panel from starting) and does not drop it: it seals the key under a new `orphan` reference kind (label `anixops mesh orphan secret v1`, additional data `orphan:<node ref>:<network id>`), logs one warning per orphan with the node and network and never the key, and the push path never opens it, so the node stays held with no snapshot sent. The next rebuild of the node replaces the row and ends the hold: a connected config.v1 Agent triggers it on Hello and every minute; the panel does not rebuild at startup, so for any other node an admin "sync node" clears the hold. `mesh reseal-secrets` re-seals orphan references too. `rootkeycheck` verifies region and legacy keys.
+
+## 5.0.15 - 2026-11-29
+
+### Added
+
+- 节点: the Agent section of an offline node names when its certificate runs out: ends within two days (renews once the node is online), expired but still renewable until a date (90 days), or no longer valid and the node must be enrolled again. The `agent_certificate_expiring` alert says the same for an expired certificate, so the administrator is notified once the grace has passed.
+- 访问统计: filter by transport (`transport=tcp|udp` on the admin and user destination routes). The answer splits the traffic into TCP and UDP and lists each destination's transports, and the console shows both.
+- Nodes can be moved into a node group by hand, one row at a time or the
+  selected rows together (移动到节点组), or taken out of every group
+  (`POST /api/v4/kernel/node-groups/move`, audited per node as
+  `node_group_move`). The group's join defaults are not applied; its relays
+  reach the nodes at their next configuration refresh. A group's node cap
+  limits joins only.
+- The node list shows the node group column by default and filters by group
+  (`?group=<id>`, `0` for nodes without a group; `GET /api/v4/admin/nodes`
+  takes `node_group_id=0`).
+- The groups tab (now 分组) lists the mesh regions as network groups next to
+  the node groups: a node is in one node group and, independently, in one
+  mesh region.
+- 组网: node status names two more reasons the Agent holds a network back: the node kernel does not take the admission list, and the network's kind is neither managed nor legacy.
+- Mesh custom paths: a waypoint without a static key in the admission
+  list is marked `path_waypoint_not_admitted`. The node alert
+  `paths_unsupported` is labelled. Subnet targets are IPv4 only, and the
+  form now says so.
+- Mesh: custom paths. An administrator can define, for one node or full
+  node device of a region, the path to a peer or a private subnet through
+  1 to 6 waypoints (`/api/v4/kernel/mesh/paths`, section 自定义路径 of the
+  组网 page). Paths are stored by member and delivered in each network's
+  `routing.paths` with the members' current addresses; a path whose member
+  no longer resolves is left out and flagged, and a device without an Agent
+  gets paths only when its kernel lists `mesh_paths`. The list shows the
+  state the source reports for each path.
+- Mesh: external network bridges (R36). A node of the mesh can advertise
+  chosen addresses and subnets of another overlay network in its home
+  region (`/api/v4/kernel/mesh/bridges`): its external interface, the
+  routes (single addresses also inside 100.64.0.0/10 and
+  fd7a:115c:a1e0::/48, private subnets outside them and outside the
+  mesh's own ranges) and the members, devices and host groups allowed
+  through it. The node gets the section `external_bridge` with the allow
+  list expanded to current addresses. An address or segment that leaves
+  an allow list is not given out again until the bridge node reports a
+  list without it applied (migration 0051).
+- Mesh: the intranet name list marks a name that a bridge node's gateway
+  publishes for an address inside the bridge's external routes as an
+  external network device (source `external`, spec section 15.12 item 5).
+  The names delivered to the nodes are unchanged.
+- Mesh: a local device name whose address lies inside the external
+  routes of another bridge node lists those nodes (`bridged_by`), shown
+  as 「经 … 桥接」 in the name list, since the traffic goes through their
+  bridge. The device name form says to pick the bridge node as the
+  gateway of an external network device. The design document lists every
+  name source.
+- Mesh: `bridged_by` lists only the bridge nodes of the gateway's own
+  region, since a bridge advertises its routes only in its home region.
+- Mesh: the node list marks nodes that run a network without forward secrecy (the Agent-reported `networks[].forward_secrecy` of running networks). Nothing is shown when the field is missing.
+- 组网: an enrollment credential of the role 完整节点 enrolls a router or server without an Agent as a full mesh node. It gets a fixed address of its region's server segment (given on the credential and kept until it is used, or the lowest free one), which is never reclaimed, listens on TCP and UDP 11010, and advertises only the local subnets an administrator confirms in the device list (`PUT /api/v4/kernel/mesh/devices/:device_id/subnets`, audited as `mesh_device_subnets`; migration 0048).
+- Mesh: a host group is warned (`gateway_instance_shared`) when another
+  node of its gateway's region reports the instance id of the gateway or
+  the standby gateway, since the group names its gateways by instance id.
+  Nodes without a membership in that region are not counted.
+- 组网: every region network is sent as a managed network with its admission list, `native_keys`: the static public keys of its member nodes, as their Agents report them, and of its enrolled devices without an Agent, which give their key at enrollment or in their first report after it and cannot change it afterwards. A new or changed key reaches the region's nodes at once. Revoking or deleting a device takes its key off the list, so the nodes refuse it at once instead of needing a new network key. The device list marks devices that have not given a key yet or report another one, and node status shows a refused peer that is not on the list (migration 0050).
+- 组网: a network the node kernel holds until the admission list names its key shows as on hold, with the reason. Only a report sent with the device's current token binds its static key, a revoked device releases its key, a key a member or another device has is not bound, and a retried enrollment cannot change a bound key.
+- Mesh: region directory, preferred region and automatic region choice for
+  kernel 0.4 (appendix D of the mesh protocol). A credential can name a
+  `preferred_region`, and the mesh settings hold a default one and the
+  responder port (migrations 0055, 0056): when the device's latencies
+  choose the region, the preferred region's latency counts 0.8 times, ties
+  go by sort then id. Devices read the directory with a credential (not
+  consumed) or a device token (`GET /api/v5/mesh/device/directory`). The
+  configurations carry the `region` object (current region, basis, directory,
+  the probe responder of a border node) and the per-network `region_request`
+  state, for the kernel capabilities `mesh_region_probe` and
+  `mesh_region_request_state` (the basis is stored, migration 0057). A
+  pending region request can be withdrawn (`DELETE
+  /api/v5/mesh/device/region-change`, the Agent payload
+  `{"withdraw": true}`). An administrator can add an Agent node with an
+  automatic region (`/api/v4/kernel/mesh/auto-members`, migration 0058):
+  its reported latencies place it. A node's region suggestion is kept and
+  answered as `region_suggestion` in the member and device lists.
+- Mesh: node and device configurations carry the region's resolver address
+  as `dns.resolver_address` (spec section 15.9.2, item 8): nodes no longer
+  derive it. While a device still holds the address from before it was
+  reserved, it is not delivered and the region is marked
+  `resolver_address_held`; it is delivered once the device takes another
+  address. Agents leave the field out for kernels that do not take it.
+- Mesh: subnet requests from full nodes (R35). A full node without an
+  Agent, such as a router, asks with its device token to advertise its
+  local subnets (`POST /api/v5/mesh/device/subnet-request`, at most 16
+  private IPv4 networks; an empty list withdraws the request). The device
+  list shows the pending request, and an administrator approves it, which
+  replaces the confirmed subnets under the usual overlap checks, or
+  rejects it (`/api/v4/kernel/mesh/devices/:device_id/subnet-request`;
+  migration 0052).
+- Node groups hold their region relays (`relays`, host:port) and the
+  relays' release caches (`release_caches`, https), migration 0049. The
+  group's install command and a group node's enrollment command carry
+  `--relay` and `--release-cache`; `install.sh` checks Control through the
+  relays (one working is enough, none fails the preflight), joins through
+  them and writes `GRPCRelays` and `ReleaseCaches` into the Agent's
+  configuration. Nodes that already joined get the route in their desired
+  configuration as `control_route` (an Agent without support ignores it).
+
+### Changed
+
+- `TERMS.md` follows the baseline 2.2.0: section 1 adds 「提供地区」, the
+  AnixOps Net client is not offered in mainland China. A new clause, so no
+  new consent is asked.
+- The ANX client section of the subscription page states that the client is
+  not offered in mainland China. When the reverse proxy answers the client
+  route with `451`, the section says downloads are not available in this
+  region instead of hiding (docs/reference/client-downloads.md, Region).
+- 访问统计: the categories are finer. Updates, cloud storage, development, productivity, shopping and payments, ads and analytics and network services are their own categories, so `web` no longer hides most of the traffic; the download category keeps game content servers and torrent sites. The QoS defaults put download, update, cloud storage and developer traffic at low priority.
+- The node group sheet labels its defaults as applying only to nodes that
+  join later.
+- Mesh: a device without an Agent gets its region network only when its
+  kernel lists `mesh_native_keys` (region networks admit only the keys
+  they list, which an older kernel ignores), and `dns.resolver_address`
+  only with `mesh_resolver_address`. The capabilities come from the
+  `features` of the enroll request or of `GET /api/v5/mesh/device/config`
+  (comma separated), or else from the top-level `features` of the
+  device's latest report. The device list marks an enrolled device that
+  has not named `mesh_native_keys` (`native_keys_unsupported`).
+- 组网: an intranet name that more than one entry has goes to the nodes with each of its addresses (R28); the kernel answers them all and marks the name. Name normalization replaces combining marks too and encodes a node's name whole before cutting it to 63 bytes. A reserved range (an old network during a migration) has the regions' prefix length. A region change request to a disabled region is refused, and approving one whose region was disabled since is refused.
+- Mesh: the host group list returns `gateway_shared_with` and
+  `standby_shared_with`, the nodes that report the same instance id, and the
+  standby has its own warning, `standby_instance_shared`. The page names the
+  nodes and explains the usual cause.
+- Upgrade: a domain suffix saved earlier under `home.arpa` (or any other
+  suffix outside `internal`) stops intranet names on every node as soon
+  as the panel is upgraded. Open 组网 → 设置 before or right after the
+  upgrade and save a suffix under `internal`, such as `mesh.internal`.
+  Until then the settings, the name list and the device list say the
+  names are not delivered, and the devices show no full names.
+- Mesh: while the saved suffix breaks the rule, the disabled `dns`
+  section carries no `resolver_address` either, so no node intercepts
+  queries it would not answer. The suffix is lowercased for ASCII letters
+  only, as in the client and the settings form.
+- Mesh: the intranet domain suffix now follows the kernel's rule. It must
+  have at least two labels and lie under `internal` (default
+  `mesh.internal`). It is compared without one final dot and in
+  lowercase, and has at most 172 characters. The root, any single label,
+  `arpa` and everything under it (including `home.arpa`), `local` and
+  everything under it, and every other domain are refused. The settings
+  page explains the reason before saving. A suffix saved before this rule
+  is no longer delivered: nodes get `dns.enabled: false` with no names,
+  and the settings show `name_suffix_invalid` until a valid suffix is
+  saved.
+- 组网: intranet names use the character data of Unicode 15.1.0 from a generated table shared with the node kernel: each character takes its simple lowercase mapping (İ becomes i), and characters unassigned in that version become hyphens. A long non-ASCII name drops whole characters until its encoded label fits in 63 bytes, instead of being cut inside the encoding.
+- 组网: the enrollment page states that credentials are for this platform's clients, installer and router package only; nodes of other implementations do not join a managed network directly and stay in the old network, bridged by this platform's nodes.
+- Mesh: the last usable address of each region's range (for example
+  `.255.254` of a /16) is the region's fixed resolver address (spec
+  section 15.9.2, item 8) and is given to no node, so the device pool is
+  one address smaller. The region list returns it as `resolver_address`.
+  A device that held it before is marked `reserved_address`, is never
+  reclaimed, and can take a pool address with "Assign new address".
+- Mesh: a region range, the host group supernet, a host group segment or a
+  full node's advertised subnet overlapping 100.64.0.0/10 is marked
+  `shared_address_space` (spec section 15.4, coexistence with other
+  overlay software). The region, settings and advertised subnet forms
+  show the warning as the range is typed. Such ranges are still accepted.
+- Mesh: the device pool usage counts only pool addresses, not a full
+  node's fixed address nor a reserved resolver address.
+- Control's `/install*` routes rate limit region relays (`grpc.relay_sources`)
+  with a budget of their own (50/s, burst 200) instead of the public
+  per-address one (5/s, burst 10): every install of a region reaches
+  Control from its relay's address.
+- `install.sh` takes any HTTP answer through a relay (TLS completed with
+  Control's certificate) as the relay carrying Control; a busy Control
+  (HTTP 429) is retried by the downloads instead of ruling the relay out.
+  A metadata failure through a relay names the relay and Control's load
+  instead of suggesting a direct request.
+- With several relays, the rendered command tries each in turn for the
+  script and reads it whole before bash runs it.
+- An Agent zip from a release cache is installed only with its release
+  signature; the signature comes from the mirror or from Control through
+  the relay.
+- Re-running a group's command on a node whose configuration lacks the
+  route sets `GRPCRelays` and `ReleaseCaches` in place and keeps every
+  other line (the Forward section, manual edits); a configuration that
+  cannot be edited line by line is rewritten as before, the old one kept.
+- A zip from a release cache needs OpenSSL 3 to check its signature: the
+  installer requires `openssl` with `--release-cache`, and refuses the zip
+  when its OpenSSL cannot verify Ed25519.
+- A configuration rewritten for the route (one that cannot be edited line
+  by line) keeps the node's one-line Forward section.
+- Running a group's command with relays removes the route the Agent stored
+  from Control (`control-route-*.json` in the stream state directory), so
+  the command's route applies; Control sends its current route again over
+  the stream.
+- With `--relay`, `install.sh` never contacts Control directly (R34): every
+  request to Control's https address goes through the first relay that
+  forwards Control's https port (same port number, AnixOps-ansible
+  `region_relay_control_https`); the rendered command fetches the script
+  through the first relay too (`curl --connect-to`). `/install/ip` is not
+  asked through a relay. With `--release-cache`, the Agent zip comes from
+  the caches first, by its SHA-256.
+- Re-running a group's command with relays on a node installed directly
+  rewrites its configuration with the route (backup kept), so it moves
+  behind the relays.
+- Relay and cache ports must be plain numbers (no sign, no leading zero),
+  as the installer requires.
+- The `control_route` contract: an empty or missing relay list never means
+  "reach Control directly"; only an explicit `direct: true`, which Control
+  does not send yet, would.
+
+### Removed
+
+- The node tag `legacy-node` (the only tag of the nodes from before the 5.0
+  Agent) is cleared (migration 0053, data only).
+
+### Fixed
+
+- A node that was offline longer than its Agent certificate's 7 days comes
+  back by itself: `AgentEnrollment.Renew` accepts a certificate that expired
+  at most 90 days ago when it is not revoked and the node is enabled, and
+  issues a new one. Before, such a node needed a new enrollment token and a
+  rerun of the install command. Needs the matching Agent release. An expired
+  certificate still authenticates nothing else; a revoked or disabled node
+  never renews. Behind an nginx gRPC edge the expired certificate is refused
+  by nginx, as before.
+- 组网: choosing a node's, a full node's or a device's address locks its region on PostgreSQL, so two changes at once can no longer give one address to two members; saving two full nodes' subnets at once takes turns, so overlapping subnets are refused. A full node credential keeps its address only until it expires; a region's new range clears the addresses its unused credentials keep, and deleting a region removes its unused credentials. The advertised subnets request is limited to 16 KiB.
+- 组网: changing or deleting a region locks it first, so a node or device joining at the same time can no longer keep an address outside the new range or in a deleted region. Changes that choose addresses in several regions lock every region in one order, and a deadlock or serialization failure runs the change again. Giving a device its address reads the device again under the region's lock. A new region code alone keeps the addresses unused full node credentials reserve. Regions, the host group supernet and reserved ranges can no longer overlap a full node's confirmed subnets, and these changes take turns. The address locks are tested with concurrent changes on PostgreSQL in CI.
+- 组网: a static key a node reports is not taken when a device or another node has it, so revoking that device always takes its key off the admission list.
+- 组网: a region change request no longer locks its target region after the member or device, the order opposite to approvals and moves, so a request at the same time as a move no longer ends in a database error. Deleting a device or removing a node locks its row before its pending changes, in the order an approval takes them. A device's configuration that gives it an address uses the region as read under the lock.
+- Mesh custom paths: a host group can no longer be created over a path's
+  subnet target, which made the kernel refuse the source node's whole
+  configuration. An explicit segment holding a target is refused, and an
+  automatic segment skips it. Saving a path and creating a group take the
+  same lock. A conflict that already exists is checked again at delivery:
+  the path is left out and marked `path_target_in_host_group`.
+- Deleting a device or removing a node from the mesh deletes every path
+  that names it, so a node rejoining under the same identity does not
+  inherit old paths. The audit records of both actions carry
+  `paths_deleted`.
+- 组网: renaming a device while it moves to another region or gets a new address no longer writes back its old region and address; each change writes only its own fields. A full node's new address locks the device before its full node record, in the order a delete takes them. A host group or name whose gateway is removed at the same time is refused instead of keeping a gateway that left the mesh.
+- Mesh: a device without an Agent gets the `dns` section only when its
+  kernel lists `mesh_dns`. The `features` of a configuration read are
+  limited to 4 KiB and 64 names, those of an enroll request to 64 names
+  (400 otherwise).
+- Mesh: a bridge node's report without `externalBridge` no longer releases
+  the addresses held for it. Only an explicit `null` observed after the
+  bridge was removed shows the node no longer bridges; a missing value is
+  unknown, as the kernel may still bridge with the old allow list. A
+  report with the alert `external_bridge_unsupported` and no
+  `externalBridge` counts as a node running no bridge.
+  Two consecutive reports received after the removal must both show the
+  release, so a late or out-of-order report cannot release alone.
+  A node's report observed before the stored one is dropped, and reading
+  the previous report, storing the new one and releasing holds happen
+  under one lock.
+  Only a report received within two minutes of the stored one counts as
+  out of order (logged and counted); later, an earlier observed time is
+  taken as the node's clock set back and the report is accepted.
+  While a network reports `external_bridge_downgrade_residue` (old bridge
+  rules may remain after a kernel downgrade), nothing held there is
+  released, even with `null` or `external_bridge_unsupported`; the alert
+  is shown as 外部网络桥接规则可能残留，请清理后删除记录文件.
+  The alert `external_bridge_lock_held` (another process on the host holds
+  the bridge lock) is labelled and, like
+  `external_bridge_downgrade_residue`, releases nothing while reported:
+  the holder may be an old instance that hangs with its rules in force.
+- 组网: two region change requests for one member at once no longer both stay pending on PostgreSQL, and a direct move settles only changes still pending.
+- Mesh: a host group whose standby reports the gateway's instance id no longer
+  delivers `backup_gateway`; the kernel rejected the region's configuration
+  when it equalled the gateway.
+- Mesh: the shared instance id warning of a host group also counts the boundary
+  nodes of other regions that are members of the gateway's region.
+- 组网: the region list marks a node whose static key a device or another node has, including a repeat from before the check, instead of only writing a server log line; the node's key is written only if no other owner took it in the same statement.
+- 组网: a device or node deleted while it was being moved, renamed or given an address no longer comes back. Writes to devices, regions, host groups and names now refuse a row deleted meanwhile, and a node is moved only while it is still in the mesh. A region change request locks its target region first, so the region cannot be deleted while a request for it is written. A device's configuration read just as its region is disabled answers no network.
+- Mesh: the `paths_deleted` count in the `mesh_device_delete` and
+  `mesh_member_remove` audit records is now the number of paths the
+  deletion itself removed. Before, it was read before the deletion
+  transaction.
+- 组网: every change that gives an address reads its region under the region's lock, so a range changed at the same time can no longer leave a node, device or credential with an address of the old range; an enrollment by latency checks again that the chosen region is still enabled. A boundary node added while a region is created joins the new region too. A change that collided waits a short random time before it runs again. The name table's SHA-256 is checked by the tests, so the copy the node kernel uses cannot drift apart unnoticed.
+- 组网迁区：网络的 `region_request` 只反映成员自己提出的申请；最近一条为管理员发起的变更、
+  或目标地区已删除时为 `null`，不再下发空的地区代码。
+- 组网迁区：成员撤回（设备 `DELETE /api/v5/mesh/device/region-change`、Agent 的
+  `{"withdraw": true}`）只处理成员自己的申请，不再取消管理员发起的待执行移动。
+- Network routes: a route that allows private targets
+  (`TARGET_POLICY_ALLOW_PRIVATE`, administrators' routes only) now tells
+  the exit so. Control lists the route's targets in the exit's
+  `Forwarding.private_targets` for the route's last transport (new
+  `anixops.network.v1` field, additive), and the accepting end may dial
+  exactly those addresses and ports; every other private, loopback or
+  link-local destination stays refused. Before, the setting was dropped
+  for network routes and a route to a LAN address behind the exit never
+  connected. The exit needs an Agent that passes the list on.
+- Route detail: on an ANX route (entry and exit on the network model) the
+  entry checks each target through the whole path, entry to exit to target.
+  These checks were shown as the entry's own upstreams ("hop 1 has an
+  upstream with an open circuit"), which read as if the entry dialed the
+  target directly. They now appear under the targets ("checked end to end by
+  <entry>"), the banner names them end-to-end checks and says when no target
+  is reachable, the health table labels them "End to end", and they no
+  longer mark the entry's dot or feed the entry latency card, which keeps
+  the entry-to-next-hop link round trip.
+
+### Security
+
+- `anix-relay` cache: a source is compared and remembered in one canonical
+  form (lower-case host, re-encoded path; a query or fragment is refused),
+  so another spelling of an allowed file cannot start a new download. A
+  source's learned SHA-256 is forgotten after an hour, so a replaced release
+  can be fetched again.
+- `anix-relay`: the per-source limits count an IPv6 /64 as one source, both
+  `max_connections_per_source` and the cache's `max_requests_per_source`.
+- `anix-relay` cache: new `max_connections` (1024) bounds the open
+  connections from everyone together, and a response may take at most one
+  minute plus twice `fetch_timeout`, so a reader that stops reading cannot
+  hold a connection for ever.
+- `grpc.relay_sources` refuses IPv4-mapped IPv6 ranges such as
+  `::ffff:0.0.0.0/96`, which Go reads as all of IPv4: write IPv4 ranges as
+  IPv4.
+- `anix-relay` cache: downloads are shared per source, whatever hash each
+  request asks for, and keep the file under its real SHA-256; a request
+  that waited for a download slot finds a download that finished meanwhile.
+  New `max_misses_per_source` (30 an hour) bounds the downloads one address
+  starts, and one address never waits on as many sources as there are
+  download slots.
+- `grpc.relay_sources` refuses prefix lengths with a leading zero
+  (`10.0.0.0/08`), which took effect as `/8` without the width check.
+
 ## 5.0.14 - 2026-11-25
 
 ### Added

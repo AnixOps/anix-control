@@ -183,6 +183,11 @@ func TestNetworkForwardKernelHops(t *testing.T) {
 	require.Equal(t, uint32(20022), forward.Listen.Port)
 	require.Empty(t, forward.Segments)
 	require.Equal(t, []string{"proxy-1", "proxy-2", "proxy-3", "proxy-4"}, forward.Checkers())
+	require.False(t, forward.AllowPrivate)
+
+	route.Policy.TargetPolicy = forwardv1.TargetPolicy_TARGET_POLICY_ALLOW_PRIVATE
+	forward, _ = networkForward(route)
+	require.True(t, forward.AllowPrivate)
 
 	route.Hops[2].Engine = forwardv1.Engine_ENGINE_NFTABLES
 	forward, ok = networkForward(route)

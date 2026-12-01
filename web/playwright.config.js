@@ -11,7 +11,8 @@ export default defineConfig({
   retries: process.env.CI ? 2 : 0,
   // The CI runners have 4 vCPUs; Playwright's default would use 2.
   workers: process.env.CI ? 4 : undefined,
-  reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'list',
+  // 'list' prints every test with its duration, so a slow runner is visible.
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: 'http://127.0.0.1:4173',
     // retain-on-failure records every test and throws the passing ones away,

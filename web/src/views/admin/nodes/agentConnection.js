@@ -61,3 +61,27 @@ export function certificateOf(entry, now = Date.now()) {
     revokeReason: record?.revoke_reason || ''
   }
 }
+
+// How long after its end an offline node's Agent may still renew its expired
+// certificate (agentpki.ExpiredRenewalGrace), and how long before its end a
+// valid one is called out.
+const RENEWAL_GRACE_MS = 90 * 24 * 3600 * 1000
+const EXPIRY_WARNING_MS = 2 * 24 * 3600 * 1000
+
+// The notice an offline node's certificate calls for, or null: `expiring`
+// (ends soon, renews once the node is back), `grace` (ended, the Agent still
+// renews until `date`) or `reenroll` (past the grace, or gone after it: the
+// node needs a new enrollment). An online Agent renews by itself.
+export function certificateNoticeOf(entry, now = Date.now()) {
+  if (!entry || connectionTypeOf(entry) !== 'offline') return null
+  const { state, notAfter } = certificateOf(entry, now)
+  const end = timeOf(notAfter)
+  if (state === 'valid' && end !== null && end - now <= EXPIRY_WARNING_MS) return { kind: 'expiring', date: notAfter }
+  if (state === 'expired' && end !== null) {
+    const graceEnd = end + RENEWAL_GRACE_MS
+    return graceEnd > now ? { kind: 'grace', date: new Date(graceEnd).toISOString() } : { kind: 'reenroll', date: notAfter }
+  }
+  // Records are pruned once the grace has passed: a node that was seen has had one.
+  if (state === 'none' && entry.last_seen_at) return { kind: 'reenroll', date: null }
+  return null
+}

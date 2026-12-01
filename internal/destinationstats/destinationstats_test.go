@@ -122,7 +122,17 @@ func TestClassify(t *testing.T) {
 		{"91.108.56.130", "", CategoryMessaging},
 		{"2001:b28:f23d::/48", "", CategoryMessaging},
 		{"2001:b28:f23d::/40", "", CategoryUnknown},
-		{"8.8.8.0/24", "", CategoryUnknown},
+		{"8.8.8.0/24", "", CategoryNetwork},
+		{"8.8.9.0/24", "", CategoryUnknown},
+		{"release-assets.githubusercontent.com", "tls", CategoryDeveloper},
+		{"youtubei.googleapis.com", "quic", CategoryVideo},
+		{"windowsupdate.com", "tls", CategoryUpdate},
+		{"mega.nz", "tls", CategoryCloud},
+		{"outlook.com", "tls", CategoryOffice},
+		{"taobao.com", "tls", CategoryShopping},
+		{"doubleclick.net", "tls", CategoryAds},
+		{"dns.google", "tls", CategoryNetwork},
+		{"gstatic.com", "tls", CategoryWeb},
 		{"chatgpt.com", "tls", CategoryAI},
 		{"spotify.com", "tls", CategoryMusic},
 		{"steamcontent.com", "http", CategoryDownload},
@@ -139,7 +149,7 @@ func TestClassify(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, Classify(tc.domain, tc.protocol), "%s %s", tc.domain, tc.protocol)
 	}
-	for _, category := range []string{CategoryVideo, CategoryMusic, CategoryMessaging, CategorySocial, CategoryGaming, CategoryAI, CategoryDownload} {
+	for _, category := range []string{CategoryVideo, CategoryMusic, CategoryMessaging, CategorySocial, CategoryGaming, CategoryAI, CategoryDownload, CategoryUpdate, CategoryCloud, CategoryDeveloper, CategoryOffice, CategoryShopping, CategoryAds, CategoryNetwork} {
 		found := false
 		for _, rule := range domainRules {
 			found = found || rule == category
@@ -249,10 +259,26 @@ func TestSummarize(t *testing.T) {
 			{Category: CategoryWeb, Totals: Totals{Upload: 1, Download: 1, Connections: 1}},
 		}, summary.Categories)
 		assert.Equal(t, []DomainTotal{
-			{Domain: "youtube.com", Category: CategoryVideo, Totals: Totals{Upload: 20, Download: 990, Connections: 4}},
-			{Domain: "example.com", Category: CategoryDownload, Totals: Totals{Upload: 401, Download: 601, Connections: 10}},
+			{Domain: "youtube.com", Category: CategoryVideo, Transports: []string{TransportTCP, TransportUDP}, Totals: Totals{Upload: 20, Download: 990, Connections: 4}},
+			{Domain: "example.com", Category: CategoryDownload, Transports: []string{TransportTCP}, Totals: Totals{Upload: 401, Download: 601, Connections: 10}},
 		}, summary.Domains)
 		assert.Equal(t, 2, summary.DomainCount)
+		assert.Equal(t, []TransportTotal{
+			{Transport: TransportTCP, Totals: Totals{Upload: 411, Download: 691, Connections: 11}},
+			{Transport: TransportUDP, Totals: Totals{Upload: 10, Download: 900, Connections: 3}},
+		}, summary.Transports)
+
+		query.Transport = TransportUDP
+		udp, err := Summarize(db, query)
+		require.NoError(t, err)
+		assert.Equal(t, TransportUDP, udp.Transport)
+		assert.Equal(t, Totals{Upload: 10, Download: 900, Connections: 3}, udp.Totals)
+		assert.Equal(t, summary.Transports, udp.Transports, "the split ignores the filter")
+		require.Len(t, udp.Domains, 1)
+		assert.Equal(t, "youtube.com", udp.Domains[0].Domain)
+		assert.Equal(t, []string{TransportUDP}, udp.Domains[0].Transports)
+		assert.Equal(t, []CategoryTotal{{Category: CategoryVideo, Totals: Totals{Upload: 10, Download: 900, Connections: 3}}}, udp.Categories)
+		query.Transport = ""
 
 		all, err := Summarize(db, Query{Since: query.Since, Until: query.Until, NodeID: 2, Limit: 1})
 		require.NoError(t, err)
@@ -271,6 +297,12 @@ func TestSummarize(t *testing.T) {
 		assert.NotNil(t, empty.Categories)
 		assert.NotNil(t, empty.Domains)
 	})
+}
+
+func TestTransport(t *testing.T) {
+	for protocol, want := range map[string]string{"quic": TransportUDP, "udp": TransportUDP, "tls": TransportTCP, "http": TransportTCP, "bittorrent": TransportTCP, "": TransportTCP} {
+		assert.Equal(t, want, Transport(protocol), protocol)
+	}
 }
 
 func TestLastHoursBounds(t *testing.T) {

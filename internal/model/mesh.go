@@ -15,13 +15,21 @@ type MeshRegion struct {
 	Name string `gorm:"size:64;not null" json:"name"`
 	// CIDR is the region's virtual range, such as 10.150.0.0/16.
 	CIDR string `gorm:"column:cidr;size:43;not null" json:"cidr"`
-	// Secret is the network key; it is only in the nodes' desired
-	// configurations. Control generates it when the region is first used.
-	Secret    string    `gorm:"size:64;not null" json:"-"`
-	Enabled   bool      `gorm:"not null" json:"enabled"`
-	Sort      int       `gorm:"not null" json:"sort"`
-	CreatedAt time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
+	// SecretSealed is the network key, sealed under the root key
+	// (0061_mesh_secret_sealing, internal/meshsecret): the sealed value
+	// "v1:<kek_id>:..." with the additional data "region:<id>". Control
+	// generates the key when the region is first used. The nodes'
+	// desired configurations hold a reference to it, never the key.
+	SecretSealed string `gorm:"column:secret_sealed;type:text;not null;default:''" json:"-"`
+	// PlainSecret is the column the network key was stored in before
+	// 0061_mesh_secret_sealing. It stays only because the column is NOT
+	// NULL: no code writes a non-empty value to it, and the migration
+	// emptied it.
+	PlainSecret string    `gorm:"column:secret;size:64;not null" json:"-"`
+	Enabled     bool      `gorm:"not null" json:"enabled"`
+	Sort        int       `gorm:"not null" json:"sort"`
+	CreatedAt   time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt   time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (MeshRegion) TableName() string { return "v5_mesh_region" }
@@ -82,8 +90,11 @@ type MeshSettings struct {
 	PreferredRegionID *uint `json:"-"`
 	// ResponderPort is the UDP port of the border nodes' probe responders
 	// (0056_mesh_responder_port); NULL: the default.
-	ResponderPort *int      `json:"-"`
-	UpdatedAt     time.Time `gorm:"not null" json:"updated_at"`
+	ResponderPort *int `json:"-"`
+	// TransitionPort is the port of the region network at a node that keeps
+	// a local legacy network on the region port (0064): NULL, the default.
+	TransitionPort *int      `json:"-"`
+	UpdatedAt      time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (MeshSettings) TableName() string { return "v5_mesh_settings" }
@@ -322,9 +333,123 @@ type MeshAutoNode struct {
 
 func (MeshAutoNode) TableName() string { return "v5_mesh_auto_node" }
 
+// MeshLegacyNetwork is a network of the previous implementation an
+// administrator registered for a migration (0059_mesh_legacy_networks,
+// spec section 15.11.3). Code names the network item the bridge nodes are
+// given and never changes; Name and the network key are the existing
+// network's, SecretSealed is the key sealed under the root key. Subnets and
+// Peers are comma separated: the business subnets registered by the
+// administrator and the access addresses (host:port) of nodes already in
+// the network. The network key is never in a JSON answer.
+type MeshLegacyNetwork struct {
+	ID           uint   `gorm:"primaryKey" json:"id"`
+	Code         string `gorm:"size:16;not null;uniqueIndex" json:"code"`
+	Name         string `gorm:"size:64;not null;uniqueIndex" json:"name"`
+	SecretSealed string `gorm:"type:text;not null" json:"-"`
+	SecureMode   bool   `gorm:"not null" json:"secure_mode"`
+	Cipher       string `gorm:"size:16;not null" json:"cipher"`
+	CIDR         string `gorm:"column:cidr;size:18;not null" json:"cidr"`
+	Subnets      string `gorm:"type:text;not null" json:"-"`
+	Peers        string `gorm:"type:text;not null" json:"-"`
+	// ListenPort is the port of the legacy item at the bridge nodes
+	// (0060_mesh_legacy_listen_port): 1024 to 65535, not the region network
+	// port, unique among the legacy networks.
+	ListenPort int       `gorm:"not null;default:11011" json:"listen_port"`
+	CreatedAt  time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt  time.Time `gorm:"not null" json:"updated_at"`
+	// ReadySince is when the decommission conditions began to hold without a
+	// break and ReadyCheckedAt when they were last evaluated
+	// (0066_mesh_legacy_progress); a gap longer than a report's freshness
+	// between two evaluations counts as a missed report and clears ReadySince.
+	ReadySince     *time.Time `json:"ready_since"`
+	ReadyCheckedAt *time.Time `json:"ready_checked_at"`
+	// DecommissionState is empty, "withdrawing" (no node is given the network,
+	// the key is kept so that the decommissioning can be cancelled) or "done"
+	// (every node confirmed, the key is deleted). DecommissionNodes is the
+	// confirmation set recorded when the decommissioning was confirmed: the
+	// node references (comma separated) of the bridges and of the members that
+	// were delivered then; later changes of the delivery set do not change it.
+	DecommissionState       string     `gorm:"size:16;not null;default:''" json:"decommission_state"`
+	DecommissionRequestedAt *time.Time `json:"decommission_requested_at"`
+	SecretDeletedAt         *time.Time `json:"key_deleted_at"`
+	DecommissionNodes       string     `gorm:"type:text;not null;default:''" json:"-"`
+}
+
+func (MeshLegacyNetwork) TableName() string { return "v5_mesh_legacy_network" }
+
+// MeshLegacyBridge makes the node NodeRef a bridge of the legacy network
+// LegacyNetworkID with the virtual address Address in it
+// (0059_mesh_legacy_networks).
+type MeshLegacyBridge struct {
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	LegacyNetworkID uint      `gorm:"not null;uniqueIndex:idx_v5_mesh_legacy_bridge_node,priority:1;uniqueIndex:idx_v5_mesh_legacy_bridge_address,priority:1" json:"legacy_network_id"`
+	NodeRef         string    `gorm:"size:32;not null;uniqueIndex:idx_v5_mesh_legacy_bridge_node,priority:2" json:"node_ref"`
+	Address         string    `gorm:"size:15;not null;uniqueIndex:idx_v5_mesh_legacy_bridge_address,priority:2" json:"address"`
+	CreatedAt       time.Time `gorm:"not null" json:"created_at"`
+}
+
+func (MeshLegacyBridge) TableName() string { return "v5_mesh_legacy_bridge" }
+
+// MeshNodeLocalLegacy registers the name of a local legacy network of a node
+// (0064_mesh_local_legacy_transition_port): the network the installer on the
+// host configured, which the panel cannot see until the Agent reports it. The
+// name follows the rule of a legacy network's name and is stored as given;
+// it is never a key.
+type MeshNodeLocalLegacy struct {
+	ID        uint      `gorm:"primaryKey" json:"id"`
+	NodeRef   string    `gorm:"size:32;not null;uniqueIndex:idx_v5_mesh_node_local_legacy_name,priority:1" json:"node_ref"`
+	Name      string    `gorm:"size:64;not null;uniqueIndex:idx_v5_mesh_node_local_legacy_name,priority:2" json:"name"`
+	CreatedAt time.Time `gorm:"not null" json:"created_at"`
+}
+
+func (MeshNodeLocalLegacy) TableName() string { return "v5_mesh_node_local_legacy" }
+
+// MeshLegacyMember puts the node NodeRef in the delivery set of the legacy
+// network LegacyID as a member that does not bridge
+// (0065_mesh_legacy_members): the node gets the network item with the virtual
+// address Address in it, advertises nothing through it and is no bridge. State
+// is active, migrating_out or migrated; Phase is "replacing" while a migrating
+// out node still gets the item because its host keeps a local network of the
+// same name (the panel item replaces it first). A row holds no key. A row that
+// is not migrated holds its address alone in the network (0066: a unique index
+// on legacy_id and address of the rows whose state is not migrated); a migrated
+// row keeps its address, which is free again.
+type MeshLegacyMember struct {
+	ID                 uint       `gorm:"primaryKey" json:"id"`
+	LegacyID           uint       `gorm:"not null;uniqueIndex:idx_v5_mesh_legacy_member_node,priority:1;uniqueIndex:idx_v5_mesh_legacy_member_address,priority:1,where:state <> 'migrated'" json:"legacy_id"`
+	NodeRef            string     `gorm:"size:32;not null;uniqueIndex:idx_v5_mesh_legacy_member_node,priority:2" json:"node_ref"`
+	Address            string     `gorm:"size:15;not null;uniqueIndex:idx_v5_mesh_legacy_member_address,priority:2" json:"address"`
+	State              string     `gorm:"size:16;not null" json:"state"`
+	Phase              *string    `gorm:"size:16" json:"phase"`
+	AddedAt            time.Time  `gorm:"not null" json:"added_at"`
+	MigrateRequestedAt *time.Time `json:"migrate_requested_at"`
+	MigratedAt         *time.Time `json:"migrated_at"`
+}
+
+func (MeshLegacyMember) TableName() string { return "v5_mesh_legacy_member" }
+
+// MeshLegacySeen is the membership record of a legacy network
+// (0066_mesh_legacy_progress): a virtual address seen in the network, the node
+// of ours that has it when one is known, where it was first seen (Source:
+// report, bridge_peers or local) and when it was first and last seen. Rows
+// older than 30 days are ignored and deleted. A row holds no key.
+type MeshLegacySeen struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	LegacyID    uint      `gorm:"not null;uniqueIndex:idx_v5_mesh_legacy_seen_address,priority:1" json:"legacy_id"`
+	Address     string    `gorm:"size:15;not null;uniqueIndex:idx_v5_mesh_legacy_seen_address,priority:2" json:"address"`
+	NodeRef     *string   `gorm:"size:32" json:"node_ref"`
+	Source      string    `gorm:"size:16;not null" json:"source"`
+	FirstSeenAt time.Time `gorm:"not null" json:"first_seen_at"`
+	LastSeenAt  time.Time `gorm:"not null" json:"last_seen_at"`
+}
+
+func (MeshLegacySeen) TableName() string { return "v5_mesh_legacy_seen" }
+
 // MeshModels are the mesh's tables (0045_mesh_regions, 0046_mesh_addresses,
 // 0047_mesh_enrollment, 0048_mesh_full_nodes, 0051_mesh_external_bridges,
-// 0054_mesh_paths, 0058_mesh_auto_nodes).
+// 0054_mesh_paths, 0058_mesh_auto_nodes, 0059_mesh_legacy_networks, 0060_mesh_legacy_listen_port,
+// 0061_mesh_secret_sealing, 0064_mesh_local_legacy_transition_port,
+// 0065_mesh_legacy_members, 0066_mesh_legacy_progress).
 func MeshModels() []any {
-	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}}
+	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}, &MeshNodeLocalLegacy{}, &MeshLegacyMember{}, &MeshLegacySeen{}}
 }

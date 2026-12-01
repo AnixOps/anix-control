@@ -251,6 +251,11 @@ func move(tx *gorm.DB, row model.MeshRegionChange, now time.Time) (string, error
 				return "", err
 			}
 		}
+		// The node counts the host groups of its new region (and, as a
+		// boundary node, the ranges of the other regions).
+		if err := checkRoutePrefixes(tx, home.NodeRef); err != nil {
+			return "", err
+		}
 		return moved.Address, nil
 	}
 	var device model.MeshDevice
@@ -333,8 +338,9 @@ func withdrawChange(ctx context.Context, db *gorm.DB, nodeRef *string, deviceID 
 			return nil
 		}
 		// At most one is pending, and a pending change is the latest; a
-		// rejected one is shown only while it is the latest.
-		if latest[0].Status != model.MeshChangePending && latest[0].Status != model.MeshChangeRejected {
+		// rejected one is shown only while it is the latest. A move an
+		// administrator created is not the member's to take back.
+		if latest[0].Source != model.MeshChangeMember || (latest[0].Status != model.MeshChangePending && latest[0].Status != model.MeshChangeRejected) {
 			return nil
 		}
 		return tx.Model(&model.MeshRegionChange{}).Where("id = ? AND status IN ?", latest[0].ID, []string{model.MeshChangePending, model.MeshChangeRejected}).

@@ -65,7 +65,7 @@ func (h *TrafficCategoriesHandler) fail(c *gin.Context, err error) {
 
 // List godoc
 // @Summary 流量分类规则
-// @Description 访问统计判定流量类型的规则: categories 为类型 (video、music、messaging、social、gaming、ai、download、web、unknown); builtin 为内置规则 (按类型的 domains、networks、protocols); rules 为管理员规则 (kind 为 domain、network 或 protocol), 优先于远程规则源与内置规则, 指向 web 可把域名移出内置类型; sources 为远程规则源 (按 refresh_hours 定时拉取, entry_count 为最近一次成功拉取的条目数, fetch_error 为最近一次失败原因)。
+// @Description 访问统计判定流量类型的规则: categories 为类型 (video、music、messaging、social、gaming、ai、download、update、cloud_storage、developer、office、shopping、ads、network、web、unknown); builtin 为内置规则 (按类型的 domains、networks、protocols); rules 为管理员规则 (kind 为 domain、network 或 protocol), 优先于远程规则源与内置规则, 指向 web 可把域名移出内置类型; sources 为远程规则源 (按 refresh_hours 定时拉取, entry_count 为最近一次成功拉取的条目数, fetch_error 为最近一次失败原因)。
 // @Tags 管理端-流量
 // @Produce json
 // @Security BearerAuth

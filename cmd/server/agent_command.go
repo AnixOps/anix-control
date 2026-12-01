@@ -215,7 +215,8 @@ func runLinkCACommand(ctx context.Context, cfg *config.Config, db *gorm.DB, comm
 const agentPKIMaintenanceInterval = time.Hour
 
 // startAgentPKIMaintenance prunes agent PKI records that can no longer
-// authenticate: certificates and unused credentials expired for a day.
+// authenticate: unused credentials expired for a day, certificates expired
+// for a day (Agent certificates: past agentpki.ExpiredRenewalGrace too).
 func (rt *serverRuntime) startAgentPKIMaintenance() {
 	if rt.grpcSrv == nil || rt.grpcSrv.AgentPKI() == nil {
 		return

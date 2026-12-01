@@ -542,3 +542,78 @@ func TestBridgeLockHeldAlert(t *testing.T) {
 	report(`{"networks":[{"id":"cn","running":true,"externalBridge":null}]}`)
 	require.Empty(t, bridgeView(t, db, "proxy-1").Held)
 }
+
+// A name the bridge node publishes for one of its external addresses is
+// listed as an external device's and delivered like the others (spec
+// section 15.12 item 5). Only the gateway's own bridge counts: a name
+// another gateway publishes for a bridged address stays local and names
+// the bridge nodes. The kind follows the bridge as it is now, and a
+// duplicate is marked whatever its kind (R28). Only bridge nodes of the
+// gateway's own region are listed in bridged_by.
+func TestExternalDeviceNames(t *testing.T) {
+	db := openDB(t)
+	ctx := context.Background()
+	cn := region(t, db, "cn", "10.150.0.0/24")
+	eu := region(t, db, "eu", "10.152.0.0/24")
+	for _, i := range []uint32{1, 2, 3} {
+		_, err := AddNode(ctx, db, cn.ID, proxy(i), false, now)
+		require.NoError(t, err)
+	}
+	bridge, err := CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{"192.168.50.0/24", "100.100.1.1/32"}, Allow: []string{"node:proxy-3"}}, now)
+	require.NoError(t, err)
+	// A bridge advertises its routes only in its own region: the bridge of
+	// another region with the same addresses is not listed in bridged_by.
+	_, err = AddNode(ctx, db, eu.ID, proxy(4), false, now)
+	require.NoError(t, err)
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-4", Interface: "eth1", Routes: []string{"192.168.50.0/24"}, Allow: []string{}}, now)
+	require.NoError(t, err)
+	for _, input := range []DeviceNameInput{
+		{Gateway: "proxy-1", Name: "nas", Address: "192.168.50.7"},
+		{Gateway: "proxy-1", Name: "edge", Address: "100.100.1.1"},
+		{Gateway: "proxy-1", Name: "printer", Address: "192.168.60.1"},
+		{Gateway: "proxy-2", Name: "camera", Address: "192.168.50.8"},
+		{Gateway: "proxy-2", Name: "nas", Address: "192.168.70.1"},
+	} {
+		_, err := CreateDeviceName(ctx, db, input, now)
+		require.NoError(t, err)
+	}
+	type kind struct {
+		source    string
+		bridgedBy []string
+		duplicate bool
+	}
+	kinds := func() map[string]kind {
+		list, err := Names(ctx, db)
+		require.NoError(t, err)
+		byAddress := map[string]kind{}
+		for _, entry := range list.Entries {
+			if entry.Source != NameNode {
+				byAddress[entry.Address] = kind{entry.Source, entry.BridgedBy, entry.Duplicate}
+			}
+		}
+		return byAddress
+	}
+	none := []string{}
+	require.Equal(t, map[string]kind{
+		"192.168.50.7": {NameExternal, none, true},
+		"100.100.1.1":  {NameExternal, none, false},
+		"192.168.60.1": {NameLocal, none, false},
+		"192.168.50.8": {NameLocal, []string{"proxy-1"}, false},
+		"192.168.70.1": {NameLocal, none, true},
+	}, kinds())
+	dns, err := dnsSection(db.WithContext(ctx))
+	require.NoError(t, err)
+	require.Contains(t, dns["names"], map[string]any{"name": "nas.cn", "address": "192.168.50.7"})
+	require.Contains(t, dns["names"], map[string]any{"name": "nas.cn", "address": "192.168.70.1"})
+	require.Contains(t, dns["names"], map[string]any{"name": "edge.cn", "address": "100.100.1.1"})
+
+	_, err = UpdateBridge(ctx, db, bridge.ID, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{"100.100.1.1/32"}, Allow: []string{"node:proxy-3"}}, now)
+	require.NoError(t, err)
+	got := kinds()
+	require.Equal(t, kind{NameLocal, none, true}, got["192.168.50.7"], "a route taken out of the bridge")
+	require.Equal(t, kind{NameLocal, none, false}, got["192.168.50.8"])
+	require.Equal(t, kind{NameExternal, none, false}, got["100.100.1.1"])
+
+	require.NoError(t, DeleteBridge(ctx, db, bridge.ID))
+	require.Equal(t, kind{NameLocal, none, false}, kinds()["100.100.1.1"], "the bridge deleted")
+}

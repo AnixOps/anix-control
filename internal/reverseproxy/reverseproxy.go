@@ -31,6 +31,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/network"
 	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/forwardddns"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/modulepki"
 	"github.com/AnixOps/anix-control/v5/internal/networkmodel"
@@ -444,6 +445,23 @@ func (s *Service) validate(tx *gorm.DB, input Input, current *model.ReverseProxy
 		row.HTTPPort = input.HTTPPort
 	default:
 		return nil, invalid("tls_mode must be none, manual or acme")
+	}
+	// The ports of the entries are not the mesh's on them: a legacy network
+	// an entry bridges listens on its port, and the transition port is the
+	// mesh's.
+	for _, ref := range entries {
+		for _, port := range []uint32{input.ListenPort, row.HTTPPort} {
+			if port == 0 {
+				continue
+			}
+			use, err := meshregion.MeshPortUse(tx, ref, int(port))
+			if err != nil {
+				return nil, err
+			}
+			if use != "" {
+				return nil, invalid("port %d is used on %s by %s", port, ref, use)
+			}
+		}
 	}
 	sites, err := checkSites(input.Sites, input.ListenPort)
 	if err != nil {

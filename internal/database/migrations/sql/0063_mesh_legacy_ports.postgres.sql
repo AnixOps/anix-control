@@ -1,0 +1,5 @@
+-- 0063_mesh_legacy_ports (PostgreSQL): 0060 gave every existing legacy
+-- network the listen port 11011. The Go step gives each network after the
+-- first one on a port its own, and keeps every network off the region network
+-- port (11010), the transition port (11012) and the responder port. No
+-- schema change.

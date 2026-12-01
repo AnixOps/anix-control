@@ -40,3 +40,35 @@
   color: var(--danger);
   font-size: var(--type-caption-size);
 }
+
+.mesh-subtitle {
+  margin: 0;
+  font-size: var(--type-callout-size);
+  font-weight: 600;
+}
+
+.mesh-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.mesh-stats dt {
+  color: var(--label-2);
+  font-size: var(--type-caption-size);
+}
+
+.mesh-stats dd {
+  margin: 0;
+  font-size: var(--type-title-size, 1.25rem);
+  font-weight: 600;
+}
+
+.mesh-conditions {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

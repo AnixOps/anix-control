@@ -249,6 +249,11 @@ func laterModels() []any {
 		&model.MeshBridgeHold{},            // 0051_mesh_external_bridges
 		&model.MeshPath{},                  // 0054_mesh_paths
 		&model.MeshAutoNode{},              // 0058_mesh_auto_nodes
+		&model.MeshLegacyNetwork{},         // 0059_mesh_legacy_networks
+		&model.MeshLegacyBridge{},          // 0059_mesh_legacy_networks
+		&model.MeshNodeLocalLegacy{},       // 0064_mesh_local_legacy_transition_port
+		&model.MeshLegacyMember{},          // 0065_mesh_legacy_members
+		&model.MeshLegacySeen{},            // 0066_mesh_legacy_progress
 	}
 }
 
@@ -507,8 +512,19 @@ func legacyPrepare(t *testing.T, db *gorm.DB, production bool) {
 	}
 	// 0030_ss2022_user_keys added v4_kernel_agent_transport.protocol_revision.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_agent_transport DROP COLUMN protocol_revision").Error)
+	// 0067_agent_cert_lifetime added the node certificate lifetime columns.
+	for _, table := range []string{"v2_node", "v2_forward_node"} {
+		require.NoError(t, db.Exec("ALTER TABLE "+table+" DROP COLUMN agent_cert_lifetime_days").Error)
+	}
 	// 0043_lease_generation added v4_kernel_lease.generation.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
+	// 0062_mesh_secret_aad widened v4_kernel_node_config_status.reported_hash
+	// and applied_hash from 64 characters (SQLite keeps no length).
+	if dialectName(db) == migrations.DialectPostgres {
+		for _, column := range []string{"reported_hash", "applied_hash"} {
+			require.NoError(t, db.Exec(`ALTER TABLE "v4_kernel_node_config_status" ALTER COLUMN "`+column+`" TYPE varchar(64)`).Error)
+		}
+	}
 }
 
 // undoTablePrefix gives the tables 0040_table_prefix renamed their names of

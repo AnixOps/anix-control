@@ -314,6 +314,9 @@ func (c *backupCommand) verify(arguments []string) int {
 			}
 			c.printf("Verified %s (%s of %s, Control %s, schema %04d): it restores.\n", path, verified.Manifest.Type,
 				verified.Manifest.CreatedAt.Format(time.RFC3339), verified.Manifest.ProgramVersion, verified.Manifest.SchemaVersion)
+			for _, warning := range verified.Warnings {
+				c.printf("Note: %s.\n", warning)
+			}
 			return backupExitOK
 		}
 		name = filepath.Base(path)

@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { flushPromises } from '@vue/test-utils'
 import { setLocale } from '@/i18n'
 import {
-  CERTIFICATE_STATES, CONNECTION_TYPES, certificateOf, connectionTone, connectionTypeOf, indexTransports, nodeRef
+  CERTIFICATE_STATES, CONNECTION_TYPES, certificateNoticeOf, certificateOf, connectionTone, connectionTypeOf, indexTransports, nodeRef
 } from '@/views/admin/nodes/agentConnection'
 import { useNodeTransports } from '@/views/admin/nodes/useNodeTransports'
 import NodeConnectionBadge from '@/views/admin/nodes/NodeConnectionBadge.vue'
@@ -152,5 +152,35 @@ describe('connection chip and certificate cell', () => {
     expect(cell({ certificate_state: 'revoked', last_certificate: record({ revoked_at: '2026-10-03T12:00:00Z' }) }).text()).toBe('Revokedrevoked 2026-10-03')
     expect(cell({ certificate_state: 'none', last_certificate: null }).text()).toBe('No certificate')
     await flushPromises()
+  })
+})
+
+describe('certificate expiry notice of an offline node', () => {
+  const offline = { connection: { type: 'offline' } }
+  const day = 24 * 3600 * 1000
+  const iso = ms => new Date(ms).toISOString()
+
+  it('calls out a certificate ending within two days, and nothing for a later one', () => {
+    const entry = (end) => ({ ...offline, certificate_state: 'valid', last_certificate: record({ not_after: iso(end) }) })
+    expect(certificateNoticeOf(entry(NOW + day), NOW)).toEqual({ kind: 'expiring', date: iso(NOW + day) })
+    expect(certificateNoticeOf(entry(NOW + 3 * day), NOW)).toBeNull()
+  })
+
+  it('tells an expired certificate renews until 90 days after its end, then needs a new enrollment', () => {
+    const entry = (end) => ({ ...offline, certificate_state: 'expired', last_certificate: record({ not_after: iso(end) }) })
+    expect(certificateNoticeOf(entry(NOW - 10 * day), NOW)).toEqual({ kind: 'grace', date: iso(NOW + 80 * day) })
+    expect(certificateNoticeOf(entry(NOW - 91 * day), NOW)).toMatchObject({ kind: 'reenroll' })
+  })
+
+  it('reads a pruned record of a node that was seen as needing a new enrollment, and a never seen node as nothing', () => {
+    expect(certificateNoticeOf({ ...offline, certificate_state: 'none', last_seen_at: '2026-06-01T00:00:00Z' }, NOW)).toEqual({ kind: 'reenroll', date: null })
+    expect(certificateNoticeOf({ ...offline, certificate_state: 'none', last_seen_at: null }, NOW)).toBeNull()
+  })
+
+  it('stays silent for an online node and for a revoked certificate', () => {
+    const ended = { certificate_state: 'expired', last_certificate: record({ not_after: iso(NOW - day) }) }
+    expect(certificateNoticeOf({ ...ended, connection: { type: 'mtls_stream' } }, NOW)).toBeNull()
+    expect(certificateNoticeOf({ ...offline, certificate_state: 'revoked', last_certificate: record() }, NOW)).toBeNull()
+    expect(certificateNoticeOf(null, NOW)).toBeNull()
   })
 })

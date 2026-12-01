@@ -223,7 +223,11 @@ func (s *Scanner) agentCertificates(ctx context.Context, now time.Time) ([]Findi
 	return s.nodeCertFindings(ctx, &model.AgentCertificate{}, KindAgentCertificate, now, func(name string, row certRow, expired bool) string {
 		label := nodeLabel(nodeKey(row), name)
 		if expired {
-			return fmt.Sprintf("The Agent certificate of node %s expired at %s and the node is still enabled: its Agent cannot connect any more. Enroll it again with a new enrollment token.", label, stamp(row.NotAfter))
+			graceEnd := row.NotAfter.Add(agentpki.ExpiredRenewalGrace)
+			if now.Before(graceEnd) {
+				return fmt.Sprintf("The Agent certificate of node %s expired at %s. Its Agent renews it by itself if it comes online before %s; after that the node has to enroll again.", label, stamp(row.NotAfter), stamp(graceEnd))
+			}
+			return fmt.Sprintf("The Agent certificate of node %s expired at %s and can no longer be renewed: enroll the node again with a new enrollment token.", label, stamp(row.NotAfter))
 		}
 		return fmt.Sprintf("The Agent certificate of node %s ends at %s and the Agent has not renewed it. If the Agent stays offline the node has to enroll again.", label, stamp(row.NotAfter))
 	})

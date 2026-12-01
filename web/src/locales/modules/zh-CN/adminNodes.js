@@ -169,6 +169,11 @@ export default {
     revokeReason: '吊销原因',
     overdueNotice: 'Agent 未按时续期证书（应于 {date} 后续期），证书仍有效。',
     revokedNotice: '该 Agent 证书已吊销，须重新注册。',
+    expiry: {
+      expiring: '证书将于 {date} 到期；节点上线后自动续期。',
+      grace: '证书已过期；节点在 {date} 前上线可自动续期。',
+      reenroll: '证书已失效，需要重新接入。请在“部署 › 换到新机器”中生成安装命令，或轮换凭据。'
+    },
     footer: '数据来自 Agent 连接清单。',
     connection: {
       mtls_stream: 'mTLS 流',
@@ -347,6 +352,16 @@ export default {
       agent_pki_disabled: '内置 Agent CA 未开启（module_runtime.ca_kek），Control 无法签发凭据。',
       failed: '无法轮换凭据：{message}'
     }
+  },
+  certLifetime: {
+    title: '证书有效期',
+    notAfter: '当前证书到期时间',
+    label: '证书有效期（天）',
+    unit: '天',
+    help: '适用于长期离线的节点；下次续期起生效。',
+    save: '保存',
+    saved: '证书有效期已保存。',
+    failed: '无法保存证书有效期：{message}'
   },
   credentials: {
     title: '凭据',

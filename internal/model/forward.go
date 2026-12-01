@@ -55,6 +55,11 @@ type ForwardNode struct {
 	Approval           string `gorm:"size:16;not null;default:'approved'" json:"-"`
 	LastPublicAddress  string `gorm:"size:64" json:"-"`
 
+	// AgentCertLifetimeDays is the lifetime of the Agent's mTLS certificate an
+	// administrator chose for this node (agentpki.SetCertificateDays); 0 is the
+	// default.
+	AgentCertLifetimeDays int `gorm:"not null;default:0" json:"-"`
+
 	// 统计
 	TotalUpload   int64 `json:"total_upload"`
 	TotalDownload int64 `json:"total_download"`

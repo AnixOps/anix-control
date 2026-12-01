@@ -46,7 +46,7 @@ import (
 )
 
 // @title AnixOps Control API
-// @version 5.0.14
+// @version 5.0.18
 // @description AnixOps Control 统一控制面 API 文档
 // @description 支持用户管理、节点管理、订阅系统、支付网关、流量转发等功能
 // @termsOfService https://github.com/AnixOps/anix-control
@@ -340,6 +340,11 @@ func run() int {
 	}
 	// `backup ...` opens the database itself, without migrating it.
 	if code, handled := runBackupCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
+		return code
+	}
+	// `mesh reseal-secrets` opens the database itself, without migrating it:
+	// it runs after the root key was replaced.
+	if code, handled := runMeshCommand(os.Args[1:], os.Stdout, os.Stderr); handled {
 		return code
 	}
 	migrateOnly := takeMigrateCommand()

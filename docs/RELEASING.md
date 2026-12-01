@@ -121,7 +121,7 @@ already holds v4.2 work.
 2. **Bump on the branch.** Branch from `release/vX.Y`, run
    `prepare_release.py`, and open the pull request (`release: v4.1.0`)
    against `release/vX.Y`, not `main`. CI runs on pull requests to
-   `release/**` with the same required checks.
+   `release/**` with the same required check ("CI summary").
 3. **Tag the release branch commit** that the pull request merged, as above.
    The tag pipeline does not depend on the branch that holds the commit.
 4. **Merge back.** Open a follow-up pull request to `main` with the
@@ -256,7 +256,8 @@ a schedule, so the Releases page holds real releases (user decision
   release before and the next one, so a test node can go on from a dev build
   to the next release (the Agent refuses downgrades). Control and the Agent
   always carry the same dev version.
-- **What is built.** The newest commit of each `main` whose push CI passed:
+- **What is built.** The head of each `main` whose "CI summary" check succeeded (the merge
+  queue's full lane; main pushes run no CI):
   Control (linux amd64 and arm64, the signed built-in packages embedded,
   `agentRelease` set to the same tag), the frontend, and the Agent from the
   public `anix-agent` repository, packaged and signed as its `release.yml`
@@ -279,8 +280,8 @@ a schedule, so the Releases page holds real releases (user decision
   release first.
 - **Feature flags.** A feature still being built is registered in
   `internal/features` with the dev stage and checked with
-  `features.Enabled(name)`: it runs in dev builds only, so releases cut from
-  the same `main` keep it off. `GET /api/v4/kernel/features` lists the
+  `features.Enabled(name)`: a dev-stage feature runs in dev builds only, so
+  releases cut from the same `main` keep it off. `GET /api/v4/kernel/features` lists the
   channel and every gated feature. When the feature is done, move it to the
   stable stage; a release later, remove the entry and the checks.
 

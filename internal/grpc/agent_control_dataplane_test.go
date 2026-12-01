@@ -72,8 +72,7 @@ func TestAgentControlServerAdvertisesTheDataPlane(t *testing.T) {
 		assert.True(t, agentcontrol.Negotiated(dataPlaneCapabilities(), helloAck.ServerCapabilities, capability), capability)
 	}
 
-	snapshot, connected := environment.manager.Connection(uint32(environment.node.ID))
-	require.True(t, connected)
+	snapshot := requireRegisteredConnection(t, environment.manager, uint32(environment.node.ID))
 	assert.Contains(t, snapshot.Capabilities, agentcontrol.CapabilityReports)
 	assert.Contains(t, snapshot.ServerCapabilities, "config.v1")
 	// The session shows how it authenticated and what it negotiated.
@@ -200,4 +199,20 @@ func TestAgentControlStreamRejectsUnnegotiatedDataPlanePayloads(t *testing.T) {
 			assert.Equal(t, []string{agentcontrol.ErrorCodeCapabilityNotNegotiated}, stream.Trailer().Get(agentcontrol.MetadataErrorCode))
 		})
 	}
+}
+
+// requireRegisteredConnection waits for the node's session and returns its
+// snapshot. The server registers the session after it sends the HelloAck, on
+// purpose: the ack must be the first message on the stream, and operations
+// dispatched before registration are kept as desired and replayed. A test
+// that has just received the HelloAck therefore waits for the registration.
+func requireRegisteredConnection(t *testing.T, manager *AgentControlManager, nodeID uint32) AgentControlSnapshot {
+	t.Helper()
+	var snapshot AgentControlSnapshot
+	require.Eventually(t, func() bool {
+		var connected bool
+		snapshot, connected = manager.Connection(nodeID)
+		return connected
+	}, 5*time.Second, 5*time.Millisecond)
+	return snapshot
 }

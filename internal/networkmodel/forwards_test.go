@@ -52,6 +52,25 @@ func TestPlanForwardSharesTheTransport(t *testing.T) {
 	require.Equal(t, "eg-jp", result.Plans["proxy-2"].GetPortForwards()[0].GetEgressId())
 }
 
+// A forward whose route allows private targets names them on the exit's
+// forwarding of its last transport, once each; others add nothing.
+func TestPlanForwardPrivateTargets(t *testing.T) {
+	result, err := Plan(twoHops(), map[string]string{"tr-jp": linkKey}, japanKey(), []Forward{sshForward()})
+	require.NoError(t, err)
+	require.Empty(t, result.Plans["proxy-2"].GetForwarding()[0].GetPrivateTargets())
+
+	private, again := sshForward(), sshForward()
+	private.AllowPrivate = true
+	again.ID, again.AllowPrivate, again.Listen.Port = "01HXROUTE0000000000000000B", true, 20023
+	result, err = Plan(twoHops(), map[string]string{"tr-jp": linkKey}, japanKey(), []Forward{private, again})
+	require.NoError(t, err)
+	require.Empty(t, result.Pending)
+	targets := result.Plans["proxy-2"].GetForwarding()[0].GetPrivateTargets()
+	require.Len(t, targets, 1)
+	require.Equal(t, "10.1.0.5", targets[0].GetAddress())
+	require.Equal(t, uint32(22), targets[0].GetPort())
+}
+
 // A forward that cannot be planned waits; the document stays valid.
 func TestPlanForwardWaits(t *testing.T) {
 	cases := map[string]struct {

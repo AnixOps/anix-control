@@ -51,9 +51,10 @@ type Status struct {
 
 // registry lists the gated features.
 var registry = []Feature{
-	// The intranet mesh regions (internal/meshregion): dev builds only
-	// until the kernel runs the mesh.
-	{Name: "mesh", Description: "Intranet mesh: regions, fixed addresses and the nodes' mesh configuration", Stage: StageDev},
+	// The intranet mesh regions (internal/meshregion): stable, so it runs in
+	// every build since the kernel runs the mesh. The entry and its checks
+	// stay for one more release.
+	{Name: "mesh", Description: "Intranet mesh: regions, fixed addresses and the nodes' mesh configuration", Stage: StageStable},
 }
 
 var devBuild atomic.Bool

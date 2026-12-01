@@ -36,7 +36,7 @@ test('opens the forwarding pages through the forward.v4 capability of real Contr
 
   // The healthy forward package declares its v4 API, so Control answers
   // forward.v4, and the forwarding pages open.
-  expect(await (await capabilitiesResponse).json()).toEqual({ data: ['forward.v4'] })
+  expect(await (await capabilitiesResponse).json()).toEqual({ data: ['forward.v4', 'mesh'] })
   await page.goto('/admin/forward/overview')
   await expect(page).toHaveURL(/\/admin\/forward\/overview$/)
 

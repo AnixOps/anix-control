@@ -2739,9 +2739,15 @@ type Forwarding struct {
 	//
 	//	*Forwarding_EgressId
 	//	*Forwarding_TransportId
-	Next          isForwarding_Next `protobuf_oneof:"next"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Next isForwarding_Next `protobuf_oneof:"next"`
+	// When the transport leaves by an egress: the targets of the port
+	// forwards ending here whose routes allow private targets
+	// (forward.v1 TARGET_POLICY_ALLOW_PRIVATE), as host and port. The
+	// accepting end may dial exactly these even when they are loopback,
+	// private or link-local; every other such destination stays refused.
+	PrivateTargets []*Endpoint `protobuf:"bytes,4,rep,name=private_targets,json=privateTargets,proto3" json:"private_targets,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Forwarding) Reset() {
@@ -2804,6 +2810,13 @@ func (x *Forwarding) GetTransportId() string {
 		}
 	}
 	return ""
+}
+
+func (x *Forwarding) GetPrivateTargets() []*Endpoint {
+	if x != nil {
+		return x.PrivateTargets
+	}
+	return nil
 }
 
 type isForwarding_Next interface {
@@ -3650,12 +3663,13 @@ const file_api_network_v1_network_proto_rawDesc = "" +
 	"\ftransport_id\x18\x04 \x01(\tH\x00R\vtransportId\x12\x16\n" +
 	"\x06labels\x18\x05 \x03(\tR\x06labels\x12&\n" +
 	"\x0ffinal_egress_id\x18\x06 \x01(\tR\rfinalEgressIdB\x06\n" +
-	"\x04next\"\x84\x01\n" +
+	"\x04next\"\xcb\x01\n" +
 	"\n" +
 	"Forwarding\x12*\n" +
 	"\x11from_transport_id\x18\x01 \x01(\tR\x0ffromTransportId\x12\x1d\n" +
 	"\tegress_id\x18\x02 \x01(\tH\x00R\begressId\x12#\n" +
-	"\ftransport_id\x18\x03 \x01(\tH\x00R\vtransportIdB\x06\n" +
+	"\ftransport_id\x18\x03 \x01(\tH\x00R\vtransportId\x12E\n" +
+	"\x0fprivate_targets\x18\x04 \x03(\v2\x1c.anixops.network.v1.EndpointR\x0eprivateTargetsB\x06\n" +
 	"\x04next\"\xd3\x02\n" +
 	"\x0fComponentStatus\x12;\n" +
 	"\tcomponent\x18\x01 \x01(\x0e2\x1d.anixops.network.v1.ComponentR\tcomponent\x12\x0e\n" +
@@ -3857,23 +3871,24 @@ var file_api_network_v1_network_proto_depIdxs = []int32{
 	27, // 38: anixops.network.v1.Egress.health:type_name -> anixops.network.v1.HealthCheck
 	4,  // 39: anixops.network.v1.Transport.role:type_name -> anixops.network.v1.TransportRole
 	30, // 40: anixops.network.v1.Transport.anx_line:type_name -> anixops.network.v1.AnxLineSettings
-	0,  // 41: anixops.network.v1.ComponentStatus.component:type_name -> anixops.network.v1.Component
-	5,  // 42: anixops.network.v1.ComponentStatus.state:type_name -> anixops.network.v1.ComponentState
-	33, // 43: anixops.network.v1.NetworkStatus.components:type_name -> anixops.network.v1.ComponentStatus
-	34, // 44: anixops.network.v1.NetworkStatus.interfaces:type_name -> anixops.network.v1.InterfaceFact
-	35, // 45: anixops.network.v1.NetworkStatus.public_keys:type_name -> anixops.network.v1.PublicKey
-	38, // 46: anixops.network.v1.NetworkStatus.port_forwards:type_name -> anixops.network.v1.PortForwardStatus
-	37, // 47: anixops.network.v1.NetworkStatus.reverse_proxies:type_name -> anixops.network.v1.ReverseProxyStatus
-	5,  // 48: anixops.network.v1.ReverseProxyStatus.state:type_name -> anixops.network.v1.ComponentState
-	39, // 49: anixops.network.v1.ReverseProxyStatus.upstreams:type_name -> anixops.network.v1.ForwardTargetHealth
-	5,  // 50: anixops.network.v1.PortForwardStatus.state:type_name -> anixops.network.v1.ComponentState
-	39, // 51: anixops.network.v1.PortForwardStatus.targets:type_name -> anixops.network.v1.ForwardTargetHealth
-	6,  // 52: anixops.network.v1.ForwardTargetHealth.state:type_name -> anixops.network.v1.TargetHealthState
-	53, // [53:53] is the sub-list for method output_type
-	53, // [53:53] is the sub-list for method input_type
-	53, // [53:53] is the sub-list for extension type_name
-	53, // [53:53] is the sub-list for extension extendee
-	0,  // [0:53] is the sub-list for field type_name
+	20, // 41: anixops.network.v1.Forwarding.private_targets:type_name -> anixops.network.v1.Endpoint
+	0,  // 42: anixops.network.v1.ComponentStatus.component:type_name -> anixops.network.v1.Component
+	5,  // 43: anixops.network.v1.ComponentStatus.state:type_name -> anixops.network.v1.ComponentState
+	33, // 44: anixops.network.v1.NetworkStatus.components:type_name -> anixops.network.v1.ComponentStatus
+	34, // 45: anixops.network.v1.NetworkStatus.interfaces:type_name -> anixops.network.v1.InterfaceFact
+	35, // 46: anixops.network.v1.NetworkStatus.public_keys:type_name -> anixops.network.v1.PublicKey
+	38, // 47: anixops.network.v1.NetworkStatus.port_forwards:type_name -> anixops.network.v1.PortForwardStatus
+	37, // 48: anixops.network.v1.NetworkStatus.reverse_proxies:type_name -> anixops.network.v1.ReverseProxyStatus
+	5,  // 49: anixops.network.v1.ReverseProxyStatus.state:type_name -> anixops.network.v1.ComponentState
+	39, // 50: anixops.network.v1.ReverseProxyStatus.upstreams:type_name -> anixops.network.v1.ForwardTargetHealth
+	5,  // 51: anixops.network.v1.PortForwardStatus.state:type_name -> anixops.network.v1.ComponentState
+	39, // 52: anixops.network.v1.PortForwardStatus.targets:type_name -> anixops.network.v1.ForwardTargetHealth
+	6,  // 53: anixops.network.v1.ForwardTargetHealth.state:type_name -> anixops.network.v1.TargetHealthState
+	54, // [54:54] is the sub-list for method output_type
+	54, // [54:54] is the sub-list for method input_type
+	54, // [54:54] is the sub-list for extension type_name
+	54, // [54:54] is the sub-list for extension extendee
+	0,  // [0:54] is the sub-list for field type_name
 }
 
 func init() { file_api_network_v1_network_proto_init() }

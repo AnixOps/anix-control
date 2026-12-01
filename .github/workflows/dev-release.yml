@@ -57,9 +57,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    if: >-
-      ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
-      || (github.event_name != 'workflow_run' && github.ref == 'refs/heads/main') }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     outputs:
       build: ${{ steps.plan.outputs.build }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -67,8 +65,9 @@ jobs:
       agent_sha: ${{ steps.plan.outputs.agent_sha }}
       deploy_tag: ${{ steps.plan.outputs.deploy_tag }}
     steps:
-      # The newest commit of each main whose push CI passed: a dev build is
-      # never cut from a red or untested commit.
+      # The head of each main, if its "CI summary" check (the merge queue's
+      # full lane; main pushes run no CI) succeeded: a dev build is never cut
+      # from a red or untested commit.
       - name: Find the commits and the version
         id: plan
         env:
@@ -79,9 +78,12 @@ jobs:
         run: |
           set -Eeuo pipefail
           api() { curl -fsS --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "${GITHUB_API_URL}$1"; }
-          green() { api "/repos/$1/actions/workflows/$2/runs?branch=main&event=push&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha // empty'; }
-          control_sha="$(green "${GITHUB_REPOSITORY}" ci.yml)"
-          agent_sha="$(green "${AGENT_REPOSITORY}" release.yml)"
+          green() {
+            local sha; sha="$(api "/repos/$1/commits/main" | jq -r .sha)"
+            api "/repos/$1/commits/${sha}/check-runs?check_name=CI%20summary" | jq -r --arg sha "${sha}" 'if .check_runs[0].conclusion == "success" then $sha else empty end'
+          }
+          control_sha="$(green "${GITHUB_REPOSITORY}")"
+          agent_sha="$(green "${AGENT_REPOSITORY}")"
           [[ "${control_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no green main commit of ${GITHUB_REPOSITORY}"; exit 1; }
           [[ "${agent_sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no green main commit of ${AGENT_REPOSITORY}"; exit 1; }
           echo "Control ${control_sha}, Agent ${agent_sha}"

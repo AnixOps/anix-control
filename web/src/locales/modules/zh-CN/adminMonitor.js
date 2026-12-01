@@ -37,7 +37,7 @@ export default {
     categories: {
       qos: {
         title: 'QoS：优先级与限速',
-        description: '按流量类型设置优先级：线路繁忙时低优先级流量（默认为下载类）让行，空闲时不受限制；可对指定域名按用户限速。设置随节点配置下发，约一分钟内生效，需 anixcore 支持 qos。',
+        description: '按流量类型设置优先级：线路繁忙时低优先级流量（默认为下载、更新、云存储与开发类）让行，空闲时不受限制；可对指定域名按用户限速。设置随节点配置下发，约一分钟内生效，需 anixcore 支持 qos。',
         enabled: '启用 QoS',
         enabledHint: '关闭后节点不区分优先级，也不按类别限速。',
         priorities: '各类型的优先级',
