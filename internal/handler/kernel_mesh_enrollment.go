@@ -244,7 +244,56 @@ func (h *MeshHandler) MeshDeviceConfig(c *gin.Context) {
 		meshError(c, err)
 		return
 	}
+	if networks, ok := config["networks"].([]map[string]any); ok {
+		for _, network := range networks {
+			if role, ok := network["role"].(string); ok && role == meshregion.RoleAccess {
+				c.Header("AnixOps-Mesh-Address-Reassignment", "1")
+				break
+			}
+		}
+	}
 	kernelData(c, http.StatusOK, config)
+}
+
+type meshDeviceAddressReassignment struct {
+	Region  string `json:"region"`
+	Address string `json:"address"`
+}
+
+// MeshDeviceAddressReassignment godoc
+// @Summary Replace a mesh device's own conflicted pool address
+// @Description The device token selects the device. The request identifies the device's current region and IPv4 address. Only a free address may be allocated. A repeated request for an address the device no longer holds is a no-op. After 204 the device reads its configuration again.
+// @Tags Mesh
+// @Accept json
+// @Security BearerAuth
+// @Param request body meshDeviceAddressReassignment true "current region and address"
+// @Success 204
+// @Router /api/v5/mesh/device/address-reassignment [post]
+func (h *MeshHandler) MeshDeviceAddressReassignment(c *gin.Context) {
+	db, ok := h.database(c)
+	if !ok {
+		return
+	}
+	token, bearer := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !bearer {
+		meshDeviceError(c, meshregion.ErrUnauthorized)
+		return
+	}
+	var request meshDeviceAddressReassignment
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, meshDeviceRequestBytes)
+	if err := c.ShouldBindJSON(&request); err != nil {
+		if tooLarge(err) {
+			kernelError(c, http.StatusRequestEntityTooLarge, "payload_too_large", "the request is too large")
+			return
+		}
+		kernelError(c, http.StatusBadRequest, "invalid_request", "region and address are expected")
+		return
+	}
+	if err := meshregion.RequestAddressReassignment(c.Request.Context(), db, token, request.Region, request.Address, h.now()); err != nil {
+		meshDeviceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 // MeshDeviceReport godoc
