@@ -45,7 +45,8 @@
           <UiBadge v-if="row.enrolled" :tone="STATE_TONES[deviceStatus(row).state]" :label="t(`mesh.page.status.${deviceStatus(row).state}`)" />
           <UiBadge v-for="code in row.enrolled ? deviceStatus(row).alerts : []" :key="code" tone="danger" :label="alertLabel(code)" />
           <UiBadge v-if="row.subnet_request" tone="warning" :label="t('meshAddr.devices.requestPending')" />
-          <UiBadge v-for="code in row.warnings" :key="code" tone="warning" :label="t(`meshAddr.devices.warnings.${code}`)" />
+          <UiBadge v-for="code in row.warnings" :key="code" tone="warning" :label="t(`meshAddr.devices.warnings.${code}`)"
+            :title="code === 'address_unmanaged' ? row.unmanaged_peer_addresses?.join(t('meshAddr.common.listSeparator')) : undefined" />
         </span>
       </template>
     </UiDataTable>

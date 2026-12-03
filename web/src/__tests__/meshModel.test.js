@@ -38,6 +38,15 @@ describe('mesh model', () => {
     expect(zhMesh.mesh.page.alerts.static_key_taken).toBeTruthy()
   })
 
+  it('keeps the observed unmanaged peer warning when the home region is read last', () => {
+    const rows = memberRows([
+      { id: 2, members: [{ id: 2, node_ref: 'proxy-1', home: false, warnings: ['address_unmanaged'], unmanaged_peer_addresses: ['10.152.0.9'] }] },
+      { id: 1, members: [{ id: 1, node_ref: 'proxy-1', home: true, boundary: true, warnings: ['address_unmanaged'], unmanaged_peer_addresses: ['10.152.0.9', '10.150.0.9'] }] }
+    ])
+    expect(rows[0].keyWarnings).toEqual(['address_unmanaged'])
+    expect([...rows[0].unmanagedPeerAddresses]).toEqual(['10.152.0.9', '10.150.0.9'])
+  })
+
   it('summarizes the last status', () => {
     const now = Date.parse('2026-11-25T08:00:00Z')
     const fresh = new Date(now - 30_000).toISOString()

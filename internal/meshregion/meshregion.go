@@ -191,6 +191,9 @@ type MemberView struct {
 	// ExternalBridge: the node is an external network bridge of its home
 	// region (R36).
 	ExternalBridge bool `json:"external_bridge"`
+	// UnmanagedPeerAddresses lists currently reported peer addresses without
+	// a Control allocation in this membership's region.
+	UnmanagedPeerAddresses []string `json:"unmanaged_peer_addresses,omitempty"`
 	// Warnings: WarningStaticKeyTaken when the node's static key in
 	// this region is a device's or another node's.
 	Warnings []string `json:"warnings"`
@@ -198,7 +201,16 @@ type MemberView struct {
 
 // List answers every region in order with its members.
 func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
-	db = db.WithContext(ctx)
+	var answer []Region
+	err := addressSnapshot(db.WithContext(ctx), func(tx *gorm.DB) error {
+		var err error
+		answer, err = listRegions(tx, tx.NowFunc())
+		return err
+	})
+	return answer, err
+}
+
+func listRegions(db *gorm.DB, now time.Time) ([]Region, error) {
 	var regions []model.MeshRegion
 	if err := db.Order("sort ASC, id ASC").Find(&regions).Error; err != nil {
 		return nil, err
@@ -207,6 +219,11 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err := db.Order("home DESC, address ASC").Find(&members).Error; err != nil {
 		return nil, err
 	}
+	var devices []model.MeshDevice
+	if err := db.Select("region_id", "address").Where("address IS NOT NULL").Find(&devices).Error; err != nil {
+		return nil, err
+	}
+	allocated := regionAllocations(members, devices)
 	var statuses []model.MeshStatus
 	if err := db.Find(&statuses).Error; err != nil {
 		return nil, err
@@ -330,6 +347,12 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 			}
 			if reportedHeld(status.Payload) && !contains(view.Warnings, WarningMeshHeld) {
 				view.Warnings = append(view.Warnings, WarningMeshHeld)
+			}
+			if !held[member.NodeRef] && !over[member.NodeRef] && !holds[member.NodeRef].Held {
+				view.UnmanagedPeerAddresses = unmanagedPeerAddresses(status, answer[i].MeshRegion, allocated[member.RegionID], now)
+				if len(view.UnmanagedPeerAddresses) != 0 {
+					view.Warnings = append(view.Warnings, WarningAddressUnmanaged)
+				}
 			}
 			view.Status = json.RawMessage(status.Payload)
 			view.RegionSuggestion = suggestionOf(status.Payload)

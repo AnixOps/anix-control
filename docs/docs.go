@@ -11976,6 +11976,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "unmanaged_peer_addresses": {
+                    "description": "UnmanagedPeerAddresses lists currently reported peer addresses without\na Control allocation in this device's region.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -12985,6 +12992,13 @@ const docTemplate = `{
                 "transition_port_conflict": {
                     "description": "TransitionPortConflict: with OnTransitionPort, what else listens on\nthe transition port at the node (a phrase naming the use); empty when\nnothing known does.",
                     "type": "string"
+                },
+                "unmanaged_peer_addresses": {
+                    "description": "UnmanagedPeerAddresses lists currently reported peer addresses without\na Control allocation in this membership's region.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "warnings": {
                     "description": "Warnings: WarningStaticKeyTaken when the node's static key in\nthis region is a device's or another node's.",

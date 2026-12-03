@@ -229,9 +229,16 @@ const STATE_TONES = { none: 'neutral', running: 'success', pending: 'warning', s
 // The Agent's text of legacy_network_unmanaged, a hint on the warnings it makes, except the port conflict, whose detail is the port in its label.
 const HINTED_WARNINGS = new Set(['local_legacy_config_unreadable', 'local_legacy_name_taken', 'local_legacy_unmanaged'])
 const DANGER_WARNINGS = new Set(['local_legacy_name_taken', 'local_legacy_port_conflict'])
-const warningHint = (row, code) => (HINTED_WARNINGS.has(code) ? unmanagedDetail(row) : '')
+const warningHint = (row, code) => {
+  if (code === 'address_unmanaged') return [...row.unmanagedPeerAddresses].join(t('meshAddr.common.listSeparator'))
+  return HINTED_WARNINGS.has(code) ? unmanagedDetail(row) : ''
+}
 const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
-const warningLabel = (row, code) => (code === 'local_legacy_port_conflict' ? t('mesh.page.alerts.local_legacy_port_conflict', { port: portConflictDetail(row) || '-' }) : alertLabel(code))
+const warningLabel = (row, code) => {
+  if (code === 'address_unmanaged') return t('meshAddr.devices.warnings.address_unmanaged')
+  if (code === 'local_legacy_port_conflict') return t('mesh.page.alerts.local_legacy_port_conflict', { port: portConflictDetail(row) || '-' })
+  return alertLabel(code)
+}
 
 const regionColumns = computed(() => [
   { key: 'region', label: t('mesh.page.columns.region'), primary: true },

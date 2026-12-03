@@ -102,6 +102,7 @@ export default {
       revoked: '已吊销',
       warnings: {
         no_address: '地址已回收',
+        address_unmanaged: '对端地址未受管',
         address_idle: '30 天未使用',
         no_static_key: '未登记公钥',
         static_key_mismatch: '公钥不一致',

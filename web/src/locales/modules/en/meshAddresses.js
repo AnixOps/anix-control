@@ -103,6 +103,7 @@ export default {
       revoked: 'Revoked',
       warnings: {
         no_address: 'Address reclaimed',
+        address_unmanaged: 'Unmanaged peer address',
         address_idle: 'Unused for 30 days',
         no_static_key: 'No static key',
         static_key_mismatch: 'Static key mismatch',
