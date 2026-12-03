@@ -115,10 +115,11 @@ func TestInstallerVerifiesTheCachedReleaseDuringAnOriginOutage(t *testing.T) {
 		t.Helper()
 		response, err := client.Get(address)
 		require.NoError(t, err)
-		defer response.Body.Close()
-		require.Equal(t, http.StatusOK, response.StatusCode)
 		data, err := io.ReadAll(response.Body)
+		closeErr := response.Body.Close()
 		require.NoError(t, err)
+		require.NoError(t, closeErr)
+		require.Equal(t, http.StatusOK, response.StatusCode)
 		return data
 	}
 	require.Equal(t, archive.Bytes(), read(contentURL+"?"+CacheSourceParam+"="+url.QueryEscape(base+artifactPath)))
