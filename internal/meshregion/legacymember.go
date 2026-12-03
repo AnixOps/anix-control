@@ -159,10 +159,11 @@ func deliveredMemberRows(db *gorm.DB, nodeRef string, legacyID uint) ([]model.Me
 // reportedNet is a network of a "mesh.status" report. Peers are the peers
 // that are reachable now, by their virtual address.
 type reportedNet struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Running bool   `json:"running"`
-	Address string `json:"address"`
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Kind    json.RawMessage `json:"kind"`
+	Running bool            `json:"running"`
+	Address string          `json:"address"`
 	Peers   []struct {
 		Address string `json:"address"`
 	} `json:"peers"`

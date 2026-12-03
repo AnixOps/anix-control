@@ -13,11 +13,14 @@ export function memberRows(regions) {
   const byNode = new Map()
   for (const region of regions) {
     for (const member of region.members || []) {
-      const entry = byNode.get(member.node_ref) || { others: [], keyWarnings: [] }
+      const entry = byNode.get(member.node_ref) || { others: [], keyWarnings: [], unmanagedPeerAddresses: new Set() }
       if (member.home) Object.assign(entry, member, { region, others: entry.others, keyWarnings: entry.keyWarnings })
       else entry.others.push({ region, address: member.address })
       for (const code of Array.isArray(member.warnings) ? member.warnings : []) {
         if (!entry.keyWarnings.includes(code)) entry.keyWarnings.push(code)
+      }
+      for (const address of member.unmanaged_peer_addresses || []) {
+        entry.unmanagedPeerAddresses.add(address)
       }
       byNode.set(member.node_ref, entry)
     }
