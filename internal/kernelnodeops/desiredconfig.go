@@ -97,7 +97,8 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 	// (internal/meshregion), only when it is in an enabled one. A node held
 	// for a local legacy network keeps the member of its stored configuration
 	// byte for byte (the other members are built as usual); it is never given
-	// an empty "networks" or a document without a member it had.
+	// an empty "networks" or a document without a member it had. The optional
+	// address evidence is dropped if it no longer fits in the Agent envelope.
 	mesh, err := meshregion.DesiredMesh(db, node)
 	if err != nil {
 		return nil, err
@@ -119,6 +120,10 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 
 func newDesiredConfig(node agentcontrol.AgentNode, format string, document map[string]any) (*DesiredConfig, error) {
 	encoded, err := json.Marshal(document)
+	if err != nil {
+		return nil, fmt.Errorf("encode desired configuration: %w", err)
+	}
+	encoded, err = limitAgentAddressEvidence(node, format, document, encoded)
 	if err != nil {
 		return nil, fmt.Errorf("encode desired configuration: %w", err)
 	}
