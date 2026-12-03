@@ -1067,10 +1067,13 @@ func legacyViews(ctx context.Context, db *gorm.DB, only uint, now time.Time) ([]
 			// Online: a Linux node (one of another or an unknown platform
 			// does not forward), with a fresh report in which both the legacy
 			// item and the network of the node's home region (id = the region
-			// code) run.
+			// code) run. A running network that withdrew its subnet
+			// advertisements cannot establish forwarding readiness.
 			status, ok := statusOf[bridge.NodeRef]
 			item.Online = item.Forwards && ok && now.Sub(status.ReceivedAt) <= statusFresh && item.RegionCode != "" &&
-				legacyRunning(status.Payload, row.Code) && legacyRunning(status.Payload, item.RegionCode)
+				legacyRunning(status.Payload, row.Code) && legacyRunning(status.Payload, item.RegionCode) &&
+				!networkAlert(status.Payload, row.Code, "advertise_withdrawn") &&
+				!networkAlert(status.Payload, item.RegionCode, "advertise_withdrawn")
 			view.Bridges = append(view.Bridges, item)
 			if item.RegionID != 0 {
 				entry := perRegion[item.RegionID]

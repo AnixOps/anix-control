@@ -935,7 +935,8 @@ func TestLegacyBridgePlatformWarning(t *testing.T) {
 }
 
 // A bridge is online only while its report is fresh and both the legacy item
-// and the network of its home region (id = the region code) run.
+// and the network of its home region (id = the region code) run without
+// reporting withdrawn subnet advertisements.
 func TestLegacyBridgeOnlineNeedsTheHomeRegionNetwork(t *testing.T) {
 	db, cn, _ := legacyEnv(t)
 	ctx := context.Background()
@@ -957,6 +958,9 @@ func TestLegacyBridgeOnlineNeedsTheHomeRegionNetwork(t *testing.T) {
 	require.False(t, check(`{"networks":[{"id":"old","running":true}]}`, now).Online, "legacy running, region absent")
 	require.False(t, check(`{"networks":[{"id":"cn","running":true},{"id":"old","running":false}]}`, now).Online, "region running, legacy not")
 	require.False(t, check(`{"networks":[{"id":"eu","running":true},{"id":"old","running":true}]}`, now).Online, "another region's network does not count")
+	require.False(t, check(`{"networks":[{"id":"cn","running":true,"alerts":[{"code":"advertise_withdrawn"}]},{"id":"old","running":true}]}`, now).Online, "home reports withdrawn routes")
+	require.False(t, check(`{"networks":[{"id":"cn","running":true},{"id":"old","running":true,"alerts":[{"code":"advertise_withdrawn"}]}]}`, now).Online, "legacy reports withdrawn routes")
+	require.True(t, check(`{"networks":[{"id":"cn","running":true},{"id":"old","running":true},{"id":"eu","running":true,"alerts":[{"code":"advertise_withdrawn"}]}]}`, now).Online, "an unrelated network does not affect the pair")
 	require.False(t, check(`{"networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`, now.Add(-statusFresh-time.Second)).Online, "stale")
 	require.True(t, check(`{"networks":[{"id":"cn","running":true},{"id":"old","running":true}]}`, now.Add(-statusFresh)).Online, "the window includes three minutes")
 	// The bridge counts follow.
