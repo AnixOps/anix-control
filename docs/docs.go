@@ -10255,6 +10255,39 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v5/mesh/device/address-reassignment": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The device token selects the device. The request identifies the device's current region and IPv4 address. Only a free address may be allocated. A repeated request for an address the device no longer holds is a no-op. After 204 the device reads its configuration again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Replace a mesh device's own conflicted pool address",
+                "parameters": [
+                    {
+                        "description": "current region and address",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.meshDeviceAddressReassignment"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/api/v5/mesh/device/config": {
             "get": {
                 "security": [
@@ -11302,6 +11335,17 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "note": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.meshDeviceAddressReassignment": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "region": {
                     "type": "string"
                 }
             }

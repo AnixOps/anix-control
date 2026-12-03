@@ -165,6 +165,10 @@ func checkDeviceKey(tx *gorm.DB, id uint, key *string) error {
 // one, or else the one unused longest if unused for PoolReclaimAfter, which
 // its device loses.
 func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, error) {
+	return allocatePoolAddress(tx, region, now, true)
+}
+
+func allocatePoolAddress(tx *gorm.DB, region model.MeshRegion, now time.Time, reclaim bool) (string, error) {
 	prefix, err := netip.ParsePrefix(region.CIDR)
 	if err != nil {
 		return "", fmt.Errorf("region %q: %w", region.Code, err)
@@ -182,11 +186,20 @@ func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, erro
 	if err != nil {
 		return "", err
 	}
-	taken := make(map[string]bool, len(holders)+len(held))
+	var conflicts []string
+	if err := tx.Model(&model.MeshDeviceConflictHold{}).
+		Where("region_id = ? AND expires_at > ?", region.ID, now).
+		Pluck("address", &conflicts).Error; err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(holders)+len(held)+len(conflicts))
 	for _, holder := range holders {
 		taken[*holder.Address] = true
 	}
 	for address := range held {
+		taken[address] = true
+	}
+	for _, address := range conflicts {
 		taken[address] = true
 	}
 	first, last := pool(prefix)
@@ -194,6 +207,9 @@ func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, erro
 		if address := addrOf(value).String(); !taken[address] {
 			return address, nil
 		}
+	}
+	if !reclaim {
+		return "", fmt.Errorf("%w: %s", ErrPoolFull, region.Code)
 	}
 	bridged, err := bridgedAddresses(tx, region.ID)
 	if err != nil {

@@ -127,6 +127,17 @@ type MeshDevice struct {
 
 func (MeshDevice) TableName() string { return "v5_mesh_device" }
 
+// MeshDeviceConflictHold keeps a recently contested pool address out of
+// allocation while its last holder and peers converge on the replacement.
+type MeshDeviceConflictHold struct {
+	DeviceID  uint      `gorm:"primaryKey;autoIncrement:false"`
+	RegionID  uint      `gorm:"not null;index:idx_v5_mesh_device_conflict_expiry,priority:1"`
+	Address   string    `gorm:"size:15;not null"`
+	ExpiresAt time.Time `gorm:"not null;index:idx_v5_mesh_device_conflict_expiry,priority:2"`
+}
+
+func (MeshDeviceConflictHold) TableName() string { return "v5_mesh_device_conflict_hold" }
+
 // MeshHostGroup is a host group: the virtual machines or containers behind
 // a gateway node, on a segment of the host group supernet outside every
 // region's range. A standby gateway takes over when the gateway fails; it
@@ -451,5 +462,5 @@ func (MeshLegacySeen) TableName() string { return "v5_mesh_legacy_seen" }
 // 0061_mesh_secret_sealing, 0064_mesh_local_legacy_transition_port,
 // 0065_mesh_legacy_members, 0066_mesh_legacy_progress).
 func MeshModels() []any {
-	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}, &MeshNodeLocalLegacy{}, &MeshLegacyMember{}, &MeshLegacySeen{}}
+	return []any{&MeshRegion{}, &MeshMember{}, &MeshStatus{}, &MeshSettings{}, &MeshDevice{}, &MeshHostGroup{}, &MeshDeviceName{}, &MeshRegionChange{}, &MeshEnrollment{}, &MeshDeviceToken{}, &MeshFullNode{}, &MeshExternalBridge{}, &MeshBridgeHold{}, &MeshPath{}, &MeshAutoNode{}, &MeshLegacyNetwork{}, &MeshLegacyBridge{}, &MeshNodeLocalLegacy{}, &MeshLegacyMember{}, &MeshLegacySeen{}, &MeshDeviceConflictHold{}}
 }

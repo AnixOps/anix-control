@@ -267,4 +267,6 @@
 //     administrator chose for a node (v5_node.agent_cert_lifetime_days,
 //     v5_forward_node.agent_cert_lifetime_days; 0 is the default of 7 days,
 //     internal/agentpki).
+//   - 0068_mesh_device_conflict_hold: temporarily keeps a conflicted
+//     device pool address out of reassignment after its holder moves.
 package migrations
