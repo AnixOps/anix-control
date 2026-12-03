@@ -21,7 +21,7 @@ const WarningAddressUnmanaged = "address_unmanaged"
 // snapshot, including during moves and reassignments. SQLite's reader uses
 // deferred transactions, so it does not take the writer lock.
 func addressSnapshot(db *gorm.DB, read func(*gorm.DB) error) error {
-	if db.Dialector.Name() == "postgres" {
+	if db.Name() == "postgres" {
 		return db.Transaction(read, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	}
 	return db.Clauses(dbresolver.Read).Transaction(read)
