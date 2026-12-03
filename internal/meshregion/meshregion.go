@@ -1161,10 +1161,11 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	instances, err := instanceIDs(db, []string{node.String()})
+	status, err := latestStatus(db, node.String())
 	if err != nil {
 		return nil, err
 	}
+	instanceID := statusInstanceID(status.Payload)
 	keys, err := nativeKeys(db, ids)
 	if err != nil {
 		return nil, err
@@ -1174,6 +1175,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		return nil, err
 	}
 	networks := []map[string]any{}
+	var evidenceNetworks []addressEvidenceNetwork
 	var home *model.MeshRegion
 	var homeMember model.MeshMember
 	for _, region := range regions {
@@ -1233,7 +1235,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				bridged = len(routes)
 			}
 		}
-		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), bridged, groupsOfInstance(groups, instances[node.String()]))); err != nil {
+		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), bridged, groupsOfInstance(groups, instanceID))); err != nil {
 			return nil, err
 		}
 		network := map[string]any{
@@ -1283,9 +1285,15 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		}
 		networks = append(networks, network)
 		networks = append(networks, legacyItemList...)
+		evidenceNetworks = append(evidenceNetworks, addressEvidenceNetwork{region: region, address: member.Address, config: network})
 	}
 	if len(networks) == 0 {
 		return nil, nil
+	}
+	if reportsAddressAllocations(status.Payload) {
+		if err := addAddressAllocations(db, node.String(), 0, evidenceNetworks, db.NowFunc()); err != nil {
+			slog.Debug("mesh: address evidence could not be prepared", "node", node.String(), "error", err)
+		}
 	}
 	// The region object (appendix D.9.1), which the Agent leaves out of a
 	// kernel without mesh_region_probe: the node's home region while its

@@ -448,7 +448,7 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 	if err != nil {
 		return Enrolled{}, err
 	}
-	config, err := DeviceConfig(ctx, db, device, request.Features, now)
+	config, err := deviceConfig(ctx, db, device, request.Features, now, false)
 	return Enrolled{DeviceID: device.ID, DeviceToken: token, Config: config}, err
 }
 
@@ -613,13 +613,18 @@ func RevokeDevice(ctx context.Context, db *gorm.DB, id uint) error {
 // configuration (never an empty "networks", which a device reads as "stop
 // this network").
 func DeviceConfig(ctx context.Context, db *gorm.DB, device model.MeshDevice, features []string, now time.Time) (map[string]any, error) {
+	return deviceConfig(ctx, db, device, features, now, true)
+}
+
+func deviceConfig(ctx context.Context, db *gorm.DB, device model.MeshDevice, features []string, now time.Time, includeAddressEvidence bool) (map[string]any, error) {
 	db = db.WithContext(ctx)
-	capabilities, err := deviceFeatures(db, device.ID)
-	if err != nil {
-		return nil, err
-	}
-	if features != nil {
-		capabilities = featureSet(features)
+	capabilities := featureSet(features)
+	if features == nil {
+		var err error
+		capabilities, err = deviceFeatures(db, device.ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	config, delivered, err := deviceNetworks(ctx, db, device, capabilities, now)
 	if err != nil {
@@ -633,6 +638,22 @@ func DeviceConfig(ctx context.Context, db *gorm.DB, device model.MeshDevice, fea
 			return nil, err
 		}
 		config["region"] = regionObject(directory, delivered, basisValue(device.RegionBasis), nil)
+	}
+	if includeAddressEvidence && delivered != nil && capabilities[FeatureAddressAllocations] {
+		network := config["networks"].([]map[string]any)[0]
+		address := bareAddr(network["address"].(string))
+		evidenceNetworks := []addressEvidenceNetwork{{region: *delivered, address: address, config: network}}
+		if err := addAddressAllocations(db, DeviceRef(device.ID), device.ID, evidenceNetworks, now); err != nil {
+			slog.Debug("mesh: address evidence could not be prepared", "device", device.ID, "error", err)
+		}
+		if _, found := network[AddressAllocationsField]; found {
+			// Standalone devices read up to 1 MiB, including the data envelope.
+			const maxDeviceAnswerBytes = 1 << 20
+			body, err := json.Marshal(map[string]any{"data": config})
+			if err != nil || len(body) > maxDeviceAnswerBytes {
+				delete(network, AddressAllocationsField)
+			}
+		}
 	}
 	return config, nil
 }
@@ -820,14 +841,11 @@ func deviceFeatures(db *gorm.DB, deviceID uint) (map[string]bool, error) {
 // (a node or a device) names in its top-level "features": none before its
 // first report, or from a report without them.
 func reportedFeaturesOf(db *gorm.DB, nodeRef string) (map[string]bool, error) {
-	var rows []model.MeshStatus
-	if err := db.Where("node_ref = ?", nodeRef).Limit(1).Find(&rows).Error; err != nil {
+	status, err := latestStatus(db, nodeRef)
+	if err != nil {
 		return nil, err
 	}
-	if len(rows) == 0 {
-		return map[string]bool{}, nil
-	}
-	return reportedFeatures(rows[0].Payload), nil
+	return reportedFeatures(status.Payload), nil
 }
 
 // reportedFeatures answers the capabilities a report names in "features".

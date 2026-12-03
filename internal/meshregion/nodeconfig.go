@@ -49,6 +49,19 @@ func instanceIDs(db *gorm.DB, refs []string) (map[string]string, error) {
 	return ids, nil
 }
 
+// latestStatus is the last report of a single node or device. The zero
+// value means the reporter has no saved report.
+func latestStatus(db *gorm.DB, ref string) (model.MeshStatus, error) {
+	var rows []model.MeshStatus
+	if err := db.Where("node_ref = ?", ref).Limit(1).Find(&rows).Error; err != nil {
+		return model.MeshStatus{}, err
+	}
+	if len(rows) == 0 {
+		return model.MeshStatus{}, nil
+	}
+	return rows[0], nil
+}
+
 // dnsSection is the section "dns": the suffix and every intranet name as
 // <name>.<region code> with its address. A name more than one entry has
 // goes with each of its addresses (R28): the kernel answers them all and

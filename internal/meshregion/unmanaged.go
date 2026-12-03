@@ -49,56 +49,68 @@ func regionAllocations(members []model.MeshMember, devices []model.MeshDevice) m
 }
 
 func unmanagedPeerAddresses(status model.MeshStatus, region model.MeshRegion, allocated map[string]bool, now time.Time) []string {
-	if !region.Enabled || isLegacyLocalID(region.Code) || status.ReceivedAt.IsZero() ||
-		now.Sub(status.ReceivedAt) > statusFresh || reportedHeld(status.Payload) {
+	prefix, report := currentRegionalReport(status, region, now)
+	if report == nil {
 		return nil
-	}
-	prefix, err := netip.ParsePrefix(region.CIDR)
-	if err != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() {
-		return nil
-	}
-	networks := reportedNets(status.Payload)
-	var matched *reportedNet
-	for i := range networks {
-		if networks[i].ID == region.Code {
-			if matched != nil {
-				return nil
-			}
-			matched = &networks[i]
-		}
-	}
-	if matched == nil || !matched.Running {
-		return nil
-	}
-	if matched.Kind != nil {
-		var kind string
-		if json.Unmarshal(matched.Kind, &kind) != nil || kind != "managed" {
-			return nil
-		}
 	}
 	var addresses []string
 	seen := map[string]bool{}
-	for _, peer := range matched.Peers {
-		raw := strings.TrimSpace(peer.Address)
-		address, err := netip.ParseAddr(raw)
-		if err != nil {
-			withPrefix, err := netip.ParsePrefix(raw)
-			if err != nil {
-				continue
-			}
-			address = withPrefix.Addr()
-		}
-		// A peer outside this virtual range may be reached through a region
-		// boundary. Its presence here is insufficient to classify it.
-		if !prefix.Contains(address) || address == prefix.Addr() || address == broadcastOf(prefix) {
-			continue
-		}
-		text := address.String()
-		if !allocated[text] && !seen[text] {
+	for _, peer := range report.Peers {
+		text := reportedRegionalAddress(peer.Address, prefix)
+		if text != "" && !allocated[text] && !seen[text] {
 			addresses = append(addresses, text)
 			seen[text] = true
 		}
 	}
 	sort.Strings(addresses)
 	return addresses
+}
+
+func currentRegionalReport(status model.MeshStatus, region model.MeshRegion, now time.Time) (netip.Prefix, *reportedNet) {
+	if !region.Enabled || isLegacyLocalID(region.Code) || status.ReceivedAt.IsZero() ||
+		now.Sub(status.ReceivedAt) > statusFresh || reportedHeld(status.Payload) {
+		return netip.Prefix{}, nil
+	}
+	prefix, err := netip.ParsePrefix(region.CIDR)
+	if err != nil || !prefix.Addr().Is4() || prefix != prefix.Masked() {
+		return netip.Prefix{}, nil
+	}
+	networks := reportedNets(status.Payload)
+	var matched *reportedNet
+	for i := range networks {
+		if networks[i].ID == region.Code {
+			if matched != nil {
+				return netip.Prefix{}, nil
+			}
+			matched = &networks[i]
+		}
+	}
+	if matched == nil || !matched.Running {
+		return netip.Prefix{}, nil
+	}
+	if matched.Kind != nil {
+		var kind string
+		if json.Unmarshal(matched.Kind, &kind) != nil || kind != "managed" {
+			return netip.Prefix{}, nil
+		}
+	}
+	return prefix, matched
+}
+
+func reportedRegionalAddress(raw string, prefix netip.Prefix) string {
+	raw = strings.TrimSpace(raw)
+	address, err := netip.ParseAddr(raw)
+	if err != nil {
+		withPrefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return ""
+		}
+		address = withPrefix.Addr()
+	}
+	// A peer outside this virtual range may be reached through a region
+	// boundary. Its presence here is insufficient to classify it.
+	if !prefix.Contains(address) || address == prefix.Addr() || address == broadcastOf(prefix) {
+		return ""
+	}
+	return address.String()
 }
