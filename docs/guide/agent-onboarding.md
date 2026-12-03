@@ -255,6 +255,12 @@ its SHA-256, and from the mirror through the relay otherwise; checksum and
 signature are checked as always, and a zip from a cache is installed only
 with its signature (from the mirror, or from Control through the relay),
 which needs OpenSSL 3 on the host.
+
+Control's backend CI tests this installer path against a loopback HTTPS
+relay cache. After the package origin becomes unavailable, it checks that
+the installer unpacks the cached package with a valid release signature and
+rejects a signature from a different key before unpacking.
+
 Control rate limits the install routes for addresses in
 `grpc.relay_sources` with a budget of their own (50 requests a second,
 burst 200), as every install of the region arrives from the relay.
