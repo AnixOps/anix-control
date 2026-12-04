@@ -21,12 +21,11 @@ import (
 // NodeForwardState, or a state holding only node_ref (generation 0: Control
 // has no state for the node yet, and the Agent keeps what it runs).
 func NodeConfigMember(db *gorm.DB, node agentcontrol.AgentNode) (negotiated bool, member map[string]any, err error) {
+	if !db.Migrator().HasTable(&model.KernelForwardNode{}) {
+		return false, nil, nil
+	}
 	var rows []model.KernelForwardNode
 	if err := db.Select("node_ref", "negotiated").Where("node_ref = ?", node.String()).Limit(1).Find(&rows).Error; err != nil {
-		if !db.Migrator().HasTable(&model.KernelForwardNode{}) {
-			// A database without the forwarding tables carries none.
-			return false, nil, nil
-		}
 		return false, nil, fmt.Errorf("kernel forward: node %s: %w", node, err)
 	}
 	if len(rows) == 0 || !rows[0].Negotiated {

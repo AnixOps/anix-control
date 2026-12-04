@@ -240,6 +240,13 @@ func TestLocalHoldWaitingMember(t *testing.T) {
 	require.Equal(t, stored, string(got.(json.RawMessage)))
 	require.Contains(t, stored, `"id":"cn"`)
 
+	member["legacy_forwarding"] = json.RawMessage(`{"version":1,"pairs":[{}]}`)
+	active := mustJSON(t, map[string]any{"mesh": member})
+	require.NoError(t, db.Model(&model.KernelNodeDesiredConfig{}).Where("node_id = ?", 3).Update("config_json", string(active)).Error)
+	got, err = DesiredMesh(db, proxy(3))
+	require.NoError(t, err)
+	require.JSONEq(t, stored, string(got.(json.RawMessage)))
+
 	// A stored document that cannot be read builds nothing from a guess.
 	require.NoError(t, db.Model(&model.KernelNodeDesiredConfig{}).Where("node_id = ?", 3).Update("config_json", "{not json").Error)
 	_, err = DesiredMesh(db, proxy(3))

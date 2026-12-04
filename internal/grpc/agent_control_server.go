@@ -1276,10 +1276,16 @@ func servesUpgrade(node agentcontrol.AgentNode, agent []*agentv1pb.Capability) b
 }
 
 // sessionCapabilities is HelloAck.server_capabilities of a session:
-// serverCapabilities, and artifacts.v1 when the session authenticated by
-// client certificate, which AgentArtifacts requires (agent_artifacts.go).
+// serverCapabilities and the capabilities specific to the authenticated
+// session (artifacts, release downloads, and mesh migration forwarding).
 func (s *AgentControlGRPCServer) sessionCapabilities(principal agentPrincipal, agent []*agentv1pb.Capability) []*agentv1pb.Capability {
 	capabilities := s.serverCapabilities(principal.Node, agent)
+	if agentcontrol.HasCapabilityVersion(agent, agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1) &&
+		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityConfig) &&
+		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityMesh) &&
+		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityPackageReports) {
+		capabilities = append(capabilities, &agentv1pb.Capability{Name: agentcontrol.CapabilityMeshLegacyForwarding, Version: agentcontrol.CapabilityVersionV1})
+	}
 	if servesArtifacts(principal, agent) {
 		capabilities = append(capabilities, &agentv1pb.Capability{Name: agentcontrol.CapabilityArtifacts, Version: agentcontrol.CapabilityVersionV1})
 	}

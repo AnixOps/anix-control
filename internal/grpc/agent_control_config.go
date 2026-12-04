@@ -343,6 +343,21 @@ func (s *AgentStreams) ConfigNegotiated(node agentcontrol.AgentNode) bool {
 	return connection != nil && connection.configNegotiated
 }
 
+// MeshLegacyForwardingNegotiated reports whether the named stream is
+// current and negotiated mesh migration forwarding. The evidence belongs
+// to the authenticated Hello and cannot be inherited by a replacement stream.
+func (s *AgentStreams) MeshLegacyForwardingNegotiated(node agentcontrol.AgentNode, sessionID string) bool {
+	manager := s.manager(node)
+	if manager == nil || sessionID == "" {
+		return false
+	}
+	manager.mu.RLock()
+	defer manager.mu.RUnlock()
+	connection := manager.connections[node.ID]
+	return connection != nil && connection.SessionID == sessionID &&
+		agentcontrol.Negotiated(connection.Capabilities, connection.ServerCapabilities, agentcontrol.CapabilityMeshLegacyForwarding)
+}
+
 // PushConfig sends snapshot on the node's session (agentstreams.ConfigStreams).
 func (s *AgentStreams) PushConfig(ctx context.Context, node agentcontrol.AgentNode, snapshot *agentv1pb.ConfigSnapshot) (string, bool, error) {
 	if err := ctx.Err(); err != nil {

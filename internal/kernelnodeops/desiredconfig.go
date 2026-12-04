@@ -3,11 +3,13 @@ package kernelnodeops
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
@@ -96,9 +98,9 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 	// The intranet mesh networks of the node's regions
 	// (internal/meshregion), only when it is in an enabled one. A node held
 	// for a local legacy network keeps the member of its stored configuration
-	// byte for byte (the other members are built as usual); it is never given
-	// an empty "networks" or a document without a member it had. The optional
-	// address evidence is dropped if it no longer fits in the Agent envelope.
+	// with its existing networks, clearing forwarding authority. It is never
+	// given an empty "networks" or a document without a member it had. The
+	// optional address evidence is dropped if it no longer fits in the Agent envelope.
 	mesh, err := meshregion.DesiredMesh(db, node)
 	if err != nil {
 		return nil, err
@@ -288,6 +290,72 @@ func buildForwardDesiredConfig(db *gorm.DB, id uint) (map[string]any, error) {
 	}, nil
 }
 
+// RefreshDesiredConfig commits changed configurations from one database
+// snapshot. Periodic refreshes of unchanged ordinary configurations are read
+// only, including on SQLite where BEGIN IMMEDIATE takes the sole writer lock.
+func RefreshDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time) (model.KernelNodeDesiredConfig, bool, error) {
+	cfg, err := BuildDesiredConfig(db.WithContext(ctx), node)
+	if err != nil {
+		return model.KernelNodeDesiredConfig{}, false, err
+	}
+	stored, found, err := LoadDesiredConfig(ctx, db, node)
+	if err != nil {
+		return model.KernelNodeDesiredConfig{}, false, err
+	}
+	// A forwarding-bearing row always goes through the transaction. The
+	// stored document is marshaled by the builder, so this includes the key in
+	// its canonical spelling.
+	if found && stored.ConfigHash == cfg.Hash && !strings.Contains(stored.ConfigJSON, `"legacy_forwarding"`) {
+		return stored, false, nil
+	}
+	_, row, changed, err := rebuildDesiredConfig(ctx, db, node, now, false)
+	return row, changed, err
+}
+
+// rebuildDesiredConfig is the write path shared by node.sync and stream refresh.
+// PostgreSQL uses a transaction snapshot and retries a transaction aborted by
+// another writer. SQLite production transactions take the writer lock at BEGIN.
+func rebuildDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time, stampUnchanged bool) (*DesiredConfig, model.KernelNodeDesiredConfig, bool, error) {
+	var options sql.TxOptions
+	if db.Name() == "postgres" {
+		options.Isolation = sql.LevelSerializable
+	}
+	var lastErr error
+	for attempt := 0; attempt < storeAttempts; attempt++ {
+		var cfg *DesiredConfig
+		var row model.KernelNodeDesiredConfig
+		var changed bool
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var err error
+			cfg, err = BuildDesiredConfig(tx, node)
+			if err != nil {
+				return err
+			}
+			if !stampUnchanged {
+				stored, found, err := LoadDesiredConfig(ctx, tx, node)
+				if err != nil {
+					return err
+				}
+				if found && stored.ConfigHash == cfg.Hash {
+					row = stored
+					return nil
+				}
+			}
+			row, changed, err = StoreDesiredConfig(ctx, tx, cfg, now)
+			return err
+		}, &options)
+		if err == nil {
+			return cfg, row, changed, nil
+		}
+		var pgErr interface{ SQLState() string }
+		if !errors.As(err, &pgErr) || (pgErr.SQLState() != "40001" && pgErr.SQLState() != "40P01") {
+			return nil, model.KernelNodeDesiredConfig{}, false, err
+		}
+		lastErr = err
+	}
+	return nil, model.KernelNodeDesiredConfig{}, false, fmt.Errorf("rebuild desired configuration of %s: %w", node, lastErr)
+}
+
 // storeAttempts bounds the retries of a store that raced another writer
 // of the same node.
 const storeAttempts = 5
@@ -323,9 +391,13 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 		}
 		row := rows[0]
 		if row.ConfigHash == cfg.Hash {
-			if err := db.WithContext(ctx).Model(&model.KernelNodeDesiredConfig{}).Where("id = ?", row.ID).
-				Updates(map[string]any{"built_at": now, "updated_at": now, "format": cfg.Format, "excluded_protocols": cfg.ExcludedProtocols}).Error; err != nil {
-				return model.KernelNodeDesiredConfig{}, false, err
+			result := db.WithContext(ctx).Model(&model.KernelNodeDesiredConfig{}).Where("id = ? AND revision = ?", row.ID, row.Revision).
+				Updates(map[string]any{"built_at": now, "updated_at": now, "format": cfg.Format, "excluded_protocols": cfg.ExcludedProtocols})
+			if result.Error != nil {
+				return model.KernelNodeDesiredConfig{}, false, result.Error
+			}
+			if result.RowsAffected == 0 {
+				continue
 			}
 			row.BuiltAt, row.UpdatedAt, row.Format, row.ExcludedProtocols = now, now, cfg.Format, cfg.ExcludedProtocols
 			return row, false, nil

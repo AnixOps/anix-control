@@ -20,14 +20,14 @@ import (
 // network such a host runs. A node with a registration whose name no entered
 // legacy network has, and whose latest report does not list the Agent feature
 // mesh_legacy_keep (an Agent that keeps the local network), is held: the panel
-// builds nothing new for its mesh member, because an Agent that gets a member
-// without that network would delete it and the node would silently leave the
-// old network. Only nodes with a registration are ever held.
+// preserves the stored mesh memberships, because an Agent that gets a member
+// without a network would delete it and silently leave the old network.
+// Only nodes with a registration are ever held.
 //
 // The hold never sends an empty "networks" and never drops the member of a
-// node that has a mesh section: the stored section is kept byte for byte (the
-// other members of the configuration are built as usual), and a node that has
-// none gets none. The one exception is a node that never reported features
+// node that has a mesh section: the stored section is kept with migration
+// forwarding authorization removed. A node that has none gets none. The
+// one exception is a node that never reported features
 // and has no mesh section (or only the waiting one): it gets the waiting
 // member, the region object with no networks, so that it reports its features.
 
@@ -405,7 +405,7 @@ func waitingMember(db *gorm.DB) (map[string]any, error) {
 // DesiredMesh is the member "mesh" of node's desired configuration, as
 // BuildDesiredConfig puts it: nil for none, a map built from the rows
 // (NodeMember), or, for a node held for a local legacy network, the stored
-// member unchanged (json.RawMessage), so that its bytes do not change. A held
+// member (json.RawMessage) with any migration authorization removed. A held
 // node that has no stored member gets none, except one that never reported
 // features: it gets the waiting member.
 func DesiredMesh(db *gorm.DB, node agentcontrol.AgentNode) (any, error) {
@@ -428,9 +428,23 @@ func DesiredMesh(db *gorm.DB, node agentcontrol.AgentNode) (any, error) {
 		return waitingMember(db)
 	}
 	if found {
-		return raw, nil
+		return heldStoredMesh(raw)
 	}
 	return nil, nil
+}
+
+// heldStoredMesh keeps the stored memberships while withdrawing any separate
+// migration authorization. Raw values preserve the ordinary network document.
+func heldStoredMesh(raw json.RawMessage) (json.RawMessage, error) {
+	var member map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &member); err != nil {
+		return nil, fmt.Errorf("invalid stored mesh member: %w", err)
+	}
+	if _, present := member["legacy_forwarding"]; !present {
+		return raw, nil
+	}
+	delete(member, "legacy_forwarding")
+	return json.Marshal(member)
 }
 
 // storedRegionPort reads the port a stored mesh member makes the node's

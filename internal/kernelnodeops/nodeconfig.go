@@ -77,11 +77,7 @@ func SyncNode(ctx context.Context, db *gorm.DB, streams agentstreams.Streams, no
 	if opts.Now != nil {
 		now = opts.Now
 	}
-	cfg, err := BuildDesiredConfig(db, node)
-	if err != nil {
-		return nil, err
-	}
-	stored, changed, err := StoreDesiredConfig(ctx, db, cfg, now())
+	cfg, stored, changed, err := rebuildDesiredConfig(ctx, db, node, now(), true)
 	if err != nil {
 		return nil, err
 	}
