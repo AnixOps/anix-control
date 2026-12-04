@@ -31,14 +31,15 @@ const (
 // database (shared with the test, which reads what Control recorded and
 // seeds rows the way the admin routes would) and an admin API client.
 type control struct {
-	proc       *process
-	configPath string
-	apiPort    int
-	grpcPort   int
-	db         *gorm.DB
-	dbDriver   string
-	sqlitePath string
-	token      string
+	proc        *process
+	configPath  string
+	artifactDir string
+	apiPort     int
+	grpcPort    int
+	db          *gorm.DB
+	dbDriver    string
+	sqlitePath  string
+	token       string
 	// claimed is set once the first administrator claimed the database.
 	claimed bool
 }
@@ -51,7 +52,7 @@ func quoted(value string) string {
 	return string(encoded)
 }
 
-func writeControlConfig(t *testing.T, dir string, keys testPKI, apiPort, grpcPort int, postgresDSN string) (string, string) {
+func writeControlConfig(t *testing.T, dir string, keys testPKI, apiPort, grpcPort int, postgresDSN, artifactDir string) (string, string) {
 	t.Helper()
 	database := ""
 	sqlitePath := ""
@@ -62,7 +63,7 @@ func writeControlConfig(t *testing.T, dir string, keys testPKI, apiPort, grpcPor
 		database = "  driver: sqlite\n  database: " + quoted(sqlitePath) + "\n  log_level: silent\n"
 	}
 	// The operator keys, and the deprecated keys this release still reads:
-	// the database, the key the embedded test packages are signed with, the gRPC
+	// the database, the Agent download directory, the test signing key, the gRPC
 	// listener without a domain (its own test-CA certificate), the CA key
 	// (adopted into data_dir/root.key at the start), closed registration
 	// and the inert flux runtime. The first administrator claims the panel
@@ -75,6 +76,8 @@ database:
 %sauth:
   registration:
     enabled: false
+agent_install:
+  artifact_dir: %s
 plugins:
   official_public_key: %s
 grpc:
@@ -89,7 +92,7 @@ forward_runtime:
   backend: clean_agent
   clean_agent:
     legacy_bridge_enabled: false
-`, apiPort, quoted(filepath.Join(dir, "data")), database, quoted(keys.SigningPublicKey), grpcPort,
+`, apiPort, quoted(filepath.Join(dir, "data")), database, quoted(artifactDir), quoted(keys.SigningPublicKey), grpcPort,
 		quoted(keys.ServerCertFile), quoted(keys.ServerKeyFile), quoted(keys.CAKEK))
 	path := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.WriteFile(path, []byte(config), 0o600))

@@ -36,7 +36,7 @@ type agentNode struct {
 // bytes).
 func newAgentNode(t *testing.T, dir string, nodeID uint) *agentNode {
 	t.Helper()
-	socketBase, err := os.MkdirTemp("", "ae2e")
+	socketBase, err := os.MkdirTemp(currentAgentSettings.SocketParent, "ae2e")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(socketBase) })
 	a := &agentNode{
@@ -63,6 +63,7 @@ type agentSettings struct {
 	SigningPublicKey string
 	RealNftables     bool
 	AnixcoreBinary   string
+	SocketParent     string
 }
 
 func (a *agentNode) writeConfig(t *testing.T, socketBase string) {

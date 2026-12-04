@@ -39,6 +39,7 @@ func TestRealAgentEndToEnd(t *testing.T) {
 	s.run("chaos_certificate_revoked", s.scenarioCertificateRevoked)
 	s.run("clock_skew_within_bounds", s.scenarioClockSkewBounds)
 	s.run("proxy_inbound_after_reloads", s.scenarioProxyInboundAfterReloads)
+	s.run("signed_release_cache_during_origin_outage", s.scenarioSignedReleaseCache)
 }
 
 func (s *suite) scenarioEnroll(t *testing.T) string {
