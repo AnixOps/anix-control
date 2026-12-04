@@ -129,6 +129,14 @@ type secretOwner struct {
 // owner and column, then pointer.
 func secretRows(db *gorm.DB, scope string, owners []uint64) (map[secretOwner]map[string]string, error) {
 	out := make(map[secretOwner]map[string]string)
+	// Standalone tools and tests can use the pre-split schema. PostgreSQL
+	// aborts a transaction on a missing relation even when the reader can
+	// safely redact all values and continue without the split table.
+	if len(owners) > 0 && db.Name() == "postgres" {
+		if _, inTransaction := db.Statement.ConnPool.(gorm.TxCommitter); inTransaction && !installed(db) {
+			return out, nil
+		}
+	}
 	for start := 0; start < len(owners); start += syncBatch {
 		end := min(start+syncBatch, len(owners))
 		var rows []model.ProtocolSecret
