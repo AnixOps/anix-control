@@ -126,7 +126,9 @@ func newSuite(t *testing.T) *suite {
 	}
 	controlDir := filepath.Join(s.dir, "control")
 	require.NoError(t, os.MkdirAll(controlDir, 0o700))
-	c.configPath, c.sqlitePath = writeControlConfig(t, controlDir, s.keys, c.apiPort, c.grpcPort, postgresDSN)
+	c.artifactDir = filepath.Join(controlDir, "releases")
+	require.NoError(t, os.Mkdir(c.artifactDir, 0o700))
+	c.configPath, c.sqlitePath = writeControlConfig(t, controlDir, s.keys, c.apiPort, c.grpcPort, postgresDSN, c.artifactDir)
 	controlEnv := append(os.Environ(), "ANIX_CONTROL_CONFIG="+c.configPath, "TMPDIR="+controlDir)
 	c.proc = newProcess("control", s.bins.Control, controlDir, filepath.Join(s.logDir, "control.log"), controlEnv, "-config", c.configPath)
 	s.control = c
