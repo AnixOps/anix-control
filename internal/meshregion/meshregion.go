@@ -1198,6 +1198,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
 		}
 		advertise := boundaryAdvertise(regions, region, boundary)
+		budgetedAdvertisements := len(advertise)
 		// Deliver the legacy network memberships after the home region.
 		// Their migration routes belong to the separate forwarding plan.
 		var legacyItemList []map[string]any
@@ -1207,6 +1208,9 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				return nil, err
 			}
 			if len(deliveries) > 0 {
+				// Reserve the cross-network forwarding budget even when the
+				// snapshot only carries ordinary advertisements.
+				budgetedAdvertisements = len(mergeAdvertise(advertise, legacyHomeAdvertise(deliveries)))
 				if legacyItemList, err = legacyItems(db, deliveries); err != nil {
 					return nil, err
 				}
@@ -1233,7 +1237,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				bridged = len(routes)
 			}
 		}
-		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(len(advertise), bridged, groupsOfInstance(groups, instanceID))); err != nil {
+		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(budgetedAdvertisements, bridged, groupsOfInstance(groups, instanceID))); err != nil {
 			return nil, err
 		}
 		network := map[string]any{

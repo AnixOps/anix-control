@@ -130,8 +130,8 @@ func checkRoutePrefixes(tx *gorm.DB, nodeRefs ...string) error {
 // configuration does, only when the node has reported an instance id (the
 // list of held nodes).
 //
-// Administrative checks keep the prefix budget for eligible migration
-// bridges. Built configurations advertise only ordinary routes.
+// Both counts reserve the migration prefix budget for eligible bridges.
+// Ordinary configurations carry those routes only through a separate grant.
 func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 	var own []model.MeshMember
 	if err := tx.Where("node_ref = ?", ref).Find(&own).Error; err != nil {
@@ -176,7 +176,7 @@ func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 			continue
 		}
 		advertise := boundaryAdvertise(regions, region, boundary)
-		if member.Home && !built {
+		if member.Home {
 			deliveries, err := legacyDeliveries(tx, ref)
 			if errors.Is(err, ErrConfigHeld) {
 				return nil
@@ -212,7 +212,7 @@ func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 // nodesOverRoutePrefixes answers the nodes (by node ref) whose mesh
 // configuration is held for carrying too many prefixes. An upper bound that
 // needs no further query (every other region, every external bridge route,
-// every host group it is named in)
+// every host group it is named in, and the eligible migration scope)
 // leaves out the nodes that cannot be over; the rest are counted exactly, as
 // the build of their configuration does: the host groups count only for a node
 // that has reported an instance id.
@@ -240,6 +240,21 @@ func nodesOverRoutePrefixes(db *gorm.DB, regions []model.MeshRegion, members []m
 	}
 	for _, bridge := range external {
 		bound[bridge.NodeRef] += len(splitSubnets(bridge.Routes))
+	}
+	var bridges []model.MeshLegacyBridge
+	if err := db.Find(&bridges).Error; err != nil {
+		return nil, err
+	}
+	var networks []model.MeshLegacyNetwork
+	if err := db.Find(&networks).Error; err != nil {
+		return nil, err
+	}
+	migrationRoutes := make(map[uint]int, len(networks))
+	for _, network := range networks {
+		migrationRoutes[network.ID] = 1 + len(splitSubnets(network.Subnets))
+	}
+	for _, bridge := range bridges {
+		bound[bridge.NodeRef] += migrationRoutes[bridge.LegacyNetworkID]
 	}
 	over := map[string]bool{}
 	for _, member := range members {
