@@ -12371,7 +12371,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "forwards": {
-                    "description": "Forwards: the node can bridge, that is, its platform is Linux. A\nnode of another or an unknown platform is never online, and its home\nregion network does not advertise the legacy ranges; its legacy item\nis still delivered (an item that is dropped is retired for good).",
+                    "description": "Forwards indicates a Linux bridge platform. A separately verified\nmigration forwarding plan governs routes between its networks.",
                     "type": "boolean"
                 },
                 "id": {

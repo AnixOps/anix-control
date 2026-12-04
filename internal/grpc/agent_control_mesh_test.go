@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,6 +56,63 @@ func TestAgentControlMeshNegotiation(t *testing.T) {
 		assert.True(t, listed(node, meshHello(), agentcontrol.CapabilityPackageReports), node.String())
 		assert.False(t, listed(node, configCapabilities(), agentcontrol.CapabilityMesh), node.String())
 	}
+}
+
+func meshLegacyForwardingHello() []*agentv1pb.Capability {
+	return append(meshHello(), &agentv1pb.Capability{
+		Name: agentcontrol.CapabilityMeshLegacyForwarding, Version: agentcontrol.CapabilityVersionV1,
+	})
+}
+
+func TestAgentControlMeshLegacyForwardingNegotiation(t *testing.T) {
+	enableMesh(t)
+	server := newTestAgentControlServer(NewAgentControlManager())
+	for _, kind := range []string{agentcontrol.NodeKindProxy, agentcontrol.NodeKindForward} {
+		principal := agentPrincipal{Node: agentcontrol.AgentNode{Kind: kind, ID: 1}}
+		negotiates := func(offer []*agentv1pb.Capability) bool {
+			serverOffer := server.sessionCapabilities(principal, offer)
+			return agentcontrol.HasCapabilityVersion(serverOffer, agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1)
+		}
+		require.True(t, negotiates(meshLegacyForwardingHello()), kind)
+		for _, capability := range []string{
+			agentcontrol.CapabilityConfig, agentcontrol.CapabilityMesh, agentcontrol.CapabilityPackageReports,
+			agentcontrol.CapabilityMeshLegacyForwarding,
+		} {
+			missing := slices.DeleteFunc(meshLegacyForwardingHello(), func(offered *agentv1pb.Capability) bool {
+				return offered.GetName() == capability
+			})
+			require.False(t, negotiates(missing), "%s missing %s", kind, capability)
+			newer := append(missing, &agentv1pb.Capability{Name: capability, Version: "v2"})
+			require.False(t, negotiates(newer), "%s unknown %s version", kind, capability)
+		}
+	}
+}
+
+func TestAgentControlMeshLegacyForwardingSessionSupersession(t *testing.T) {
+	enableMesh(t)
+	env := newConfigTestEnvironment(t)
+	streams := NewAgentStreams(env.manager, nil)
+	node := env.agentNode()
+
+	first := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	firstConfig := first.next().GetConfig()
+	require.NotNil(t, firstConfig)
+	require.NotContains(t, string(firstConfig.GetConfigJson()), `"legacy_forwarding"`)
+	firstID := first.helloAck.GetSessionId()
+	require.True(t, streams.MeshLegacyForwardingNegotiated(node, firstID))
+
+	second := openConfigSession(t, env, 0, meshHello()...)
+	require.NotNil(t, second.next().GetConfig())
+	secondID := second.helloAck.GetSessionId()
+	require.NotEqual(t, firstID, secondID)
+	require.False(t, streams.MeshLegacyForwardingNegotiated(node, firstID))
+	require.False(t, streams.MeshLegacyForwardingNegotiated(node, secondID))
+
+	third := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	require.NotNil(t, third.next().GetConfig())
+	require.False(t, streams.MeshLegacyForwardingNegotiated(node, firstID))
+	require.False(t, streams.MeshLegacyForwardingNegotiated(node, secondID))
+	require.True(t, streams.MeshLegacyForwardingNegotiated(node, third.helloAck.GetSessionId()))
 }
 
 // A node in an enabled region gets the member "mesh"; a membership change

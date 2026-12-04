@@ -71,6 +71,9 @@ const (
 	// member), and accepts the node's mesh status as a PackageReport of
 	// kind "mesh.status" (with package-reports.v1) only when it is.
 	CapabilityMesh = "mesh"
+	// CapabilityMeshLegacyForwarding is the per-stream offer from an Agent
+	// whose selected local kernel supports mesh migration forwarding.
+	CapabilityMeshLegacyForwarding = "mesh_legacy_forwarding_v1"
 )
 
 // DataPlaneCapabilities are the capabilities of the data plane, the ones
@@ -79,7 +82,7 @@ const (
 // adds no payload but is offered by the same rule.
 var DataPlaneCapabilities = []string{
 	CapabilityConfig, CapabilityUsers, CapabilityReports, CapabilityPackageReports, CapabilityForward, CapabilityMaintenance,
-	CapabilityAlive, CapabilityArtifacts, CapabilityReleases, CapabilityUpgrade, CapabilityDestinations, CapabilityNetwork, CapabilityMesh,
+	CapabilityAlive, CapabilityArtifacts, CapabilityReleases, CapabilityUpgrade, CapabilityDestinations, CapabilityNetwork, CapabilityMesh, CapabilityMeshLegacyForwarding,
 }
 
 // Negotiated reports whether a data-plane capability is in use on a session:

@@ -130,11 +130,8 @@ func checkRoutePrefixes(tx *gorm.DB, nodeRefs ...string) error {
 // configuration does, only when the node has reported an instance id (the
 // list of held nodes).
 //
-// The advertise of the legacy network item of a bridged node (1 + the enabled
-// regions, legacyItems) is not counted: it is a separate network of the node,
-// and reaching the limit would take 255 enabled regions, which the region
-// ranges (a /8 to /24 each inside the private blocks) do not allow in
-// practice.
+// Both counts reserve the migration prefix budget for eligible bridges.
+// Ordinary configurations carry those routes only through a separate grant.
 func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 	var own []model.MeshMember
 	if err := tx.Where("node_ref = ?", ref).Find(&own).Error; err != nil {
@@ -214,8 +211,8 @@ func checkNodeRoutePrefixes(tx *gorm.DB, ref string, built bool) error {
 
 // nodesOverRoutePrefixes answers the nodes (by node ref) whose mesh
 // configuration is held for carrying too many prefixes. An upper bound that
-// needs no further query (every other region, every legacy range and business
-// subnet of the networks the node bridges, every external bridge route, every host group it is named in)
+// needs no further query (every other region, every external bridge route,
+// every host group it is named in, and the eligible migration scope)
 // leaves out the nodes that cannot be over; the rest are counted exactly, as
 // the build of their configuration does: the host groups count only for a node
 // that has reported an instance id.
@@ -252,12 +249,12 @@ func nodesOverRoutePrefixes(db *gorm.DB, regions []model.MeshRegion, members []m
 	if err := db.Find(&networks).Error; err != nil {
 		return nil, err
 	}
-	ranges := map[uint]int{}
+	migrationRoutes := make(map[uint]int, len(networks))
 	for _, network := range networks {
-		ranges[network.ID] = 1 + len(splitSubnets(network.Subnets))
+		migrationRoutes[network.ID] = 1 + len(splitSubnets(network.Subnets))
 	}
 	for _, bridge := range bridges {
-		bound[bridge.NodeRef] += ranges[bridge.LegacyNetworkID]
+		bound[bridge.NodeRef] += migrationRoutes[bridge.LegacyNetworkID]
 	}
 	over := map[string]bool{}
 	for _, member := range members {

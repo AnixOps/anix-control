@@ -221,27 +221,6 @@ func DeliveredDocument(stored string) (string, error) {
 	return document, err
 }
 
-// RefreshDesiredConfig rebuilds node's desired configuration from its rows
-// and stores it when it changed or none was stored, through
-// BuildDesiredConfig and StoreDesiredConfig, the functions SyncNode uses.
-// An unchanged configuration is not written. changed reports whether the
-// stored revision grew (or the row was created). ErrNodeGone when the node
-// does not exist.
-func RefreshDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time) (model.KernelNodeDesiredConfig, bool, error) {
-	cfg, err := BuildDesiredConfig(db, node)
-	if err != nil {
-		return model.KernelNodeDesiredConfig{}, false, err
-	}
-	stored, found, err := LoadDesiredConfig(ctx, db, node)
-	if err != nil {
-		return model.KernelNodeDesiredConfig{}, false, err
-	}
-	if found && stored.ConfigHash == cfg.Hash {
-		return stored, false, nil
-	}
-	return StoreDesiredConfig(ctx, db, cfg, now)
-}
-
 // maxConfigStatusError bounds the agent's error text that is stored.
 const maxConfigStatusError = 1024
 

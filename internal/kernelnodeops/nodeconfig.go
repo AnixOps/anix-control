@@ -77,11 +77,15 @@ func SyncNode(ctx context.Context, db *gorm.DB, streams agentstreams.Streams, no
 	if opts.Now != nil {
 		now = opts.Now
 	}
-	cfg, err := BuildDesiredConfig(db, node)
-	if err != nil {
-		return nil, err
+	var meshForwardingSession string
+	if live, ok := streams.(interface {
+		MeshLegacyForwardingNegotiated(agentcontrol.AgentNode, string) bool
+	}); ok {
+		if session, connected := streams.Session(node); connected && live.MeshLegacyForwardingNegotiated(node, session.SessionID) {
+			meshForwardingSession = session.SessionID
+		}
 	}
-	stored, changed, err := StoreDesiredConfig(ctx, db, cfg, now())
+	cfg, stored, changed, err := rebuildDesiredConfig(ctx, db, node, now(), true, meshForwardingSession)
 	if err != nil {
 		return nil, err
 	}

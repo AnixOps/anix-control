@@ -239,12 +239,12 @@ func TestLegacyMemberDelivery(t *testing.T) {
 	// network's port.
 	require.Equal(t, []string{"old.example.com:11010", "a.example.com:11011"}, lmPeerHosts(item))
 
-	// The bridge's item has the member among its peers, still advertises the
-	// regions, and its home network the legacy ranges.
+	// The bridge's item has the member among its peers. Both memberships
+	// leave migration route advertisements to the forwarding plan.
 	bridgeItems := lmItems(t, db, "proxy-1")
-	require.Equal(t, []string{"10.126.0.0/16", "192.168.50.0/24"}, bridgeItems[0]["subnets"].(map[string]any)["advertise"])
+	require.Equal(t, []string{}, bridgeItems[0]["subnets"].(map[string]any)["advertise"])
 	require.Equal(t, []string{"old.example.com:11010", "b.example.com:11011"}, lmPeerHosts(bridgeItems[1]))
-	require.Equal(t, []string{"10.127.0.0/16", "10.150.0.0/16", "10.152.0.0/16"}, bridgeItems[1]["subnets"].(map[string]any)["advertise"])
+	require.Equal(t, []string{}, bridgeItems[1]["subnets"].(map[string]any)["advertise"])
 	// A second member lists the bridge and the first member.
 	lmAdd(t, db, row.ID, "proxy-3", "10.126.0.8")
 	require.Equal(t, []string{"old.example.com:11010", "a.example.com:11011", "b.example.com:11011"}, lmPeerHosts(lmLegacyItem(t, db, "proxy-3")))

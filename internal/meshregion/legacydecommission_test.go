@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -290,10 +291,32 @@ func ldReady(t *testing.T, db *gorm.DB, id uint, at time.Time, bridges ...string
 	}
 }
 
-func ldAdvertises(t *testing.T, db *gorm.DB, ref, cidr string) bool {
+// ldCheckMigrationRoute checks both places a decommissioned route could escape:
+// the ordinary home advertisements and the bridge's migration forwarding plan.
+func ldCheckMigrationRoute(t *testing.T, db *gorm.DB, ref string, network model.MeshLegacyNetwork, eligible bool) {
 	t.Helper()
 	advertise := lmItems(t, db, ref)[0]["subnets"].(map[string]any)["advertise"].([]string)
-	return contains(advertise, cidr)
+	require.NotContains(t, advertise, network.CIDR, ref)
+
+	var home model.MeshMember
+	require.NoError(t, db.Where("node_ref = ? AND home = ?", ref, true).Take(&home).Error)
+	var regions []model.MeshRegion
+	require.NoError(t, db.Where("enabled = ?", true).Find(&regions).Error)
+	settings, err := loadSettings(db)
+	require.NoError(t, err)
+	deliveries, err := legacyDeliveries(db, ref)
+	require.NoError(t, err)
+	plan, err := legacyForwardingForHome(ref, home, regions, settings, deliveries)
+	require.NoError(t, err)
+	if !eligible {
+		require.Empty(t, plan.Pairs, ref)
+		return
+	}
+	require.Len(t, plan.Pairs, 1, ref)
+	require.Equal(t, legacyForwardingID("legacy", network.ID), plan.Pairs[0].Legacy.ID)
+	require.Contains(t, plan.Pairs[0].ToManaged, legacyForwardingPrefix{
+		Class: legacyForwardingVirtual, CIDR: netip.MustParsePrefix(network.CIDR),
+	})
 }
 
 // The decommissioning: refused until ready; then no node gets the network and no
@@ -307,7 +330,7 @@ func TestLegacyDecommissionFlow(t *testing.T) {
 	require.NoError(t, err)
 	t0 := now
 	require.NotNil(t, lmLegacyItem(t, db, "proxy-1"))
-	require.True(t, ldAdvertises(t, db, "proxy-1", "10.126.0.0/16"))
+	ldCheckMigrationRoute(t, db, "proxy-1", row, true)
 
 	lmReport(t, db, "proxy-1", lmRunning, t0)
 	lmReport(t, db, "proxy-3", lmRunning, t0)
@@ -331,7 +354,7 @@ func TestLegacyDecommissionFlow(t *testing.T) {
 	// Delivered to nobody, advertised by no region network, no hold; the rows stay.
 	for _, ref := range []string{"proxy-1", "proxy-3"} {
 		require.Nil(t, lmLegacyItem(t, db, ref), ref)
-		require.False(t, ldAdvertises(t, db, ref, "10.126.0.0/16"), ref)
+		ldCheckMigrationRoute(t, db, ref, row, false)
 	}
 	var count int64
 	require.NoError(t, db.Model(&model.MeshLegacyBridge{}).Where("legacy_network_id = ?", row.ID).Count(&count).Error)
@@ -664,7 +687,7 @@ func TestLegacyDecommissionCancel(t *testing.T) {
 	require.Nil(t, stored.ReadySince, "the 24 hours start again")
 	require.NotEmpty(t, stored.SecretSealed)
 	require.NotNil(t, lmLegacyItem(t, db, "proxy-1"), "delivered again")
-	require.True(t, ldAdvertises(t, db, "proxy-1", "10.126.0.0/16"))
+	ldCheckMigrationRoute(t, db, "proxy-1", row, true)
 	require.Contains(t, told(), "proxy-1")
 
 	// A report that does not list the network after a cancelled decommissioning

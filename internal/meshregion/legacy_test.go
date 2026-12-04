@@ -311,8 +311,8 @@ func TestLegacyNodeConfig(t *testing.T) {
 	home := networks[0]
 	require.Equal(t, "cn", home["id"])
 	require.Equal(t, KindManaged, home["kind"])
-	// The home network advertises the legacy range and the business subnets.
-	require.Equal(t, []string{"10.126.0.0/16", "192.168.50.0/24"}, home["subnets"].(map[string]any)["advertise"])
+	// Cross-network routes are delivered only through the forwarding plan.
+	require.Equal(t, []string{}, home["subnets"].(map[string]any)["advertise"])
 
 	legacy := networks[1]
 	require.Equal(t, []string{"address", "cipher", "id", "kind", "listen", "name", "peers", "role", "secret", "secure_mode", "subnets"}, legacyKeys(legacy))
@@ -343,7 +343,7 @@ func TestLegacyNodeConfig(t *testing.T) {
 		{"server": "old.example.com", "port": 11010, "transport": "tcp"},
 		{"server": "b.example.com", "port": 11011, "transport": "tcp"},
 	}, legacy["peers"])
-	require.Equal(t, map[string]any{"accept": []string{}, "advertise": []string{"10.127.0.0/16", "10.150.0.0/16", "10.152.0.0/16"}}, legacy["subnets"])
+	require.Equal(t, map[string]any{"accept": []string{}, "advertise": []string{}}, legacy["subnets"])
 
 	// A member that is no bridge has no legacy item and an untouched list.
 	member, err = NodeMember(db, proxy(3))
@@ -1054,14 +1054,12 @@ func TestLegacyDeliveryByPlatform(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{}, member["networks"].([]map[string]any)[0]["subnets"].(map[string]any)["advertise"])
 	require.Equal(t, []string{"cn"}, legacyIDs(5))
-	// Had the item: the item is kept byte for byte (it is never withdrawn),
-	// but its region network no longer advertises the legacy ranges, as the
-	// node does not forward.
+	// Had the item: it is kept byte for byte, with no migration routes.
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(2))
-	require.Equal(t, withoutAdvertise(t, itemBefore[2]), withoutAdvertise(t, itemOf(2)))
+	require.Equal(t, itemBefore[2], itemOf(2))
 	require.Contains(t, itemOf(2), `"advertise":[]`)
 	require.Equal(t, []string{"cn", "old"}, legacyIDs(4))
-	require.Equal(t, withoutAdvertise(t, itemBefore[4]), withoutAdvertise(t, itemOf(4)))
+	require.Equal(t, itemBefore[4], itemOf(4))
 	require.Contains(t, itemOf(4), `"advertise":[]`)
 	for _, node := range []uint32{2, 4} {
 		member, err := NodeMember(db, proxy(node))
@@ -1239,9 +1237,8 @@ func forwardNode(id uint32) agentcontrol.AgentNode {
 
 // P1 of the review of the first legacy network release: a bridge node that
 // does not run Linux, or of which the platform is unknown, is not counted
-// online (so the bridge alerts fire) and does not advertise the legacy ranges
-// in its home region network; a Linux node does both. The legacy item is
-// delivered in every case.
+// online (so the bridge alerts fire). The ordinary mesh members of all
+// platforms leave migration route advertisements to the forwarding plan.
 func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	db, cn, _ := legacyEnv(t)
 	ctx := context.Background()
@@ -1289,8 +1286,8 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	count, flags := online()
 	require.Equal(t, 3, count)
 	require.Equal(t, []bool{true, true, true}, flags)
-	require.Contains(t, advertise(1), "10.126.0.0/16")
-	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16", "a Linux bridge advertises the regions through the legacy item")
+	require.Empty(t, advertise(1))
+	require.Empty(t, legacyItemAdvertise(1, 2))
 	// proxy-2 had the legacy item delivered while it was a Linux node.
 	stored, err := NodeMember(db, proxy(2))
 	require.NoError(t, err)
@@ -1303,8 +1300,7 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	count, flags = online()
 	require.Equal(t, 1, count)
 	require.Equal(t, []bool{true, false, false}, flags)
-	require.Contains(t, advertise(1), "10.126.0.0/16")
-	require.Contains(t, advertise(1), "192.168.50.0/24")
+	require.Empty(t, advertise(1))
 	// A known non-Linux node that was never given the legacy item does not
 	// get it (an item it already has is kept: see the desired configuration
 	// tests); either way it advertises no legacy range.
@@ -1317,24 +1313,35 @@ func TestLegacyBridgeThatDoesNotForward(t *testing.T) {
 	storeMesh(t, db, 2, stored)
 	require.Equal(t, []string{}, advertiseOf(2, 2), "the item it already has is kept, advertising nothing")
 	require.Equal(t, []string{}, legacyItemAdvertise(2, 2))
-	require.Contains(t, legacyItemAdvertise(1, 2), "10.150.0.0/16")
+	require.Empty(t, legacyItemAdvertise(1, 2))
 	views, err := LegacyNetworks(ctx, db, now)
 	require.NoError(t, err)
 	require.Equal(t, AlertLegacyBridgeInsufficient, views[0].BridgeAlerts[0].Code, "only one Linux bridge counts")
 	require.Equal(t, []bool{true, false, false}, []bool{views[0].Bridges[0].Forwards, views[0].Bridges[1].Forwards, views[0].Bridges[2].Forwards})
 }
 
-// withoutAdvertise answers a network item with its subnets.advertise empty,
-// re-encoded: a bridge node that does not forward keeps its legacy item
-// with nothing else changed but no range advertised.
-func withoutAdvertise(t *testing.T, item string) string {
-	t.Helper()
-	var parsed map[string]any
-	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
-	if subnets, ok := parsed["subnets"].(map[string]any); ok {
-		subnets["advertise"] = []any{}
-	}
-	encoded, err := json.Marshal(parsed)
+func TestLegacyBridgePreservesOrdinaryRoutesWithoutMigrationAdvertisements(t *testing.T) {
+	db, cn, eu := legacyEnv(t)
+	ctx := context.Background()
+	row := newLegacy(t, db)
+	_, err := AddNode(ctx, db, cn.ID, proxy(1), true, now)
 	require.NoError(t, err)
-	return string(encoded)
+	_, err = AddLegacyBridge(ctx, db, row.ID, LegacyBridgeInput{Node: "proxy-1", Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	lan := "192.168.60.0/24"
+	_, err = CreateBridge(ctx, db, BridgeInput{Node: "proxy-1", Interface: "eth1", Routes: []string{lan}}, now)
+	require.NoError(t, err)
+
+	member, err := NodeMember(db, proxy(1))
+	require.NoError(t, err)
+	items := make(map[string]map[string]any)
+	for _, item := range member["networks"].([]map[string]any) {
+		items[item["id"].(string)] = item
+	}
+	require.Len(t, items, 3)
+	require.Equal(t, []string{eu.CIDR}, items[cn.Code]["subnets"].(map[string]any)["advertise"])
+	require.Equal(t, []string{cn.CIDR}, items[eu.Code]["subnets"].(map[string]any)["advertise"])
+	require.Equal(t, []string{lan}, items[cn.Code]["external_bridge"].(map[string]any)["routes"])
+	require.Empty(t, items[row.Code]["subnets"].(map[string]any)["advertise"])
+	require.NotContains(t, member, "legacy_forwarding")
 }

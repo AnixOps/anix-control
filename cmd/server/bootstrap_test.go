@@ -88,8 +88,21 @@ func TestBootstrapDatabaseMigratesTheSchema(t *testing.T) {
 			&model.ClientFailureReport{}, &model.Line{}, &model.Transport{}, &model.EntitlementDevice{},
 			&model.ReachVantage{}, &model.ReachProbe{}, &model.NodeTemporaryProxy{},
 		}
+		// Undo 0069 before dropping its target tables. The node table survives
+		// adoption, so its triggers would otherwise refer to a missing source.
+		if db.Name() == "postgres" {
+			require.NoError(t, db.Exec("DROP FUNCTION v5_mesh_forwarding_source_changed() CASCADE").Error)
+		} else {
+			for _, event := range []string{"insert", "delete", "update"} {
+				require.NoError(t, db.Exec("DROP TRIGGER v5_mesh_forwarding_node_"+event).Error)
+			}
+		}
+		laterTables = append(laterTables, &model.MeshForwardingSourceGeneration{})
 		// The entire mesh schema was introduced after the baseline.
 		require.NoError(t, db.Migrator().DropTable(append(laterTables, model.MeshModels()...)...))
+		// 0070 added both fields to the existing desired-config table.
+		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_node_desired_config DROP COLUMN mesh_forwarding_session").Error)
+		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_node_desired_config DROP COLUMN mesh_forwarding_generation").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_agent_transport DROP COLUMN protocol_revision").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
 		// 0049_node_group_relays added v5_node_group.relays and release_caches.
@@ -105,6 +118,10 @@ func TestBootstrapDatabaseMigratesTheSchema(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "adopted", meta[migrations.MetaOrigin])
 		assert.True(t, db.Migrator().HasTable(&model.MeshDeviceConflictHold{}), "adoption creates the conflict hold table")
+		var generation model.MeshForwardingSourceGeneration
+		require.NoError(t, db.First(&generation, 1).Error)
+		assert.NotZero(t, generation.Generation, "adoption installs the forwarding source generation")
+		assert.True(t, db.Migrator().HasColumn(&model.KernelNodeDesiredConfig{}, "MeshForwardingGeneration"))
 	})
 }
 

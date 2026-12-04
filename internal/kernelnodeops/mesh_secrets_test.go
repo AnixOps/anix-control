@@ -506,28 +506,29 @@ func TestMeshHoldHoldsOnlyTheMeshMember(t *testing.T) {
 // A bridge node that turns out not to run Linux keeps the legacy item it was
 // given: the item in the rebuilt document is the stored one, byte for byte,
 // and the item is never replaced by an empty or partial network list (the
-// Agent would retire it). The node no longer forwards, so its region network
-// stops advertising the legacy range. A node that never had the item does
-// not get it.
+// Agent would retire it). Migration routes are absent from ordinary desired
+// configuration on either platform. A node that never had the item does not
+// get it.
 func TestDesiredConfigKeepsADeliveredLegacyItemOnANonLinuxNode(t *testing.T) {
 	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
 		env := meshKeys(t, db)
 		cfg, stored := env.build(t)
 		assert.Contains(t, string(cfg.JSON), `"kind":"legacy"`)
-		assert.Contains(t, string(meshNetworkItems(t, cfg.JSON)["cn"]), `"10.126.0.0/16"`)
+		assert.NotContains(t, string(meshNetworkItems(t, cfg.JSON)["cn"]), `"10.126.0.0/16"`)
 
 		// The record and the report now say Windows.
 		require.NoError(t, db.Model(&model.Node{}).Where("id = ?", 1).Update("server_os", "windows/amd64").Error)
 		again, err := BuildDesiredConfig(db, env.node)
 		require.NoError(t, err)
-		assert.Equal(t, withoutAdvertise(t, string(meshNetworkItems(t, cfg.JSON)["old"])), withoutAdvertise(t, string(meshNetworkItems(t, again.JSON)["old"])))
+		assert.Equal(t, meshNetworkItems(t, cfg.JSON)["old"], meshNetworkItems(t, again.JSON)["old"])
 		assert.Contains(t, string(meshNetworkItems(t, again.JSON)["old"]), `"advertise":[]`, "it forwards nothing, so it advertises nothing")
 		assert.NotContains(t, string(meshNetworkItems(t, again.JSON)["cn"]), `"10.126.0.0/16"`)
 		next, changed, err := StoreDesiredConfig(context.Background(), db, again, env.now)
 		require.NoError(t, err)
-		assert.True(t, changed)
-		assert.Equal(t, stored.Revision+1, next.Revision)
+		assert.False(t, changed)
+		assert.Equal(t, stored.Revision, next.Revision)
 		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, []byte(next.ConfigJSON)))
+		assert.NotContains(t, next.ConfigJSON, meshLegacyKey)
 
 		// The same node, with no stored item, is not given it.
 		require.NoError(t, db.Where("node_id = ?", 1).Delete(&model.KernelNodeDesiredConfig{}).Error)
@@ -703,19 +704,4 @@ func TestDesiredConfigOfAHeldNodeThatNeverHadMesh(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"cn", "old"}, meshNetworkIDs(t, built.JSON))
 	})
-}
-
-// withoutAdvertise answers a network item with its subnets.advertise empty,
-// re-encoded: a bridge node that does not forward keeps its legacy item
-// with nothing else changed but no range advertised.
-func withoutAdvertise(t *testing.T, item string) string {
-	t.Helper()
-	var parsed map[string]any
-	require.NoError(t, json.Unmarshal([]byte(item), &parsed))
-	if subnets, ok := parsed["subnets"].(map[string]any); ok {
-		subnets["advertise"] = []any{}
-	}
-	encoded, err := json.Marshal(parsed)
-	require.NoError(t, err)
-	return string(encoded)
 }

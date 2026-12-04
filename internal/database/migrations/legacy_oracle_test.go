@@ -106,6 +106,24 @@ type retiredForwardLegacyDrop struct {
 
 func (retiredForwardLegacyDrop) TableName() string { return "v4_forward_legacy_drop" }
 
+// baselineDesiredConfig is the desired-config table before 0070 added the
+// migration generation and authenticated session binding.
+type baselineDesiredConfig struct {
+	ID                uint64    `gorm:"primaryKey;autoIncrement"`
+	NodeKind          string    `gorm:"size:16;not null;uniqueIndex:idx_kernel_node_desired_config_node,priority:1"`
+	NodeID            uint64    `gorm:"not null;uniqueIndex:idx_kernel_node_desired_config_node,priority:2"`
+	Revision          uint64    `gorm:"not null;default:0"`
+	ConfigHash        string    `gorm:"size:64;not null"`
+	Format            string    `gorm:"size:40;not null"`
+	ConfigJSON        string    `gorm:"type:text;not null"`
+	ExcludedProtocols uint32    `gorm:"not null;default:0"`
+	BuiltAt           time.Time `gorm:"not null"`
+	CreatedAt         time.Time `gorm:"not null"`
+	UpdatedAt         time.Time `gorm:"not null"`
+}
+
+func (baselineDesiredConfig) TableName() string { return "v4_kernel_node_desired_config" }
+
 // legacyPrepare is the legacy start as it was at the baseline: the same,
 // less what later migrations added to the models (postBaselineIndexes),
 // without the later tables, plus the tables later migrations dropped with
@@ -255,6 +273,8 @@ func laterModels() []any {
 		&model.MeshLegacyMember{},          // 0065_mesh_legacy_members
 		&model.MeshLegacySeen{},            // 0066_mesh_legacy_progress
 		&model.MeshDeviceConflictHold{},    // 0068_mesh_device_conflict_hold
+
+		&model.MeshForwardingSourceGeneration{}, // 0069_mesh_forwarding_source_generation
 	}
 }
 
@@ -494,7 +514,7 @@ func (baselineNodeGroup) TableName() string { return "v5_node_group" }
 // Ensure* steps run in both.
 func legacyPrepare(t *testing.T, db *gorm.DB, production bool) {
 	t.Helper()
-	require.NoError(t, legacyPrepareErr(db, production))
+	require.NoError(t, legacyPrepareErr(db, production, true))
 	require.NoError(t, legacyFluxPrepare(db))
 	require.NoError(t, db.AutoMigrate(retiredKernelModels()...))
 	undoTablePrefix(t, db)
@@ -576,11 +596,11 @@ func undoTablePrefix(t *testing.T, db *gorm.DB) {
 // model changed or added without a migration fails there.
 func legacyModelsPrepare(t *testing.T, db *gorm.DB, production bool) {
 	t.Helper()
-	require.NoError(t, legacyPrepareErr(db, production))
+	require.NoError(t, legacyPrepareErr(db, production, false))
 	require.NoError(t, db.AutoMigrate(laterModels()...))
 }
 
-func legacyPrepareErr(db *gorm.DB, production bool) error {
+func legacyPrepareErr(db *gorm.DB, production, baseline bool) error {
 	migrator := db.Migrator()
 	// migrateSchema (less the flux tables: legacyFluxPrepare)
 	models := legacySchemaModels()
@@ -613,7 +633,15 @@ func legacyPrepareErr(db *gorm.DB, production bool) error {
 		return err
 	}
 	// EnsureKernelSchema (its seeding is SeedKernelDefaults now)
-	if err := db.AutoMigrate(model.KernelModels()...); err != nil {
+	kernelModels := model.KernelModels()
+	if baseline {
+		for i, value := range kernelModels {
+			if _, desired := value.(*model.KernelNodeDesiredConfig); desired {
+				kernelModels[i] = &baselineDesiredConfig{}
+			}
+		}
+	}
+	if err := db.AutoMigrate(kernelModels...); err != nil {
 		return err
 	}
 	// (its topology tables, and their name index swap, are

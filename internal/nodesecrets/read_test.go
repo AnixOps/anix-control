@@ -105,6 +105,27 @@ func TestReadersReadTheNewTables(t *testing.T) {
 	})
 }
 
+func TestReadersKeepTransactionUsableWithoutSplitTable(t *testing.T) {
+	forEachDatabase(t, func(t *testing.T, db *gorm.DB) {
+		require.NoError(t, db.Migrator().DropTable(&model.ProtocolSecret{}))
+		raw := `{"private_key":"fake-unmoved-key","server_port":443}`
+		node := model.Node{ID: 1, RawConfig: &raw}
+
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			ResolveNodeRawConfig(tx, &node)
+			require.NotContains(t, *node.RawConfig, "fake-unmoved-key")
+			require.Contains(t, *node.RawConfig, Placeholder)
+			require.Contains(t, *node.RawConfig, `"server_port":443`)
+			var result int
+			if err := tx.Raw("SELECT 1").Scan(&result).Error; err != nil {
+				return err
+			}
+			require.Equal(t, 1, result)
+			return nil
+		}))
+	})
+}
+
 func TestReplacePositions(t *testing.T) {
 	document := `{"a":{"private_key":"********","n":1.50},"list":[{"password":"********"}],"x~/y":{"token":"********"}}`
 	resolved, err := replacePositions(document, map[string]string{
