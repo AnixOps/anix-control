@@ -8,7 +8,6 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/database/migrations"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func TestMeshForwardingDeliveryMigrationDefaultsAndCheck(t *testing.T) {
