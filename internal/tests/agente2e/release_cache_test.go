@@ -1,8 +1,6 @@
 package agente2e
 
 import (
-	"archive/zip"
-	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/tls"
@@ -34,6 +32,7 @@ import (
 // the agent stream, or other Control routes. The cache is an anix-relay process.
 type releaseCache struct {
 	originURL  string
+	grpcAddr   string
 	cacheURL   string
 	client     *http.Client
 	relay      *process
@@ -58,7 +57,10 @@ func (s *suite) startReleaseCache(t *testing.T) *releaseCache {
 
 	controlURL, err := url.Parse(s.control.URL())
 	require.NoError(t, err)
-	proxy := httputil.NewSingleHostReverseProxy(controlURL)
+	proxy := &httputil.ReverseProxy{Rewrite: func(request *httputil.ProxyRequest) {
+		request.SetURL(controlURL)
+		request.SetXForwarded()
+	}}
 	controlTransport := &http.Transport{}
 	proxy.Transport = controlTransport
 	t.Cleanup(controlTransport.CloseIdleConnections)
@@ -81,7 +83,12 @@ func (s *suite) startReleaseCache(t *testing.T) *releaseCache {
 	binary := filepath.Join(dir, "anix-relay")
 	goBuild(t, "go", s.bins.ControlRoot, binary, buildEnv(), "./cmd/anix-relay")
 	address := fmt.Sprintf("127.0.0.1:%d", freePort(t))
-	config := fmt.Sprintf(`cache:
+	c.grpcAddr = fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	config := fmt.Sprintf(`forwards:
+  - name: agent-control
+    listen: %s
+    upstreams: [%s]
+cache:
   listen: %s
   tls_cert_file: %s
   tls_key_file: %s
@@ -91,7 +98,7 @@ func (s *suite) startReleaseCache(t *testing.T) *releaseCache {
   allow_private_origins: true
   allowed_sources: ["127.0.0.1"]
   fetch_timeout: 10s
-`, quoted(address), quoted(s.keys.ServerCertFile), quoted(s.keys.ServerKeyFile),
+`, quoted(c.grpcAddr), quoted(s.control.GRPCAddr()), quoted(address), quoted(s.keys.ServerCertFile), quoted(s.keys.ServerKeyFile),
 		quoted(filepath.Join(dir, "cache")), quoted(c.originURL+"/install/agent/"))
 	configPath := filepath.Join(dir, "relay.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte(config), 0o600))
@@ -170,19 +177,12 @@ func (c *releaseCache) waitServed(t *testing.T, mark int, digest, result string)
 }
 
 func (s *suite) scenarioSignedReleaseCache(t *testing.T) string {
-	c := s.startReleaseCache(t)
-	archives := make(map[string][]byte, len(agentinstall.Assets))
-	for arch := range agentinstall.Assets {
-		var buffer bytes.Buffer
-		writer := zip.NewWriter(&buffer)
-		entry, err := writer.Create("anix-agent")
-		require.NoError(t, err)
-		_, err = fmt.Fprintf(entry, "signed Agent download fixture for %s\n", arch)
-		require.NoError(t, err)
-		require.NoError(t, writer.Close())
-		archives[arch] = buffer.Bytes()
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		s.skip(t, "the signed Agent build fixtures run on GitHub Actions")
 	}
-	artifacts := s.stageSignedAgentRelease(t, "v5.1.0-rc.1", c.originURL, archives)
+	build := s.buildUpgradeAgents(t)
+	c := s.startReleaseCache(t)
+	artifacts := s.stageSignedAgentRelease(t, agentUpgradeE2EVersion, c.originURL, build.archives)
 	for _, artifact := range artifacts {
 		if artifact.Arch != runtime.GOARCH {
 			continue
@@ -198,9 +198,16 @@ func (s *suite) scenarioSignedReleaseCache(t *testing.T) string {
 		require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 		require.Equal(t, int64(2), c.originGets.Load())
 
-		c.cachedArtifact(t, artifact, "hit")
-		require.Equal(t, int64(2), c.originGets.Load(), "relay hit during outage must not retry the package origin")
-		return fmt.Sprintf("%s SHA-256 %s: one cache fill, direct origin 503, verified relay hit with no upstream retry", artifact.Asset, artifact.SHA256)
+		session := s.startUpgradePrimary(t, build.primary, c)
+		s.control.Login(t)
+		mark := c.relay.Mark()
+		campaign := s.startUpgradeCampaign(t, c, artifact)
+		staged := s.waitUpgradeHandOff(t, build.staging, session, campaign, artifact)
+		c.waitServed(t, mark, artifact.SHA256, "hit")
+		require.Equal(t, int64(2), c.originGets.Load(), "the Agent's relay hit must not retry the package origin")
+		s.checkUpgradeArtifactTrust(t, build.primary, campaign, staged)
+		return fmt.Sprintf("campaign %s, operation %s, mTLS session %s, certificate %s: Agent staged %s SHA-256 %s from relay during origin 503; updater verified successor %s and restored the previous binary after the injected restart failure",
+			campaign, staged.operationID, session.SessionID, session.Certificate.Serial, artifact.Asset, artifact.SHA256, agentUpgradeE2EVersion)
 	}
 	t.Fatalf("fixture release has no artifact for %s", runtime.GOARCH)
 	return ""

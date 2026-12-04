@@ -26,7 +26,6 @@ func TestRealAgentEndToEnd(t *testing.T) {
 	if !s.run("enroll_with_one_time_credential", s.scenarioEnroll) {
 		t.Fatal("the Agent did not enroll; the other scenarios need it")
 	}
-	s.run("signed_release_cache_during_origin_outage", s.scenarioSignedReleaseCache)
 	s.run("config_snapshot_applied", s.scenarioConfigApplied)
 	s.run("users_delta", s.scenarioUsersDelta)
 	s.run("node_status_heartbeat_and_runtime_health", s.scenarioNodeStatus)
@@ -40,6 +39,7 @@ func TestRealAgentEndToEnd(t *testing.T) {
 	s.run("chaos_certificate_revoked", s.scenarioCertificateRevoked)
 	s.run("clock_skew_within_bounds", s.scenarioClockSkewBounds)
 	s.run("proxy_inbound_after_reloads", s.scenarioProxyInboundAfterReloads)
+	s.run("signed_release_cache_during_origin_outage", s.scenarioSignedReleaseCache)
 }
 
 func (s *suite) scenarioEnroll(t *testing.T) string {

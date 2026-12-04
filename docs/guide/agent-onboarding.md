@@ -261,12 +261,18 @@ relay cache. After the package origin becomes unavailable, it checks that
 the installer unpacks the cached package with a valid release signature and
 rejects a signature from a different key before unpacking.
 
-The Cross-Repo E2E job also exercises the Control package download route
-and the `anix-relay` process over HTTPS with a signed fixture release. The
-scenario warms the relay from Control, verifies a direct package request
-returns HTTP 503 during the simulated outage, and checks the relay records
-a hit for the same digest without retrying Control. This scenario covers
-the download path. The ZIP contains fixture bytes.
+The Cross-Repo E2E job warms an `anix-relay` cache from Control's HTTPS
+download route and then makes the direct package request return HTTP 503.
+The job starts a campaign through Control's admin API. The Agent keeps its
+enrolled client certificate when it connects through the relay with its
+direct gRPC target closed, then stages the pinned checkout's signed
+successor from the warm cache. The scenario
+checks that Control records the operation's handoff on that mTLS session,
+that the request and ZIP on disk match the campaign, and that the relay
+serves the digest without retrying Control. The regular updater refuses
+the fixture signature. The runner-only updater trusts it and verifies the
+successor before a restart stub deliberately fails the first restart. The
+updater restores the previous executable and the stub records both versions.
 
 Control rate limits the install routes for addresses in
 `grpc.relay_sources` with a budget of their own (50 requests a second,
