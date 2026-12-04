@@ -93,6 +93,8 @@
 
 旧网跨网转发的配置编译预留了 `mesh.legacy_forwarding`，交付尚未启用。候选内容取自该节点已登记的桥接关系、已启用的归属地区和登记网段。每项含桥接记录标识、两个同次下发的内核标签及其稳定标识、两份按方向分开的规范网段列表和 SHA-256 摘要。跨仓库样例见 [`mesh-legacy-forwarding.json`](../../../contracts/agent/v1/mesh-legacy-forwarding.json)。格式容纳 IPv6，当前面板只从现有 IPv4 设置构建候选。摘要用于匹配同一项授权，需要内核另外确认实际转发。候选不会改变现有下发及无 Agent 设备的接口。
 
+候选绑定校验以同次组装的两个最终网络项及当前成员分配为准，包括标识、角色、地址、网络设置和本方节点自身的密钥准入。宿主组总范围仅限定授权上界。精确查询使用启用地区的网段与已登记宿主组的实际网段，以及网关当前所属的地区。远区或宿主组的实际转发还需核对同次已应用配置及内核确认的路由归属。候选绑定和查询信息当前仅供 Control 内部使用，原有接口字段保持不变。
+
 列表对每个旧网络给出 `bridge_alerts: [{code, region_id, region_code, online, total}]`：每个有指定桥接的地区一项，在线 0 台为 `legacy_bridge_missing`（严重），在线 1 台为 `legacy_bridge_insufficient`；没有指定桥接的已启用地区不告警；一台桥接都没指定时只有一项不带地区的 `legacy_bridge_missing`（`region_id` 为 null，`region_code` 为空，`online` 与 `total` 为 0）；指定了但都离线时只由各（旧网络，地区）对告警。`warnings` 只放旧网络级项：`secret_unavailable`、`bridge_address_conflict`（某桥接节点最近一次上报的该旧网络 `peers[].address` 中，有对端使用了本桥接节点自己的地址、同一桥接地址出现两次，或使用了未在线桥接节点的地址；上报无法区分对端身份，只比较地址，不拒绝保存）。
 
 `dns`、`host_groups` 与 `external_bridge` 只在对应内核版本支持后生效（内核拒绝未知字段）：Agent 按本机内核版本省略内核尚不支持的部分（包括 `dns.resolver_address`；`external_bridge` 只交给列出 `mesh_external_bridge` 的内核），面板始终下发。`region_info` 同样始终下发，由 Agent 按内核是否列出 `mesh_region_info` 决定是否交给内核。
