@@ -36,12 +36,13 @@ type legacyForwardingPlan struct {
 }
 
 type legacyForwardingPair struct {
-	BridgeID  string                   `json:"bridge_id"`
-	Managed   legacyForwardingEndpoint `json:"managed"`
-	Legacy    legacyForwardingEndpoint `json:"legacy"`
-	ToManaged []legacyForwardingPrefix `json:"to_managed"`
-	ToLegacy  []legacyForwardingPrefix `json:"to_legacy"`
-	Digest    string                   `json:"digest"`
+	BridgeID        string                    `json:"bridge_id"`
+	Managed         legacyForwardingEndpoint  `json:"managed"`
+	Legacy          legacyForwardingEndpoint  `json:"legacy"`
+	ToManaged       []legacyForwardingPrefix  `json:"to_managed"`
+	ToLegacy        []legacyForwardingPrefix  `json:"to_legacy"`
+	ManagedGateways []legacyForwardingGateway `json:"managed_gateways,omitempty"`
+	Digest          string                    `json:"digest"`
 }
 
 type legacyForwardingEndpoint struct {
@@ -258,6 +259,11 @@ func legacyForwardingDigest(pair legacyForwardingPair) string {
 		for _, row := range direction.rows {
 			_, _ = record.WriteString(direction.name + "\t" + string(row.Class) + "\t" + row.CIDR.String() + "\n")
 		}
+	}
+	for _, gateway := range pair.ManagedGateways {
+		_, _ = record.WriteString("managed_gateway\t" + strings.Join([]string{
+			string(gateway.Kind), gateway.ID, gateway.CIDR.String(), gateway.Key,
+		}, "\t") + "\n")
 	}
 	digest := sha256.Sum256([]byte(record.String()))
 	return hex.EncodeToString(digest[:])
