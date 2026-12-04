@@ -15,6 +15,7 @@ import (
 // current home rows of allocated group gateways and standbys. The caller must
 // build the ordinary destination member from the same snapshot.
 type legacyForwardingAssemblySource struct {
+	generation uint64
 	regions    []model.MeshRegion
 	settings   Settings
 	deliveries []legacyDelivery
@@ -26,8 +27,9 @@ type legacyForwardingAssemblySource struct {
 // bindings built from those bytes. Publication must still bind the complete
 // configuration's existing revision and delivered wire hash.
 type legacyForwardingAssembly struct {
-	member  json.RawMessage
-	binding legacyForwardingBinding
+	member     json.RawMessage
+	binding    legacyForwardingBinding
+	generation uint64
 }
 
 // assembleLegacyForwardingMember prepares an inactive candidate from an
@@ -104,7 +106,7 @@ func assembleLegacyForwardingMember(node agentcontrol.AgentNode, member map[stri
 	if err != nil {
 		return nil, err
 	}
-	return &legacyForwardingAssembly{member: encoded, binding: binding}, nil
+	return &legacyForwardingAssembly{member: encoded, binding: binding, generation: source.generation}, nil
 }
 
 // withoutLegacyForwardingAdvertisements leaves migration prefixes to the

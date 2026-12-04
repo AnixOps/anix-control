@@ -21,11 +21,9 @@ import (
 // Legacy networks (migration 0059, spec section 15.11.3): the networks of
 // the previous implementation an administrator registers for a migration,
 // and the mesh nodes that bridge them. The panel keeps the network key
-// sealed (secrets.go) and gives it only to the bridge nodes, as an
-// extra network item of kind "legacy" next to the node's home region
-// network. The home region network advertises the legacy range and the
-// registered business subnets, the legacy item advertises the regions and
-// the host group supernet.
+// sealed (secrets.go) and gives it to the delivery set as an extra network
+// item of kind "legacy" next to each node's home region. Routes between
+// the networks belong to the separate migration forwarding plan.
 
 // KindLegacy is the kind of a legacy network item.
 const KindLegacy = "legacy"
@@ -136,10 +134,8 @@ type LegacyBridgeView struct {
 	// reported "platform", else the system recorded when the node joined,
 	// empty when neither says.
 	Platform string `json:"platform"`
-	// Forwards: the node can bridge, that is, its platform is Linux. A
-	// node of another or an unknown platform is never online, and its home
-	// region network does not advertise the legacy ranges; its legacy item
-	// is still delivered (an item that is dropped is retired for good).
+	// Forwards indicates a Linux bridge platform. A separately verified
+	// migration forwarding plan governs routes between its networks.
 	Forwards bool `json:"forwards"`
 }
 
@@ -1204,10 +1200,8 @@ type legacyDelivery struct {
 	// nodeRef and address are the node and its virtual address in the network.
 	nodeRef string
 	address string
-	// forwards: the node bridges and runs Linux. Only such a node's home
-	// region network advertises the legacy ranges (legacyHomeAdvertise), and
-	// only its item advertises the region ranges. A member never forwards, and
-	// the item is delivered to a bridge that does not all the same.
+	// forwards identifies a Linux bridge eligible for a separate migration
+	// forwarding plan. Ordinary mesh membership does not advertise its grants.
 	forwards bool
 }
 
@@ -1355,10 +1349,9 @@ func mergeAdvertise(base, extra []string) []string {
 	return sortedPrefixes(set)
 }
 
-// legacyHomeAdvertise are the legacy ranges and business subnets the home
-// region network advertises for the delivered legacy networks. A node that
-// does not forward (its platform is not Linux or is unknown) advertises
-// none: others would send it traffic that it drops.
+// legacyHomeAdvertise are migration routes reserved in the administrative
+// prefix budget for eligible bridges. Ordinary delivery leaves these routes
+// to the separate migration forwarding plan.
 func legacyHomeAdvertise(deliveries []legacyDelivery) []string {
 	list := []string{}
 	for _, delivery := range deliveries {
@@ -1374,31 +1367,10 @@ func legacyHomeAdvertise(deliveries []legacyDelivery) []string {
 // legacyItems are the legacy network items of a bridge node's member
 // "mesh": the item has the keys of agent-contract.md section 2 and none of
 // native_keys, routing, dns, host_groups, external_bridge or region_request.
-func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshRegion) ([]map[string]any, error) {
-	if len(deliveries) == 0 {
-		return nil, nil
-	}
-	settings, err := loadSettings(db)
-	if err != nil {
-		return nil, err
-	}
-	ours := []string{settings.HostGroupSupernet}
-	for _, region := range regions {
-		if region.Enabled {
-			ours = append(ours, region.CIDR)
-		}
-	}
-	advertise := mergeAdvertise(ours, nil)
+func legacyItems(db *gorm.DB, deliveries []legacyDelivery) ([]map[string]any, error) {
 	items := make([]map[string]any, 0, len(deliveries))
 	for _, delivery := range deliveries {
 		network := delivery.network
-		// A node that does not forward (a member, or a bridge that is not
-		// Linux) still gets the item, but advertises no region range through
-		// it: legacy nodes would route to it and be dropped.
-		itemAdvertise := advertise
-		if !delivery.forwards {
-			itemAdvertise = []string{}
-		}
 		prefix, err := netip.ParsePrefix(network.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("legacy network %q: %w", network.Code, err)
@@ -1445,7 +1417,7 @@ func legacyItems(db *gorm.DB, deliveries []legacyDelivery, regions []model.MeshR
 			"address": fmt.Sprintf("%s/%d", delivery.address, prefix.Bits()), "role": "full",
 			"listen":  []map[string]any{{"transport": "tcp", "port": network.ListenPort}, {"transport": "udp", "port": network.ListenPort}},
 			"peers":   peers,
-			"subnets": map[string]any{"accept": []string{}, "advertise": itemAdvertise},
+			"subnets": map[string]any{"accept": []string{}, "advertise": []string{}},
 		})
 	}
 	return items, nil

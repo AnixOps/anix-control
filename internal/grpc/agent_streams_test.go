@@ -307,7 +307,7 @@ func TestAgentStreamsSendFailuresAndUnknownKinds(t *testing.T) {
 		Capabilities: []*agentv1pb.Capability{{Name: "agent.ping", Version: "v1"}, {Name: "operation.cancel", Version: "v1"}},
 		ConnectedAt:  time.Now(), LastSeen: time.Now(), stream: failingStream{},
 	}
-	proxyManager.register(connection)
+	require.NoError(t, proxyManager.register(context.Background(), connection))
 	t.Cleanup(func() { proxyManager.unregister(connection) })
 
 	session, ok := streams.Session(node)

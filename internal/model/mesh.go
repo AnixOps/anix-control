@@ -57,6 +57,16 @@ type MeshMember struct {
 
 func (MeshMember) TableName() string { return "v5_mesh_member" }
 
+// MeshForwardingSourceGeneration fences reads of the mesh migration authority.
+type MeshForwardingSourceGeneration struct {
+	ID         uint   `gorm:"primaryKey;autoIncrement:false"`
+	Generation uint64 `gorm:"not null"`
+}
+
+func (MeshForwardingSourceGeneration) TableName() string {
+	return "v5_mesh_forwarding_source_generation"
+}
+
 // MeshStatus is the latest mesh status a node's Agent reported (the
 // package report "mesh.status"), as the Agent sent it.
 type MeshStatus struct {

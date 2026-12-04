@@ -15,10 +15,13 @@ func TestLegacyForwardingSourceWithholdsUnavailableMembership(t *testing.T) {
 	node := proxy(1)
 
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		member, source, err := readLegacyForwardingAssemblyInput(tx, node)
+		ordinary, err := DesiredMesh(tx, node)
+		require.NoError(t, err)
+		require.Nil(t, ordinary)
+		member, generation, err := PrepareLegacyForwardingMember(tx, node, ordinary)
 		require.NoError(t, err)
 		require.Nil(t, member)
-		require.Empty(t, source.deliveries)
+		require.Zero(t, generation)
 		return nil
 	}))
 
@@ -30,10 +33,13 @@ func TestLegacyForwardingSourceWithholdsUnavailableMembership(t *testing.T) {
 	require.NoError(t, db.Model(&model.MeshLegacyNetwork{}).Where("id = ?", legacy.ID).Update("secret_sealed", "invalid").Error)
 
 	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
-		member, source, err := readLegacyForwardingAssemblyInput(tx, node)
+		ordinary, err := DesiredMesh(tx, node)
 		require.ErrorIs(t, err, ErrConfigHeld)
+		require.Nil(t, ordinary)
+		member, generation, err := PrepareLegacyForwardingMember(tx, node, ordinary)
+		require.NoError(t, err)
 		require.Nil(t, member)
-		require.Empty(t, source.deliveries)
+		require.Zero(t, generation)
 		return nil
 	}))
 }

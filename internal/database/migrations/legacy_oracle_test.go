@@ -255,6 +255,8 @@ func laterModels() []any {
 		&model.MeshLegacyMember{},          // 0065_mesh_legacy_members
 		&model.MeshLegacySeen{},            // 0066_mesh_legacy_progress
 		&model.MeshDeviceConflictHold{},    // 0068_mesh_device_conflict_hold
+
+		&model.MeshForwardingSourceGeneration{}, // 0069_mesh_forwarding_source_generation
 	}
 }
 

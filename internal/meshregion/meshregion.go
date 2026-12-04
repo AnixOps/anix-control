@@ -1198,9 +1198,8 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
 		}
 		advertise := boundaryAdvertise(regions, region, boundary)
-		// A legacy network bridged in the node's home region (legacy.go):
-		// the region network also advertises its range and business subnets,
-		// and the node gets the legacy network item after it.
+		// Deliver the legacy network memberships after the home region.
+		// Their migration routes belong to the separate forwarding plan.
 		var legacyItemList []map[string]any
 		if member.Home {
 			deliveries, err := legacyDeliveries(db, node.String())
@@ -1208,8 +1207,7 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				return nil, err
 			}
 			if len(deliveries) > 0 {
-				advertise = mergeAdvertise(advertise, legacyHomeAdvertise(deliveries))
-				if legacyItemList, err = legacyItems(db, deliveries, regions); err != nil {
+				if legacyItemList, err = legacyItems(db, deliveries); err != nil {
 					return nil, err
 				}
 			}

@@ -26,6 +26,10 @@ type KernelNodeDesiredConfig struct {
 	Format string `gorm:"size:40;not null" json:"format"`
 	// ConfigJSON is the canonical document (sorted keys, no whitespace).
 	ConfigJSON string `gorm:"type:text;not null" json:"-"`
+	// A nonempty migration grant is offered on this exact authenticated
+	// session and can be sent only while this source generation is current.
+	MeshForwardingGeneration uint64 `gorm:"not null;default:0" json:"-"`
+	MeshForwardingSession    string `gorm:"size:96;not null;default:''" json:"-"`
 	// ExcludedProtocols counts the protocols left out because they failed
 	// validation (zero while validation is report-only, section 3.8).
 	ExcludedProtocols uint32 `gorm:"not null;default:0" json:"excluded_protocols"`

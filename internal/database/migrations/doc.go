@@ -269,4 +269,8 @@
 //     internal/agentpki).
 //   - 0068_mesh_device_conflict_hold: temporarily keeps a conflicted
 //     device pool address out of reassignment after its holder moves.
+//   - 0069_mesh_forwarding_source_generation: generation of the database
+//     authority for mesh migration forwarding, advanced by source row writes.
+//   - 0070_mesh_forwarding_delivery_binding: generation and Agent stream
+//     accepting the migration authorization of a desired configuration.
 package migrations

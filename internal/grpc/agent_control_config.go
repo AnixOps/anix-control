@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/nodegroup"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"gorm.io/gorm"
 )
 
 // Configuration push on the Agent Control stream (A2-3; PROTOCOL.md,
@@ -93,18 +95,50 @@ func (s *AgentControlGRPCServer) servesConfig(node agentcontrol.AgentNode, agent
 // newer revision, or, without force, the agent already has this revision
 // (it reported it in Hello, or was sent it). It reports whether it sent.
 func (c *AgentControlConnection) sendConfig(snapshot *agentv1pb.ConfigSnapshot, force bool, trigger string) (bool, error) {
+	return c.sendConfigSnapshot(snapshot, force, trigger, nil)
+}
+
+func (c *AgentControlConnection) sendMeshForwardingConfig(ctx context.Context, manager *AgentControlManager, node agentcontrol.AgentNode, sessionID string,
+	snapshot *agentv1pb.ConfigSnapshot, force bool, trigger string, acquireSource func(context.Context) (func(), error),
+) (bool, error) {
+	current := func() bool {
+		return manager != nil && sessionID != "" && c.SessionID == sessionID && c.NodeID == node.ID &&
+			c.principal.Node == node && c.principal.Serial != "" && c.principal.SPIFFEID != "" &&
+			time.Now().Before(c.principal.NotAfter) && c.configNegotiated &&
+			agentcontrol.Negotiated(c.Capabilities, c.ServerCapabilities, agentcontrol.CapabilityMeshLegacyForwarding) &&
+			manager.isCurrent(c)
+	}
+	if acquireSource == nil || !current() {
+		return false, errMeshForwardingConfigRejected
+	}
+	return c.sendConfigSnapshot(snapshot, force, trigger, &meshForwardingWrite{
+		ctx:         ctx,
+		lockCurrent: func() func() { return manager.lockMeshDispatch(c) },
+		acquire: func(ctx context.Context) (func(), error) {
+			if !current() {
+				return nil, errMeshForwardingConfigRejected
+			}
+			return acquireSource(ctx)
+		},
+	})
+}
+
+func (c *AgentControlConnection) sendConfigSnapshot(snapshot *agentv1pb.ConfigSnapshot, force bool, trigger string, mesh *meshForwardingWrite) (bool, error) {
 	c.configMu.Lock()
 	defer c.configMu.Unlock()
 	revision := snapshot.GetConfigRevision()
 	if revision < c.configSentMax || (!force && revision == c.configRevision) {
+		if hasMeshForwardingGrant(snapshot) != (mesh != nil) {
+			return false, errMeshForwardingConfigRejected
+		}
 		return false, nil
 	}
-	if err := c.send(&agentv1pb.ControlToAgent{
+	if err := c.writer().enqueue(&agentv1pb.ControlToAgent{
 		RequestId:    newAgentControlID("config"),
 		NodeId:       c.NodeID,
 		SentAtUnixMs: time.Now().UnixMilli(),
 		Payload:      &agentv1pb.ControlToAgent_Config{Config: snapshot},
-	}); err != nil {
+	}, mesh); err != nil {
 		return false, fmt.Errorf("send config snapshot: %w", err)
 	}
 	c.configRevision, c.configSentMax = revision, revision
@@ -126,11 +160,15 @@ func (c *AgentControlConnection) sendConfig(snapshot *agentv1pb.ConfigSnapshot, 
 // A node pending approval is sent nothing (approvalPending): approving it
 // pushes the configuration (followApprovals).
 func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, node agentcontrol.AgentNode, trigger string) error {
+	if connection.manager != nil && !connection.manager.isCurrent(connection) {
+		return nil
+	}
 	if approvalPending(ctx, node) {
 		return nil
 	}
 	db := databaseForAgentChecks()
-	row, _, err := kernelnodeops.RefreshDesiredConfig(ctx, db, node, time.Now())
+	session := connection.meshForwardingSession()
+	row, _, err := kernelnodeops.RefreshDesiredConfigForStream(ctx, db, node, time.Now(), session)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("agent config: the desired configuration could not be built", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
@@ -141,7 +179,7 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 	switch trigger {
 	case configTriggerHello:
 		applied, err := kernelnodeops.ConfigApplied(ctx, db, node, row)
-		force = err == nil && !applied
+		force = row.MeshForwardingGeneration != 0 || (err == nil && !applied)
 	case configTriggerRefresh:
 		// A snapshot the agent could not apply for a passing reason
 		// (config_apply_failed) is sent again at each refresh until it
@@ -161,8 +199,35 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 		slog.Warn("agent config: the desired configuration could not be prepared for sending", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
 		return nil
 	}
-	_, err = connection.sendConfig(snapshot, force, trigger)
+	_, err = connection.sendBoundConfig(ctx, db, node, row, snapshot, force, trigger)
+	if errors.Is(err, errMeshForwardingConfigRejected) {
+		// The next rebuild uses the current session and source. A queue-time
+		// rejection must not cause the same snapshot to be sent without a grant fence.
+		return nil
+	}
 	return err
+}
+
+func (c *AgentControlConnection) meshForwardingSession() string {
+	if c.manager == nil || !c.manager.isCurrent(c) ||
+		!agentcontrol.Negotiated(c.Capabilities, c.ServerCapabilities, agentcontrol.CapabilityMeshLegacyForwarding) {
+		return ""
+	}
+	return c.SessionID
+}
+
+func (c *AgentControlConnection) sendBoundConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
+	row model.KernelNodeDesiredConfig, snapshot *agentv1pb.ConfigSnapshot, force bool, trigger string,
+) (bool, error) {
+	if !hasMeshForwardingGrant(snapshot) {
+		return c.sendConfig(snapshot, force, trigger)
+	}
+	return c.sendMeshForwardingConfig(ctx, c.manager, node, row.MeshForwardingSession, snapshot, force, trigger,
+		func(ctx context.Context) (func(), error) {
+			return kernelnodeops.AcquireMeshForwardingDelivery(ctx, db, node,
+				row.MeshForwardingSession, row.MeshForwardingGeneration, snapshot)
+		},
+	)
 }
 
 // approvalPending tells whether node joined a group requiring approval and
@@ -373,7 +438,19 @@ func (s *AgentStreams) PushConfig(ctx context.Context, node agentcontrol.AgentNo
 	if approvalPending(ctx, node) {
 		return "", false, classified{sentinel: agentstreams.ErrPendingApproval, cause: fmt.Errorf("agent node %s is pending approval: Control sends it no configuration until an administrator approves it", node)}
 	}
-	sent, err := connection.sendConfig(snapshot, true, configTriggerSync)
+	var row model.KernelNodeDesiredConfig
+	db := databaseForAgentChecks()
+	if hasMeshForwardingGrant(snapshot) {
+		stored, found, err := kernelnodeops.LoadDesiredConfig(ctx, db, node)
+		if err != nil {
+			return "", false, err
+		}
+		if !found {
+			return "", false, errMeshForwardingConfigRejected
+		}
+		row = stored
+	}
+	sent, err := connection.sendBoundConfig(ctx, db, node, row, snapshot, true, configTriggerSync)
 	if err != nil {
 		return "", false, classified{sentinel: agentstreams.ErrNotConnected, cause: err}
 	}

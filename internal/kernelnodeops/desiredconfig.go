@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -55,8 +56,10 @@ type DesiredConfig struct {
 	Document map[string]any
 	// JSON is the canonical document: sorted keys, no whitespace. Hash is
 	// its SHA-256 (hex). The same configuration always has the same hash.
-	JSON []byte
-	Hash string
+	JSON                     []byte
+	Hash                     string
+	MeshForwardingGeneration uint64
+	MeshForwardingSession    string
 	// ExcludedProtocols counts the protocol rows left out because they
 	// failed validation; zero while validation is report-only (section 3.8).
 	ExcludedProtocols uint32
@@ -65,6 +68,10 @@ type DesiredConfig struct {
 // BuildDesiredConfig builds node's desired configuration from its rows.
 // ErrNodeGone when the node does not exist.
 func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfig, error) {
+	return buildDesiredConfig(db, node, "")
+}
+
+func buildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode, meshForwardingSession string) (*DesiredConfig, error) {
 	var document map[string]any
 	var err error
 	switch node.Kind {
@@ -105,6 +112,19 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 	if err != nil {
 		return nil, err
 	}
+	var meshForwardingGeneration uint64
+	if meshForwardingSession != "" && mesh != nil {
+		member, generation, err := meshregion.PrepareLegacyForwardingMember(db, node, mesh)
+		switch {
+		case errors.Is(err, meshregion.ErrInvalid):
+			slog.Warn("mesh migration authorization withheld", "node", node.String(), "error", err)
+		case err != nil:
+			return nil, err
+		case member != nil:
+			mesh = member
+			meshForwardingGeneration = generation
+		}
+	}
 	if mesh != nil {
 		document[meshregion.Member] = mesh
 	}
@@ -117,7 +137,15 @@ func BuildDesiredConfig(db *gorm.DB, node agentcontrol.AgentNode) (*DesiredConfi
 	if route != nil {
 		document[relayroute.Member] = route
 	}
-	return newDesiredConfig(node, format, document)
+	cfg, err := newDesiredConfig(node, format, document)
+	if err != nil {
+		return nil, err
+	}
+	if meshForwardingGeneration != 0 {
+		cfg.MeshForwardingGeneration = meshForwardingGeneration
+		cfg.MeshForwardingSession = meshForwardingSession
+	}
+	return cfg, nil
 }
 
 func newDesiredConfig(node agentcontrol.AgentNode, format string, document map[string]any) (*DesiredConfig, error) {
@@ -305,17 +333,40 @@ func RefreshDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.Ag
 	// A forwarding-bearing row always goes through the transaction. The
 	// stored document is marshaled by the builder, so this includes the key in
 	// its canonical spelling.
-	if found && stored.ConfigHash == cfg.Hash && !strings.Contains(stored.ConfigJSON, `"legacy_forwarding"`) {
+	if found && stored.ConfigHash == cfg.Hash && !hasLegacyForwardingMember(stored.ConfigJSON) {
 		return stored, false, nil
 	}
-	_, row, changed, err := rebuildDesiredConfig(ctx, db, node, now, false)
+	_, row, changed, err := rebuildDesiredConfig(ctx, db, node, now, false, "")
 	return row, changed, err
+}
+
+// RefreshDesiredConfigForStream prepares an authorization only for an
+// authenticated, negotiated stream. This result still needs validation in
+// the stream writer immediately before dispatch.
+func RefreshDesiredConfigForStream(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time, session string) (model.KernelNodeDesiredConfig, bool, error) {
+	if session == "" {
+		return RefreshDesiredConfig(ctx, db, node, now)
+	}
+	_, row, changed, err := rebuildDesiredConfig(ctx, db, node, now, false, session)
+	return row, changed, err
+}
+
+func hasLegacyForwardingMember(document string) bool {
+	if !strings.Contains(document, `"legacy_forwarding"`) {
+		return false
+	}
+	var config struct {
+		Mesh struct {
+			LegacyForwarding json.RawMessage `json:"legacy_forwarding"`
+		} `json:"mesh"`
+	}
+	return json.Unmarshal([]byte(document), &config) == nil && len(config.Mesh.LegacyForwarding) > 0
 }
 
 // rebuildDesiredConfig is the write path shared by node.sync and stream refresh.
 // PostgreSQL uses a transaction snapshot and retries a transaction aborted by
 // another writer. SQLite production transactions take the writer lock at BEGIN.
-func rebuildDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time, stampUnchanged bool) (*DesiredConfig, model.KernelNodeDesiredConfig, bool, error) {
+func rebuildDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, now time.Time, stampUnchanged bool, meshForwardingSession string) (*DesiredConfig, model.KernelNodeDesiredConfig, bool, error) {
 	var options sql.TxOptions
 	if db.Name() == "postgres" {
 		options.Isolation = sql.LevelSerializable
@@ -327,19 +378,24 @@ func rebuildDesiredConfig(ctx context.Context, db *gorm.DB, node agentcontrol.Ag
 		var changed bool
 		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			var err error
-			cfg, err = BuildDesiredConfig(tx, node)
+			cfg, err = buildDesiredConfig(tx, node, meshForwardingSession)
 			if err != nil {
 				return err
 			}
-			if !stampUnchanged {
-				stored, found, err := LoadDesiredConfig(ctx, tx, node)
-				if err != nil {
+			stored, found, err := LoadDesiredConfig(ctx, tx, node)
+			if err != nil {
+				return err
+			}
+			if hasLegacyForwardingMember(string(cfg.JSON)) || (found && hasLegacyForwardingMember(stored.ConfigJSON)) {
+				if _, err := meshregion.LockLegacyForwardingSource(tx); err != nil {
 					return err
 				}
-				if found && stored.ConfigHash == cfg.Hash {
-					row = stored
-					return nil
-				}
+			}
+			if !stampUnchanged && found && stored.ConfigHash == cfg.Hash &&
+				stored.MeshForwardingGeneration == cfg.MeshForwardingGeneration &&
+				stored.MeshForwardingSession == cfg.MeshForwardingSession {
+				row = stored
+				return nil
 			}
 			row, changed, err = StoreDesiredConfig(ctx, tx, cfg, now)
 			return err
@@ -369,6 +425,20 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 	if cfg == nil {
 		return model.KernelNodeDesiredConfig{}, false, errors.New("desired configuration is required")
 	}
+	grant := hasLegacyForwardingMember(string(cfg.JSON))
+	if grant != (cfg.MeshForwardingGeneration != 0) || grant != (cfg.MeshForwardingSession != "") ||
+		len(cfg.MeshForwardingSession) > 96 {
+		return model.KernelNodeDesiredConfig{}, false, errors.New("invalid mesh forwarding delivery binding")
+	}
+	if grant {
+		generation, err := meshregion.LockLegacyForwardingSource(db)
+		if err != nil {
+			return model.KernelNodeDesiredConfig{}, false, err
+		}
+		if generation != cfg.MeshForwardingGeneration {
+			return model.KernelNodeDesiredConfig{}, false, errors.New("stale mesh forwarding source generation")
+		}
+	}
 	now = now.UTC()
 	for attempt := 0; attempt < storeAttempts; attempt++ {
 		var rows []model.KernelNodeDesiredConfig
@@ -379,6 +449,7 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 			row := model.KernelNodeDesiredConfig{
 				NodeKind: cfg.Node.Kind, NodeID: uint64(cfg.Node.ID), Revision: 1, ConfigHash: cfg.Hash, Format: cfg.Format,
 				ConfigJSON: string(cfg.JSON), ExcludedProtocols: cfg.ExcludedProtocols, BuiltAt: now, CreatedAt: now, UpdatedAt: now,
+				MeshForwardingGeneration: cfg.MeshForwardingGeneration, MeshForwardingSession: cfg.MeshForwardingSession,
 			}
 			result := db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 			if result.Error != nil {
@@ -392,7 +463,10 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 		row := rows[0]
 		if row.ConfigHash == cfg.Hash {
 			result := db.WithContext(ctx).Model(&model.KernelNodeDesiredConfig{}).Where("id = ? AND revision = ?", row.ID, row.Revision).
-				Updates(map[string]any{"built_at": now, "updated_at": now, "format": cfg.Format, "excluded_protocols": cfg.ExcludedProtocols})
+				Updates(map[string]any{
+					"built_at": now, "updated_at": now, "format": cfg.Format, "excluded_protocols": cfg.ExcludedProtocols,
+					"mesh_forwarding_generation": cfg.MeshForwardingGeneration, "mesh_forwarding_session": cfg.MeshForwardingSession,
+				})
 			if result.Error != nil {
 				return model.KernelNodeDesiredConfig{}, false, result.Error
 			}
@@ -400,12 +474,14 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 				continue
 			}
 			row.BuiltAt, row.UpdatedAt, row.Format, row.ExcludedProtocols = now, now, cfg.Format, cfg.ExcludedProtocols
+			row.MeshForwardingGeneration, row.MeshForwardingSession = cfg.MeshForwardingGeneration, cfg.MeshForwardingSession
 			return row, false, nil
 		}
 		result := db.WithContext(ctx).Model(&model.KernelNodeDesiredConfig{}).Where("id = ? AND revision = ?", row.ID, row.Revision).
 			Updates(map[string]any{
 				"revision": row.Revision + 1, "config_hash": cfg.Hash, "format": cfg.Format, "config_json": string(cfg.JSON),
 				"excluded_protocols": cfg.ExcludedProtocols, "built_at": now, "updated_at": now,
+				"mesh_forwarding_generation": cfg.MeshForwardingGeneration, "mesh_forwarding_session": cfg.MeshForwardingSession,
 			})
 		if result.Error != nil {
 			return model.KernelNodeDesiredConfig{}, false, result.Error
@@ -415,6 +491,7 @@ func StoreDesiredConfig(ctx context.Context, db *gorm.DB, cfg *DesiredConfig, no
 		}
 		row.Revision++
 		row.ConfigHash, row.Format, row.ConfigJSON, row.ExcludedProtocols = cfg.Hash, cfg.Format, string(cfg.JSON), cfg.ExcludedProtocols
+		row.MeshForwardingGeneration, row.MeshForwardingSession = cfg.MeshForwardingGeneration, cfg.MeshForwardingSession
 		row.BuiltAt, row.UpdatedAt = now, now
 		return row, true, nil
 	}

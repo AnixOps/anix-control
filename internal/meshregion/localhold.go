@@ -26,9 +26,9 @@ import (
 //
 // The hold never sends an empty "networks" and never drops the member of a
 // node that has a mesh section: the stored section is kept with migration
-// forwarding authorization removed. A node that has none gets none. The
-// one exception is a node that never reported features
-// and has no mesh section (or only the waiting one): it gets the waiting
+// forwarding authorization and historical migration routes removed. A node
+// that has none gets none. A node that never reported features and has
+// no mesh section (or only the waiting one) gets the waiting
 // member, the region object with no networks, so that it reports its features.
 
 // maxLocalLegacyPerNode bounds the registrations of one node.
@@ -405,8 +405,8 @@ func waitingMember(db *gorm.DB) (map[string]any, error) {
 // DesiredMesh is the member "mesh" of node's desired configuration, as
 // BuildDesiredConfig puts it: nil for none, a map built from the rows
 // (NodeMember), or, for a node held for a local legacy network, the stored
-// member (json.RawMessage) with any migration authorization removed. A held
-// node that has no stored member gets none, except one that never reported
+// member (json.RawMessage) with migration authorization and historical routes
+// removed. A held node that has no stored member gets none, except one that never reported
 // features: it gets the waiting member.
 func DesiredMesh(db *gorm.DB, node agentcontrol.AgentNode) (any, error) {
 	hold, err := nodeLocalHold(db, node.String())
@@ -440,7 +440,12 @@ func heldStoredMesh(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(raw, &member); err != nil {
 		return nil, fmt.Errorf("invalid stored mesh member: %w", err)
 	}
-	if _, present := member["legacy_forwarding"]; !present {
+	changed, err := stripHistoricalHeldMigration(member)
+	if err != nil {
+		return nil, err
+	}
+	_, granted := member["legacy_forwarding"]
+	if !changed && !granted {
 		return raw, nil
 	}
 	delete(member, "legacy_forwarding")

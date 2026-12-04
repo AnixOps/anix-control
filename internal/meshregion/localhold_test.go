@@ -247,6 +247,14 @@ func TestLocalHoldWaitingMember(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, stored, string(got.(json.RawMessage)))
 
+	// A stored non-boundary member from before separate grants keeps both
+	// memberships and loses their generated migration advertisements.
+	const frozen = `{"region":{"current":"cn"},"networks":[{"id":"cn","kind":"managed","address":"10.150.0.10/16","subnets":{"advertise":["10.126.0.0/16"]}},{"id":"old","kind":"legacy","subnets":{"advertise":["10.127.0.0/16","10.150.0.0/16"]}}]}`
+	require.NoError(t, db.Model(&model.KernelNodeDesiredConfig{}).Where("node_id = ?", 3).Update("config_json", `{"mesh":`+frozen+`}`).Error)
+	got, err = DesiredMesh(db, proxy(3))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"region":{"current":"cn"},"networks":[{"id":"cn","kind":"managed","address":"10.150.0.10/16","subnets":{"advertise":[]}},{"id":"old","kind":"legacy","subnets":{"advertise":[]}}]}`, string(got.(json.RawMessage)))
+
 	// A stored document that cannot be read builds nothing from a guess.
 	require.NoError(t, db.Model(&model.KernelNodeDesiredConfig{}).Where("node_id = ?", 3).Update("config_json", "{not json").Error)
 	_, err = DesiredMesh(db, proxy(3))

@@ -83,6 +83,8 @@ type AgentControlConnection struct {
 	// principal is how the session authenticated, with its certificate;
 	// set before the session is registered.
 	principal agentPrincipal
+	// manager is the registry owning this authenticated stream.
+	manager *AgentControlManager
 	// agentMetrics are the Agent health metrics of the latest heartbeat
 	// that carried any, reported at agentMetricsAt; under stateMu
 	// (agent_session_metrics.go).
@@ -178,8 +180,10 @@ type AgentControlSnapshot struct {
 
 // AgentControlManager owns live streams and correlates desired operations with ACKs.
 type AgentControlManager struct {
-	mu               sync.RWMutex
-	connections      map[uint32]*AgentControlConnection
+	mu          sync.RWMutex
+	connections map[uint32]*AgentControlConnection
+	// meshDispatch tracks grants in Send even after their stream unregisters.
+	meshDispatch     map[uint32]chan struct{}
 	desiredRevision  map[uint32]uint64
 	desired          map[uint32]map[string]*agentv1pb.DesiredOperation
 	observed         map[uint32]*agentv1pb.ObservedState
@@ -196,6 +200,7 @@ type AgentControlManager struct {
 func NewAgentControlManager() *AgentControlManager {
 	return &AgentControlManager{
 		connections:     make(map[uint32]*AgentControlConnection),
+		meshDispatch:    make(map[uint32]chan struct{}),
 		desiredRevision: make(map[uint32]uint64),
 		desired:         make(map[uint32]map[string]*agentv1pb.DesiredOperation),
 		observed:        make(map[uint32]*agentv1pb.ObservedState),
@@ -212,8 +217,21 @@ func (m *AgentControlManager) AddObservedStateHandler(handler ObservedStateHandl
 	m.mu.Unlock()
 }
 
-func (m *AgentControlManager) register(connection *AgentControlConnection) {
+func (m *AgentControlManager) register(ctx context.Context, connection *AgentControlConnection) error {
 	m.mu.Lock()
+	for done := m.meshDispatch[connection.NodeID]; done != nil; done = m.meshDispatch[connection.NodeID] {
+		m.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		m.mu.Lock()
+	}
+	defer m.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if current := m.connections[connection.NodeID]; current != nil && current != connection {
 		m.failPendingLocked(connection.NodeID)
 	}
@@ -221,7 +239,26 @@ func (m *AgentControlManager) register(connection *AgentControlConnection) {
 	connection.DesiredRev = m.desiredRevision[connection.NodeID]
 	connection.stateMu.Unlock()
 	m.connections[connection.NodeID] = connection
-	m.mu.Unlock()
+	return nil
+}
+
+// lockMeshDispatch prevents a replacement stream from registering during
+// Send. Unregister can still return so gRPC can cancel a blocked Send.
+func (m *AgentControlManager) lockMeshDispatch(connection *AgentControlConnection) func() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.connections[connection.NodeID] != connection ||
+		m.meshDispatch[connection.NodeID] != nil || !time.Now().Before(connection.principal.NotAfter) {
+		return nil
+	}
+	done := make(chan struct{})
+	m.meshDispatch[connection.NodeID] = done
+	return func() {
+		m.mu.Lock()
+		delete(m.meshDispatch, connection.NodeID)
+		close(done)
+		m.mu.Unlock()
+	}
 }
 
 func (m *AgentControlManager) reconcileDesiredRevision(nodeID uint32, observedRevision uint64) uint64 {
@@ -648,11 +685,13 @@ func (m *AgentControlManager) removeDesiredLocked(nodeID uint32, operationID str
 	}
 }
 
-func (m *AgentControlManager) registerAndReplay(connection *AgentControlConnection) error {
+func (m *AgentControlManager) registerAndReplay(ctx context.Context, connection *AgentControlConnection) error {
 	connection.sendMu.Lock()
 	defer connection.sendMu.Unlock()
 
-	m.register(connection)
+	if err := m.register(ctx, connection); err != nil {
+		return err
+	}
 	if err := m.replayDesiredLocked(connection); err != nil {
 		m.unregister(connection)
 		return err
@@ -919,6 +958,7 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 		ObservedRev:      first.Revision,
 		Identity:         principal.SPIFFEID,
 		principal:        principal,
+		manager:          manager,
 		stream:           stream,
 	}
 	// The writer stops with the handler (both defers: whichever path returns).
@@ -976,7 +1016,7 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 	}); err != nil {
 		return err
 	}
-	if err := manager.registerAndReplay(connection); err != nil {
+	if err := manager.registerAndReplay(stream.Context(), connection); err != nil {
 		return err
 	}
 	defer manager.unregister(connection)
