@@ -137,6 +137,8 @@ fi
 	// The Agent's normal service uses Restart=on-failure. The oneshot's lock
 	// delays execution until both Control's record and the on-disk handoff
 	// have been captured. Only systemd starts the real updater.
+	// WorkingDirectory takes a literal path with specifier expansion.
+	workingDir := strings.ReplaceAll(a.dir, "%", "%%")
 	agentUnit := fmt.Sprintf(`[Unit]
 Description=Cross-Repo E2E Agent
 [Service]
@@ -154,7 +156,7 @@ Environment=%s
 Environment=%s
 StandardOutput=append:%s
 StandardError=inherit
-`, quoted(u.installed), quoted(a.configPath), quoted(a.dir), quoted("PATH="+a.shimDir+":"+os.Getenv("PATH")),
+`, quoted(u.installed), quoted(a.configPath), workingDir, quoted("PATH="+a.shimDir+":"+os.Getenv("PATH")),
 		quoted("SSL_CERT_FILE="+s.keys.ServerCAFile), quoted("XDG_RUNTIME_DIR="+runtimeDir),
 		quoted("DBUS_SESSION_BUS_ADDRESS="+busAddress), filepath.Join(s.logDir, "upgrade-systemd-agent.log"))
 	updaterUnit := fmt.Sprintf(`[Unit]
