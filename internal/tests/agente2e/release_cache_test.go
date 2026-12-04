@@ -198,16 +198,21 @@ func (s *suite) scenarioSignedReleaseCache(t *testing.T) string {
 		require.Equal(t, http.StatusServiceUnavailable, response.StatusCode)
 		require.Equal(t, int64(2), c.originGets.Load())
 
-		session := s.startUpgradePrimary(t, build.primary, c)
 		s.control.Login(t)
+		session, units := s.startUpgradePrimary(t, build, c)
 		mark := c.relay.Mark()
 		campaign := s.startUpgradeCampaign(t, c, artifact)
 		staged := s.waitUpgradeHandOff(t, build.staging, session, campaign, artifact)
 		c.waitServed(t, mark, artifact.SHA256, "hit")
 		require.Equal(t, int64(2), c.originGets.Load(), "the Agent's relay hit must not retry the package origin")
 		s.checkUpgradeArtifactTrust(t, build.primary, campaign, staged)
-		return fmt.Sprintf("campaign %s, operation %s, mTLS session %s, certificate %s: Agent staged %s SHA-256 %s from relay during origin 503; updater verified successor %s and restored the previous binary after the injected restart failure",
-			campaign, staged.operationID, session.SessionID, session.Certificate.Serial, artifact.Asset, artifact.SHA256, agentUpgradeE2EVersion)
+		successor := s.finishSystemdUpgrade(t, units, session, campaign, staged.operationID)
+		if build.root {
+			checkRootInstalledBinary(t, units, build)
+		}
+		require.Equal(t, int64(2), c.originGets.Load(), "the package origin stays unavailable through campaign completion")
+		return fmt.Sprintf("campaign %s succeeded, operation %s, mTLS sessions %s -> %s with certificate %s: Agent staged %s SHA-256 %s from relay during origin 503, systemd restarted it at %s",
+			campaign, staged.operationID, session.SessionID, successor.SessionID, session.Certificate.Serial, artifact.Asset, artifact.SHA256, agentUpgradeE2EVersion)
 	}
 	t.Fatalf("fixture release has no artifact for %s", runtime.GOARCH)
 	return ""

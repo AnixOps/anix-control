@@ -29,9 +29,8 @@ type campaignResponse struct {
 
 // startUpgradePrimary replaces the normal fixture process after the ordinary
 // scenarios finish. It keeps the enrolled identity and dials the same Control
-// through the real relay's TCP passthrough. The updater path probe is scoped to
-// a shim because the test consumes the hand-off explicitly.
-func (s *suite) startUpgradePrimary(t *testing.T, binary string, c *releaseCache) *inventorySession {
+// through the real relay's TCP passthrough.
+func (s *suite) startUpgradePrimary(t *testing.T, build upgradeAgentBuild, c *releaseCache) (*inventorySession, *upgradeUnits) {
 	t.Helper()
 	require.NotZero(t, os.Geteuid(), "Agent staging must run unprivileged")
 	previous := s.connectedSession(t, 30*time.Second, "")
@@ -67,22 +66,7 @@ func (s *suite) startUpgradePrimary(t *testing.T, binary string, c *releaseCache
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(a.configPath, raw, 0o600))
 
-	systemctl := filepath.Join(a.shimDir, "systemctl")
-	shim, err := os.ReadFile(systemctl)
-	require.NoError(t, err)
-	activePath := `if [ "$#" -eq 2 ] && [ "$1" = is-active ] && [ "$2" = anixops-agent-updater.path ]; then
-  echo active
-  exit 0
-fi
-`
-	shebang := "#!/bin/sh\n"
-	require.True(t, strings.HasPrefix(string(shim), shebang))
-	require.NoError(t, os.WriteFile(systemctl, []byte(shebang+activePath+strings.TrimPrefix(string(shim), shebang)), 0o755))
-
-	a.proc = newProcess("upgrade-primary", binary, a.dir, filepath.Join(s.logDir, "upgrade-primary.log"),
-		agentEnv(a.shimDir, s.keys.ServerCAFile), "server", "-c", a.configPath, "--watch=false")
-	t.Cleanup(func() { a.proc.Stop(t, 15*time.Second) })
-	a.proc.Start(t)
+	units := s.startUpgradeUnits(t, build)
 	session := s.connectedSession(t, 60*time.Second, previous.SessionID)
 	require.Equal(t, "mtls", strings.ToLower(session.Authentication))
 	require.Equal(t, agentE2EVersion, session.AgentVersion)
@@ -91,12 +75,13 @@ fi
 	require.Equal(t, previous.Certificate.Serial, session.Certificate.Serial)
 	require.Equal(t, previous.Certificate.SPIFFEID, session.Certificate.SPIFFEID)
 	require.NoFileExists(t, a.credentialPath)
-	return session
+	return session, units
 }
 
 type stagedUpgrade struct {
 	request     []byte
 	archive     string
+	digest      string
 	operationID string
 }
 
@@ -109,7 +94,7 @@ func (s *suite) waitUpgradeHandOff(t *testing.T, dir string, session *inventoryS
 		node := answer.Data.Nodes[0]
 		switch node.State {
 		case model.AgentUpgradeNodeSkipped, model.AgentUpgradeNodeFailed:
-			t.Fatalf("campaign %s %s: %s %s\n%s", campaign, node.State, node.ErrorCode, node.Error, s.agent.proc.Tail())
+			t.Fatalf("campaign %s %s: %s %s", campaign, node.State, node.ErrorCode, node.Error)
 		}
 		return node.State == model.AgentUpgradeNodeUpgrading && node.HandedOffAt != nil,
 			fmt.Sprintf("campaign %s node %+v", campaign, node)
@@ -165,7 +150,7 @@ func (s *suite) waitUpgradeHandOff(t *testing.T, dir string, session *inventoryS
 	require.Equal(t, artifact.Size, int64(len(data)))
 	require.Equal(t, artifact.SHA256, fmt.Sprintf("%x", sha256.Sum256(data)))
 	require.NoError(t, agentinstall.VerifySignature(data, []byte(handOff.Signature), s.keys.SigningPublicKey))
-	return stagedUpgrade{request: request, archive: staged, operationID: handOff.OperationID}
+	return stagedUpgrade{request: request, archive: staged, digest: handOff.SHA256, operationID: handOff.OperationID}
 }
 
 // startUpgradeCampaign goes through the production admin API on the same TLS

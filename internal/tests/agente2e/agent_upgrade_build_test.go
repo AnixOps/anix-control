@@ -4,7 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -24,14 +27,17 @@ import (
 const agentUpgradeE2EVersion = "v5.0.14-rc.2"
 
 type upgradeAgentBuild struct {
-	primary  string
-	staging  string
-	archives map[string][]byte
+	primary         string
+	staging         string
+	unit            string
+	root            bool
+	archives        map[string][]byte
+	nativeBinarySHA string
 }
 
 // The Agent has a compiled-in trust root. The fixture substitutes the run's
-// public key and a scratch staging path using a Go overlay on temporary
-// source. The ordinary Agent build and pinned checkout retain the official
+// public key, scratch staging path and unique updater unit using a Go
+// overlay. The ordinary Agent build and pinned checkout retain the official
 // trust root. The fixture sources and binaries stay in the runner's scratch
 // directory.
 func (s *suite) buildUpgradeAgents(t *testing.T) upgradeAgentBuild {
@@ -45,10 +51,20 @@ func (s *suite) buildUpgradeAgents(t *testing.T) upgradeAgentBuild {
 	keyDeclaration := regexp.MustCompile(`(?m)^const OfficialPublicKey = "[A-Za-z0-9+/=]+"$`)
 	require.Len(t, keyDeclaration.FindAll(source, -1), 1, "the pinned Agent must declare exactly one compiled-in release key")
 	staging := filepath.Join(dir, "staging")
+	unit := "anix-agent-e2e-" + strings.ToLower(rand.Text())
 	patched := keyDeclaration.ReplaceAllLiteral(source, []byte("const OfficialPublicKey = "+quoted(s.keys.SigningPublicKey)))
-	defaultDir := regexp.MustCompile(`(?m)^[ 	]+DefaultDir[ 	]*= layout.StateDir \+ "/upgrade"$`)
-	require.Len(t, defaultDir.FindAll(patched, -1), 1, "the pinned Agent must declare its default staging directory")
-	patched = defaultDir.ReplaceAllLiteral(patched, []byte("\tDefaultDir = "+quoted(staging)))
+	rootSandbox := s.rootSandbox != ""
+	if rootSandbox {
+		unit = s.rootSandbox
+		staging = filepath.Join("/var/lib", unit, "upgrade")
+	} else {
+		defaultDir := regexp.MustCompile(`(?m)^[ 	]+DefaultDir[ 	]*= layout.StateDir \+ "/upgrade"$`)
+		require.Len(t, defaultDir.FindAll(patched, -1), 1, "the pinned Agent must declare its default staging directory")
+		patched = defaultDir.ReplaceAllLiteral(patched, []byte("\tDefaultDir = "+quoted(staging)))
+		pathUnit := regexp.MustCompile(`(?m)^[ 	]+UpdaterPathUnit[ 	]*= layout.Updater \+ "\.path"$`)
+		require.Len(t, pathUnit.FindAll(patched, -1), 1, "the pinned Agent must declare its updater path unit")
+		patched = pathUnit.ReplaceAllLiteral(patched, []byte("\tUpdaterPathUnit = "+quoted(unit+"-updater.path")))
+	}
 	require.NotEqual(t, string(source), string(patched))
 	sourceOverlay := filepath.Join(dir, "upgrade.go")
 	require.NoError(t, os.WriteFile(sourceOverlay, patched, 0o600))
@@ -63,7 +79,7 @@ func (s *suite) buildUpgradeAgents(t *testing.T) upgradeAgentBuild {
 			"-overlay", overlayPath, "-trimpath", "-buildvcs=false", "-tags", agentBuildTags,
 			"-ldflags", "-X github.com/AnixOps/anix-agent/v5/cmd.version="+version+" -s -w -buildid=", ".")
 	}
-	result := upgradeAgentBuild{primary: filepath.Join(dir, "primary-agent"), staging: staging, archives: make(map[string][]byte, len(agentinstall.Assets))}
+	result := upgradeAgentBuild{primary: filepath.Join(dir, "primary-agent"), staging: staging, unit: unit, root: rootSandbox, archives: make(map[string][]byte, len(agentinstall.Assets))}
 	build(runtime.GOARCH, agentE2EVersion, result.primary)
 	requireAgentVersion(t, result.primary, agentE2EVersion)
 	arches := make([]string, 0, len(agentinstall.Assets))
@@ -76,6 +92,9 @@ func (s *suite) buildUpgradeAgents(t *testing.T) upgradeAgentBuild {
 		build(arch, agentUpgradeE2EVersion, binary)
 		if arch == runtime.GOARCH {
 			requireAgentVersion(t, binary, agentUpgradeE2EVersion)
+			data, err := os.ReadFile(binary)
+			require.NoError(t, err)
+			result.nativeBinarySHA = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
 		result.archives[arch] = zipAgentBinary(t, binary)
 	}
@@ -109,9 +128,10 @@ func requireAgentVersion(t *testing.T, binary, version string) {
 }
 
 // checkUpgradeArtifactTrust runs the real updater on the Agent-generated
-// request and staged ZIP served by the relay during the outage. The systemctl stub observes the executable that
-// would be started and deliberately fails the first restart. The updater then
-// restores the old executable in the test directory.
+// request and staged ZIP served by the relay during the outage. This check
+// uses independent copies while the systemd updater waits on its lock. A
+// restart stub fails the first restart to verify restoration of the old
+// executable in a separate test directory.
 func (s *suite) checkUpgradeArtifactTrust(t *testing.T, primary, campaign string, staged stagedUpgrade) {
 	t.Helper()
 	requireAgentVersion(t, s.bins.Agent, agentE2EVersion)
@@ -130,7 +150,10 @@ func (s *suite) checkUpgradeArtifactTrust(t *testing.T, primary, campaign string
 			initial, err := os.ReadFile(test.binary)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(installed, initial, 0o700))
-			require.NoError(t, os.Link(staged.archive, filepath.Join(dir, filepath.Base(staged.archive))))
+			archive, err := os.ReadFile(staged.archive)
+			require.NoError(t, err)
+			require.Equal(t, staged.digest, fmt.Sprintf("%x", sha256.Sum256(archive)))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, filepath.Base(staged.archive)), archive, 0o600))
 			requestPath := filepath.Join(dir, "request.json")
 			require.NoError(t, os.WriteFile(requestPath, staged.request, 0o600))
 

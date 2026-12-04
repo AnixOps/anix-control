@@ -1680,6 +1680,11 @@ jobs:
           GOWORK: 'off'
         run: |
           set -euo pipefail
+          runner_uid="$(id -u)"
+          sudo systemctl start "user@${runner_uid}.service"
+          export XDG_RUNTIME_DIR="/run/user/${runner_uid}"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=${XDG_RUNTIME_DIR}/bus"
+          timeout 30s systemctl --user show-environment >/dev/null
           ANIXOPS_AGENT_E2E_BIN_DIR="${E2E_BIN}" \
           ANIXOPS_AGENT_E2E_LOGDIR="${E2E_LOGS}/main" \
             "${E2E_BIN}/agente2e.test" -test.run '^TestRealAgentEndToEnd$' -test.v -test.timeout 20m 2>&1 \
@@ -1704,6 +1709,76 @@ jobs:
         with:
           name: cross-repo-e2e-logs
           path: agent-e2e-logs/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  cross-repository-agent-root-sandbox:
+    name: Cross-Repo Agent Root Sandbox
+    runs-on: ubuntu-24.04
+    needs: [changes]
+    if: ${{ needs.changes.outputs.full == 'true' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      ANIXOPS_AGENT_ROOT: ${{ github.workspace }}/anix-agent
+      ANIXOPS_AGENT_E2E_LOGDIR: ${{ github.workspace }}/agent-root-sandbox-logs
+      GOWORK: 'off'
+      GOEXPERIMENT: jsonv2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: AnixOps/anix-agent
+          ref: ${{ env.AGENT_REF }}
+          path: anix-agent
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: AnixOps/networkcore_anixops
+          ref: ${{ env.NETWORKCORE_REF }}
+          path: networkcore_anixops
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            anix-agent/go.sum
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.x'
+
+      - name: Build anixcore and prepare the offline fixture
+        run: |
+          set -euo pipefail
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cargo build --locked --release -p anixcore --manifest-path networkcore_anixops/Cargo.toml
+          go mod download all
+          go -C anix-agent mod download all
+          go test -c -o "${RUNNER_TEMP}/agent-root-sandbox.test" ./internal/tests/agente2e
+
+      - name: Run the root-sandbox witness inside a loopback-only namespace
+        run: |
+          set -euo pipefail
+          bash config/scripts/run_agent_root_sandbox_e2e.sh \
+            "${RUNNER_TEMP}/agent-root-sandbox.test" \
+            "${GITHUB_WORKSPACE}/networkcore_anixops/target/release/anixcore"
+
+      - name: Upload the root-sandbox witness
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: cross-repo-agent-root-sandbox
+          path: agent-root-sandbox-logs/
           retention-days: 7
           if-no-files-found: ignore
 
@@ -2456,7 +2531,7 @@ jobs:
     name: CI summary
     runs-on: ubuntu-24.04
     if: ${{ always() }}
-    needs: [changes, deploy-script-test, docs-sync, release-workflow-policy, go-quality, go-benchmark-smoke, go-lint, go-security, build-images, docker-smoke, helm-chart, kubernetes-smoke, backend-test-shard, backend-test, postgres-stats-test, package-storage-postgres, migration-dry-run-test, postgres-restore-rehearsal, plugin-package-release-test, cross-repository-agent-chaos-e2e, e2e-test, frontend-checks, frontend-e2e, frontend-build, frontend-visual, backend-build]
+    needs: [changes, deploy-script-test, docs-sync, release-workflow-policy, go-quality, go-benchmark-smoke, go-lint, go-security, build-images, docker-smoke, helm-chart, kubernetes-smoke, backend-test-shard, backend-test, postgres-stats-test, package-storage-postgres, migration-dry-run-test, postgres-restore-rehearsal, plugin-package-release-test, cross-repository-agent-chaos-e2e, cross-repository-agent-root-sandbox, e2e-test, frontend-checks, frontend-e2e, frontend-build, frontend-visual, backend-build]
     steps:
       - name: Fail on any failed or cancelled job
         env:

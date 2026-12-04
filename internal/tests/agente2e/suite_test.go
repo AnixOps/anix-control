@@ -36,16 +36,17 @@ func requireE2E(t *testing.T) {
 }
 
 type suite struct {
-	t       *testing.T
-	dir     string
-	logDir  string
-	keys    testPKI
-	bins    binaries
-	control *control
-	proxy   *tcpProxy
-	agent   *agentNode
-	sink    *trafficSink
-	netns   bool
+	t           *testing.T
+	dir         string
+	logDir      string
+	keys        testPKI
+	bins        binaries
+	control     *control
+	proxy       *tcpProxy
+	agent       *agentNode
+	sink        *trafficSink
+	netns       bool
+	rootSandbox string
 
 	nodeID     uint
 	protocolPt int
@@ -207,10 +208,28 @@ func (s *suite) writeSummary() {
 	if len(s.results) == 0 {
 		return
 	}
-	encoded, _ := json.MarshalIndent(map[string]any{
-		"agent_commit": s.bins.AgentCommit, "database": s.control.dbDriver, "netns": s.netns, "scenarios": s.results,
-	}, "", "  ")
-	_ = os.WriteFile(filepath.Join(s.logDir, fmt.Sprintf("summary-%s.json", map[bool]string{true: "netns", false: "main"}[s.netns])), encoded, 0o644)
+	rootSandbox := s.rootSandbox != ""
+	mode := "main"
+	if s.netns {
+		mode = "netns"
+	}
+	summary := map[string]any{
+		"agent_commit":  s.bins.AgentCommit,
+		"database":      s.control.dbDriver,
+		"netns":         s.netns || rootSandbox,
+		"nftables_mode": s.netns,
+		"scenarios":     s.results,
+	}
+	if rootSandbox {
+		mode = "root-sandbox"
+		summary["root_sandbox_loopback_only"] = true
+	}
+	encoded, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		s.t.Errorf("encode scenario summary: %v", err)
+	} else if err := os.WriteFile(filepath.Join(s.logDir, "summary-"+mode+".json"), encoded, 0o644); err != nil {
+		s.t.Errorf("write scenario summary: %v", err)
+	}
 	var lines []string
 	for _, r := range s.results {
 		line := fmt.Sprintf("%-4s %6.1fs  %s", r.Result, r.Seconds, r.Name)
@@ -305,9 +324,10 @@ func (s *suite) trafficBatches(t *testing.T) int64 {
 
 // session is the node's row of the transport inventory.
 type inventorySession struct {
-	SessionID      string `json:"session_id"`
-	Authentication string `json:"authentication"`
-	Identity       string `json:"identity"`
+	SessionID      string    `json:"session_id"`
+	Authentication string    `json:"authentication"`
+	Identity       string    `json:"identity"`
+	ConnectedAt    time.Time `json:"connected_at"`
 	Certificate    *struct {
 		Serial   string `json:"serial"`
 		SPIFFEID string `json:"spiffe_id"`
