@@ -1199,6 +1199,8 @@ func contains(list []string, item string) bool {
 // when it sends the document.
 type legacyDelivery struct {
 	network model.MeshLegacyNetwork
+	// bridgeID identifies the explicit assignment. Ordinary members have none.
+	bridgeID uint
 	// nodeRef and address are the node and its virtual address in the network.
 	nodeRef string
 	address string
@@ -1271,7 +1273,7 @@ func legacyDeliveries(db *gorm.DB, nodeRef string) ([]legacyDelivery, error) {
 			return nil, fmt.Errorf("%w: legacy network %q of %s", ErrConfigHeld, network.Code, nodeRef)
 		}
 		bridged[network.ID] = true
-		answer = append(answer, legacyDelivery{network: network, nodeRef: nodeRef, address: bridge.Address, forwards: platforms[nodeRef] == platformLinux})
+		answer = append(answer, legacyDelivery{network: network, bridgeID: bridge.ID, nodeRef: nodeRef, address: bridge.Address, forwards: platforms[nodeRef] == platformLinux})
 	}
 	for _, member := range members {
 		if bridged[member.LegacyID] {
