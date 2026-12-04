@@ -44,7 +44,7 @@ func stripHistoricalHeldMigration(member map[string]json.RawMessage) (bool, erro
 			if len(advertise) == 0 {
 				continue
 			}
-			regions, err := heldPrefixes(advertise)
+			regions, err := historicalHeldPrefixSet(advertise)
 			if err != nil || shared != nil && !maps.Equal(shared, regions) {
 				return false, invalid("ambiguous historical migration advertisements")
 			}
@@ -108,7 +108,7 @@ func stripHistoricalHeldMigration(member map[string]json.RawMessage) (bool, erro
 		if !boundary {
 			return false, invalid("stored non-boundary migration has multiple managed regions")
 		}
-		sibling, err := heldPrefixes(item.Subnets.Advertise)
+		sibling, err := historicalHeldPrefixSet(item.Subnets.Advertise)
 		if err != nil || sibling[cidr] {
 			return false, invalid("invalid stored boundary advertisements")
 		}
@@ -142,7 +142,7 @@ func stripHistoricalHeldMigration(member map[string]json.RawMessage) (bool, erro
 				return false, invalid("stored boundary ranges omit a delivered region")
 			}
 		}
-		homeAds, err := heldPrefixes(shape[home].Subnets.Advertise)
+		homeAds, err := historicalHeldPrefixSet(shape[home].Subnets.Advertise)
 		if err != nil || homeAds[homeRange] {
 			return false, invalid("invalid stored home advertisements")
 		}
@@ -173,7 +173,7 @@ func stripHistoricalHeldMigration(member map[string]json.RawMessage) (bool, erro
 	return true, nil
 }
 
-func heldPrefixes(items []string) (map[netip.Prefix]bool, error) {
+func historicalHeldPrefixSet(items []string) (map[netip.Prefix]bool, error) {
 	prefixes := make(map[netip.Prefix]bool, len(items))
 	for _, raw := range items {
 		prefix, err := netip.ParsePrefix(raw)
