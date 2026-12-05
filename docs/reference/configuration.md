@@ -575,6 +575,12 @@ open the same file with their own 4 connections and the same `busy_timeout`,
 |------|------|------|
 | `forward.anixops_experimental` (ignored: the built-in value is `false`) | `false` | Lets routes use the experimental AnixOps engine and link (`ENGINE_ANIXOPS`, `LINK_SECURITY_ANIXOPS`), the secure relay between forward nodes (`docs/architecture/anixops-protocol.md`). Off, validation and the planner refuse them (`engine_not_enabled`). The Agents need their own switch, `Forward.AnixOps.Enable` in the Agent's JSON configuration (`"Forward": {"AnixOps": {"Enable": true}}`), to advertise the engine, or the planner refuses their nodes. v4.2 ships it as a prototype whose wire format (ALPN `anixops/0`) may change without notice; v4.3 freezes it. |
 
+## Mesh Migration Forwarding
+
+| Key | Default | Notes |
+|------|------|------|
+| `mesh.legacy_forwarding` (`ANIX_CONTROL_MESH_LEGACY_FORWARDING`) | `false` | Operator decision, read at start (restart Control after changing it). `true`: Control answers the Agent capability `mesh_legacy_forwarding_v1` and delivers legacy-network migration forwarding grants (`mesh.legacy_forwarding` in the node configuration) to the sessions that negotiated it. `false`: the capability is never answered and no grant is compiled into or sent with the configuration, whatever the Agent offers; nothing else changes. The Agent has its own switch (`"MeshLegacyForwarding": true` in `Cores`); both must be on. Keep it off until the two-way traffic and withdrawal acceptance of the migration forwarding path is done. |
+
 ## Built-in Packages
 
 Every official package is built into the binary and installed, upgraded and

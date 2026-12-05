@@ -17,6 +17,7 @@ import (
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
 	"github.com/AnixOps/anix-control/v5/internal/agenttransport"
+	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/exitpolicy"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/service"
@@ -1315,12 +1316,22 @@ func servesUpgrade(node agentcontrol.AgentNode, agent []*agentv1pb.Capability) b
 		agentcontrol.HasCapabilityVersion(agent, agentcontrol.CapabilityUpgrade, agentcontrol.CapabilityVersionV1)
 }
 
+// meshLegacyForwardingEnabled reports the administrator's switch
+// mesh.legacy_forwarding (default off). Every delivery of migration
+// forwarding grants requires the capability negotiated on the session, and
+// the capability is answered only while this is true. A variable for tests.
+var meshLegacyForwardingEnabled = func() bool {
+	current := config.Get()
+	return current != nil && current.Mesh.LegacyForwarding
+}
+
 // sessionCapabilities is HelloAck.server_capabilities of a session:
 // serverCapabilities and the capabilities specific to the authenticated
 // session (artifacts, release downloads, and mesh migration forwarding).
 func (s *AgentControlGRPCServer) sessionCapabilities(principal agentPrincipal, agent []*agentv1pb.Capability) []*agentv1pb.Capability {
 	capabilities := s.serverCapabilities(principal.Node, agent)
-	if agentcontrol.HasCapabilityVersion(agent, agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1) &&
+	if meshLegacyForwardingEnabled() &&
+		agentcontrol.HasCapabilityVersion(agent, agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1) &&
 		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityConfig) &&
 		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityMesh) &&
 		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityPackageReports) {

@@ -1,3 +1,3 @@
 ### Added
 
-- 为旧网与地区网转发定义配置编译与跨仓库摘要样例。预检使用同一份最终网项和网关登记信息。当前版本不下发这项授权。
+- Define the configuration compiler and cross-repository digest samples for legacy-network and region-network forwarding. Preflight uses the same final network items and gateway registrations. Grants are delivered only when the administrator enables `mesh.legacy_forwarding` (off by default) and the Agent negotiates the capability.
