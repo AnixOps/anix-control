@@ -22,8 +22,11 @@
         <span class="mesh-cell">
           <span>{{ row.name }}</span>
           <span class="mesh-muted mesh-mono">{{ row.segment }}</span>
-          <span v-if="(row.warnings || []).includes('shared_address_space')" class="mesh-badges">
-            <UiBadge tone="warning" :label="t('meshAddr.common.sharedAddressSpace')" />
+          <span v-if="(row.warnings || []).some(warning => hostGroupWarnings.includes(warning))" class="mesh-badges">
+            <UiBadge v-if="row.warnings.includes('shared_address_space')" tone="warning" :label="t('meshAddr.common.sharedAddressSpace')" />
+            <UiBadge v-if="row.warnings.includes('gateway_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.gatewayInstanceShared', { nodes: sharedNodes(row.gateway_shared_with) })" />
+            <UiBadge v-if="row.warnings.includes('standby_instance_shared')" tone="warning" :label="t('meshAddr.hostGroups.standbyInstanceShared', { nodes: sharedNodes(row.standby_shared_with) })" />
+            <UiBadge v-if="row.warnings.includes('gateway_windows')" tone="warning" :label="t('meshAddr.hostGroups.gatewayWindows')" data-testid="mesh-host-group-windows" />
           </span>
         </span>
       </template>
@@ -31,10 +34,15 @@
         <span class="mesh-cell">
           <span>{{ nodeName(row.gateway_ref) }}</span>
           <span v-if="row.standby_ref" class="mesh-muted">{{ t('meshAddr.hostGroups.standby') }} {{ nodeName(row.standby_ref) }}</span>
+          <template v-if="advertising(row)">
+            <span class="mesh-muted" data-testid="mesh-host-group-advertising">{{ advertisingText(advertising(row)) }}</span>
+            <span v-if="advertising(row).withheld" class="mesh-muted" data-testid="mesh-host-group-withheld">{{ t('meshAddr.hostGroups.withheld') }}</span>
+          </template>
         </span>
       </template>
       <template #cell-region="{ row }">{{ regionName(row.region_id) }}</template>
     </UiDataTable>
+    <p v-if="groups?.some(group => (group.warnings || []).some(w => w === 'gateway_instance_shared' || w === 'standby_instance_shared'))" class="mesh-muted" data-testid="mesh-host-group-instance-help">{{ t('meshAddr.hostGroups.instanceSharedHelp') }}</p>
   </UiSection>
 
   <UiSection :title="t('meshAddr.deviceNames.title')" :description="t('meshAddr.deviceNames.description')" heading-tag="h2" data-testid="mesh-device-names">
@@ -68,7 +76,7 @@
     <form v-if="groupForm" class="mesh-form" novalidate data-testid="mesh-host-group-form" @submit.prevent="saveGroup">
       <UiTextField v-model="groupForm.name" size="md" :label="t('meshAddr.common.name')" required :error="groupForm.errors.name" />
       <UiTextField v-model="groupForm.segment" size="md" :label="t('meshAddr.hostGroups.segment')" :help="t('meshAddr.hostGroups.segmentHelp')" :disabled="Boolean(groupForm.id)" placeholder="10.127.0.0/24" />
-      <UiSelect v-model="groupForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="nodeOptions" required :error="groupForm.errors.gateway" />
+      <UiSelect v-model="groupForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="gatewayOptions" required :error="groupForm.errors.gateway" />
       <UiSelect v-model="groupForm.standby" size="md" :label="t('meshAddr.hostGroups.standby')" :help="t('meshAddr.hostGroups.standbyHelp')" :options="standbyOptions" />
       <p v-if="saveError" class="mesh-error" role="alert">{{ saveError }}</p>
     </form>
@@ -82,7 +90,7 @@
     <form v-if="nameForm" class="mesh-form" novalidate data-testid="mesh-device-name-form" @submit.prevent="saveName">
       <UiTextField v-model="nameForm.name" size="md" :label="t('meshAddr.common.name')" required :error="nameForm.errors.name" />
       <UiSelect v-model="nameForm.location" size="md" :label="t('meshAddr.deviceNames.kind')" :options="locationOptions" required />
-      <UiSelect v-if="nameForm.location === 'local'" v-model="nameForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="nodeOptions" required :error="nameForm.errors.gateway" />
+      <UiSelect v-if="nameForm.location === 'local'" v-model="nameForm.gateway" size="md" :label="t('meshAddr.hostGroups.gateway')" :options="nodeOptions" :help="t('meshAddr.deviceNames.gatewayHelp')" required :error="nameForm.errors.gateway" />
       <UiTextField v-model="nameForm.address" size="md" :label="t('meshAddr.common.address')" required :error="nameForm.errors.address" />
       <p v-if="saveError" class="mesh-error" role="alert">{{ saveError }}</p>
     </form>
@@ -103,7 +111,7 @@ import { useAppI18n } from '@/composables/useAppI18n'
 import {
   deleteKernelMeshDeviceName, deleteKernelMeshHostGroup, listKernelMeshDeviceNames, listKernelMeshHostGroups, saveKernelMeshDeviceName, saveKernelMeshHostGroup
 } from '@/api/kernel'
-import { meshErrorMessage } from '../meshModel'
+import { hostGroupAdvertiser, isWindowsMember, meshErrorMessage, meshErrorText } from '../meshModel'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
@@ -112,7 +120,7 @@ const props = defineProps({
   members: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['changed'])
-const { t } = useAppI18n()
+const { t, te } = useAppI18n()
 const toast = useToast()
 const confirm = useConfirm()
 
@@ -124,14 +132,32 @@ const nameForm = ref(null)
 const saving = ref(false)
 const saveError = ref('')
 
+const hostGroupWarnings = ['shared_address_space', 'gateway_instance_shared', 'standby_instance_shared', 'gateway_windows']
 const nodeName = nodeRef => props.members.find(member => member.node_ref === nodeRef)?.node_name || nodeRef
+const sharedNodes = refs => (refs || []).map(nodeName).join(t('meshAddr.common.listSeparator'))
+const advertising = group => hostGroupAdvertiser(props.members, group.segment)
+const advertisingText = state => (state.advertiser
+  ? t(state.role === 'backup' ? 'meshAddr.hostGroups.advertisingBackup' : 'meshAddr.hostGroups.advertisingGateway', { node: nodeName(state.advertiser) })
+  : t('meshAddr.hostGroups.advertisingNone'))
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const groupName = id => groups.value?.find(group => group.id === id)?.name || String(id)
 const nodeOptions = computed(() => props.members.map(member => ({ value: member.node_ref, label: `${member.node_name || member.node_ref} · ${member.region?.name || ''}` })))
+// A Windows node cannot carry a host group's range: it stays in the list,
+// disabled, so a stored choice still reads.
+const windowsTag = () => t('meshAddr.hostGroups.windowsTag')
+const gatewayOptions = computed(() => props.members.map(member => ({
+  value: member.node_ref,
+  label: `${member.node_name || member.node_ref} · ${member.region?.name || ''}${isWindowsMember(member) ? ` · ${windowsTag()}` : ''}`,
+  disabled: isWindowsMember(member)
+})))
 const standbyOptions = computed(() => {
   const gateway = props.members.find(member => member.node_ref === groupForm.value?.gateway)
   const sameRegion = props.members.filter(member => member.node_ref !== gateway?.node_ref && member.region?.id === gateway?.region?.id)
-  return [{ value: '', label: t('meshAddr.common.none') }, ...sameRegion.map(member => ({ value: member.node_ref, label: member.node_name || member.node_ref }))]
+  return [{ value: '', label: t('meshAddr.common.none') }, ...sameRegion.map(member => ({
+    value: member.node_ref,
+    label: `${member.node_name || member.node_ref}${isWindowsMember(member) ? ` · ${windowsTag()}` : ''}`,
+    disabled: isWindowsMember(member)
+  }))]
 })
 const locationOptions = computed(() => [
   ...(groups.value || []).map(group => ({ value: String(group.id), label: `${t('meshAddr.deviceNames.hostGroup')} · ${group.name} (${group.segment})` })),
@@ -196,7 +222,7 @@ async function submit(action, close) {
     await load()
     emit('changed')
   } catch (e) {
-    saveError.value = meshErrorMessage(e)
+    saveError.value = meshErrorText(e, t, te)
   } finally {
     saving.value = false
   }

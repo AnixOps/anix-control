@@ -29,6 +29,18 @@ func TestKernelMeshRoutesAreAdminOnly(t *testing.T) {
 		{http.MethodPost, "/api/v4/kernel/mesh/enrollments"},
 		{http.MethodPost, "/api/v4/kernel/mesh/regions/1/rotate-secret"},
 		{http.MethodPost, "/api/v4/kernel/mesh/devices/1/revoke"},
+		{http.MethodGet, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy"},
+		{http.MethodPost, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy"},
+		{http.MethodDelete, "/api/v4/kernel/mesh/nodes/proxy-1/local-legacy/1"},
+		{http.MethodGet, "/api/v4/kernel/mesh/legacy-networks/1/members"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/members"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/members/migrate-out"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/members/cancel-replace"},
+		{http.MethodGet, "/api/v4/kernel/mesh/legacy-networks/1/progress"},
+		{http.MethodGet, "/api/v4/kernel/mesh/legacy-networks/1/decommission"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/decommission"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/decommission/cancel"},
+		{http.MethodPost, "/api/v4/kernel/mesh/legacy-networks/1/decommission/drop-nodes"},
 	} {
 		for token, want := range map[string]int{"": http.StatusUnauthorized, user: http.StatusForbidden} {
 			request := httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))

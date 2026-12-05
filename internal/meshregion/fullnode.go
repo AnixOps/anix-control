@@ -297,6 +297,9 @@ func setSubnets(tx *gorm.DB, deviceID uint, subnets []string, now time.Time) err
 	}
 	for _, subnet := range subnets {
 		prefix := netip.MustParsePrefix(subnet)
+		if err := checkLegacyOverlap(tx, "subnets", prefix); err != nil {
+			return err
+		}
 		for _, raw := range blocked {
 			if other, err := netip.ParsePrefix(raw); err == nil && other.Overlaps(prefix) {
 				return conflict("subnets: %s overlaps %s", subnet, raw)

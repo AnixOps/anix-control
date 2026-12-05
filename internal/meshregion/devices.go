@@ -76,6 +76,12 @@ type DeviceView struct {
 	LastSeenAt       *time.Time      `json:"last_seen_at"`
 	Status           json.RawMessage `json:"status,omitempty" swaggertype:"object"`
 	StatusReceivedAt *time.Time      `json:"status_received_at,omitempty"`
+	// UnmanagedPeerAddresses lists currently reported peer addresses without
+	// a Control allocation in this device's region.
+	UnmanagedPeerAddresses []string `json:"unmanaged_peer_addresses,omitempty"`
+	// RegionSuggestion is the move the device's kernel suggests in its
+	// last report (region_probe.suggestion, appendix D.6): null for none.
+	RegionSuggestion *RegionSuggestion `json:"region_suggestion"`
 	// Role is access (a pool address) or full (a fixed address of the
 	// server segment, R32); Subnets are a full node's confirmed subnets.
 	Role    string   `json:"role"`
@@ -159,6 +165,10 @@ func checkDeviceKey(tx *gorm.DB, id uint, key *string) error {
 // one, or else the one unused longest if unused for PoolReclaimAfter, which
 // its device loses.
 func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, error) {
+	return allocatePoolAddress(tx, region, now, true)
+}
+
+func allocatePoolAddress(tx *gorm.DB, region model.MeshRegion, now time.Time, reclaim bool) (string, error) {
 	prefix, err := netip.ParsePrefix(region.CIDR)
 	if err != nil {
 		return "", fmt.Errorf("region %q: %w", region.Code, err)
@@ -176,11 +186,20 @@ func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, erro
 	if err != nil {
 		return "", err
 	}
-	taken := make(map[string]bool, len(holders)+len(held))
+	var conflicts []string
+	if err := tx.Model(&model.MeshDeviceConflictHold{}).
+		Where("region_id = ? AND expires_at > ?", region.ID, now).
+		Pluck("address", &conflicts).Error; err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(holders)+len(held)+len(conflicts))
 	for _, holder := range holders {
 		taken[*holder.Address] = true
 	}
 	for address := range held {
+		taken[address] = true
+	}
+	for _, address := range conflicts {
 		taken[address] = true
 	}
 	first, last := pool(prefix)
@@ -188,6 +207,9 @@ func allocate(tx *gorm.DB, region model.MeshRegion, now time.Time) (string, erro
 		if address := addrOf(value).String(); !taken[address] {
 			return address, nil
 		}
+	}
+	if !reclaim {
+		return "", fmt.Errorf("%w: %s", ErrPoolFull, region.Code)
 	}
 	bridged, err := bridgedAddresses(tx, region.ID)
 	if err != nil {
@@ -265,7 +287,8 @@ func CreateDevice(ctx context.Context, db *gorm.DB, regionID uint, input DeviceI
 		if err != nil {
 			return err
 		}
-		row = model.MeshDevice{RegionID: region.ID, DeviceKey: key, Hostname: hostname, Address: &address, AddressUsedAt: &now, CreatedAt: now, UpdatedAt: now}
+		admin := model.MeshBasisAdmin
+		row = model.MeshDevice{RegionID: region.ID, RegionBasis: &admin, DeviceKey: key, Hostname: hostname, Address: &address, AddressUsedAt: &now, CreatedAt: now, UpdatedAt: now}
 		return tx.Create(&row).Error
 	})
 	return row, err
@@ -298,7 +321,15 @@ func UpdateDevice(ctx context.Context, db *gorm.DB, id uint, input DeviceInput, 
 
 // DeleteDevice removes a device; its pending region changes are rejected.
 func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) error {
-	return change(ctx, db, func(tx *gorm.DB) error {
+	_, err := DeleteDeviceWithPaths(ctx, db, id, now)
+	return err
+}
+
+// DeleteDeviceWithPaths is DeleteDevice that answers how many custom paths
+// naming the device it deleted, as the transaction deleted them.
+func DeleteDeviceWithPaths(ctx context.Context, db *gorm.DB, id uint, now time.Time) (int, error) {
+	paths := 0
+	err := change(ctx, db, func(tx *gorm.DB) error {
 		var row model.MeshDevice
 		if err := findDevice(tx, id, &row); err != nil {
 			return err
@@ -318,9 +349,11 @@ func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) erro
 		if err := tx.Where("node_ref = ?", DeviceRef(id)).Delete(&model.MeshStatus{}).Error; err != nil {
 			return err
 		}
-		if err := deleteSourcePaths(tx, deviceEntry(id)); err != nil {
+		deleted, err := deleteMemberPaths(tx, deviceEntry(id))
+		if err != nil {
 			return err
 		}
+		paths = deleted
 		// A full node's credential stays as its record, without the device.
 		// Its pending subnet request goes with the device.
 		if err := tx.Model(&model.MeshFullNode{}).Where("device_id = ?", id).Updates(map[string]any{"device_id": nil, "requested_subnets": nil, "requested_at": nil, "updated_at": now}).Error; err != nil {
@@ -328,23 +361,39 @@ func DeleteDevice(ctx context.Context, db *gorm.DB, id uint, now time.Time) erro
 		}
 		return tx.Delete(&row).Error
 	})
+	return paths, err
 }
 
 // Devices answers the devices of region regionID, or of every region for
 // 0, by region and address.
 func Devices(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) ([]DeviceView, error) {
-	db = db.WithContext(ctx)
+	var views []DeviceView
+	err := addressSnapshot(db.WithContext(ctx), func(tx *gorm.DB) error {
+		var err error
+		views, err = listDevices(tx, regionID, now)
+		return err
+	})
+	return views, err
+}
+
+func listDevices(db *gorm.DB, regionID uint, now time.Time) ([]DeviceView, error) {
 	settings, err := loadSettings(db)
 	if err != nil {
 		return nil, err
 	}
-	codes, err := regionCodes(db)
-	if err != nil {
+	var regions []model.MeshRegion
+	if err := db.Select("id", "code", "cidr", "enabled", "secret_sealed").Find(&regions).Error; err != nil {
 		return nil, err
 	}
-	resolvers, err := regionResolvers(db)
-	if err != nil {
-		return nil, err
+	byRegion := make(map[uint]model.MeshRegion, len(regions))
+	resolvers := make(map[uint]string, len(regions))
+	unavailable := make(map[uint]bool, len(regions))
+	for _, region := range regions {
+		byRegion[region.ID] = region
+		if prefix, err := netip.ParsePrefix(region.CIDR); err == nil {
+			resolvers[region.ID] = ResolverAddress(prefix).String()
+		}
+		unavailable[region.ID] = region.Enabled && checkRegionSecret(region) != nil
 	}
 	query := db.Order("region_id ASC, address ASC, id ASC")
 	if regionID != 0 {
@@ -354,6 +403,15 @@ func Devices(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) ([]
 	if err := query.Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	var members []model.MeshMember
+	memberQuery := db.Select("region_id", "address")
+	if regionID != 0 {
+		memberQuery = memberQuery.Where("region_id = ?", regionID)
+	}
+	if err := memberQuery.Find(&members).Error; err != nil {
+		return nil, err
+	}
+	allocated := regionAllocations(members, rows)
 	var tokens []model.MeshDeviceToken
 	if err := db.Find(&tokens).Error; err != nil {
 		return nil, err
@@ -386,7 +444,8 @@ func Devices(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) ([]
 	}
 	views := make([]DeviceView, 0, len(rows))
 	for _, row := range rows {
-		view := DeviceView{MeshDevice: row, RegionCode: codes[row.RegionID], Warnings: []string{}, Role: RoleAccess, Subnets: []string{}}
+		region := byRegion[row.RegionID]
+		view := DeviceView{MeshDevice: row, RegionCode: region.Code, Warnings: []string{}, Role: RoleAccess, Subnets: []string{}}
 		node, isFull := full[row.ID]
 		if isFull {
 			view.Role, view.Subnets, view.SubnetRequest = RoleFull, splitSubnets(node.Subnets), pendingRequest(node)
@@ -394,6 +453,13 @@ func Devices(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) ([]
 		view.LastSeenAt, view.Enrolled = seen[row.ID]
 		if status, ok := reports[DeviceRef(row.ID)]; ok {
 			view.Status, view.StatusReceivedAt = json.RawMessage(status.Payload), &status.ReceivedAt
+			view.RegionSuggestion = suggestionOf(status.Payload)
+			if view.Enrolled && row.Address != nil && !unavailable[row.RegionID] {
+				view.UnmanagedPeerAddresses = unmanagedPeerAddresses(status, region, allocated[row.RegionID], now)
+				if len(view.UnmanagedPeerAddresses) != 0 {
+					view.Warnings = append(view.Warnings, WarningAddressUnmanaged)
+				}
+			}
 		}
 		if checkSuffix(settings.NameSuffix) == nil {
 			// None while the saved suffix breaks the rule: nodes get no names.
@@ -439,21 +505,6 @@ func findDevice(tx *gorm.DB, id uint, row *model.MeshDevice) error {
 	}
 	*row = rows[0]
 	return nil
-}
-
-// regionResolvers answers the resolver address of every region, by id.
-func regionResolvers(tx *gorm.DB) (map[uint]string, error) {
-	var regions []model.MeshRegion
-	if err := tx.Select("id", "cidr").Find(&regions).Error; err != nil {
-		return nil, err
-	}
-	resolvers := make(map[uint]string, len(regions))
-	for _, region := range regions {
-		if prefix, err := netip.ParsePrefix(region.CIDR); err == nil {
-			resolvers[region.ID] = ResolverAddress(prefix).String()
-		}
-	}
-	return resolvers, nil
 }
 
 func regionCodes(tx *gorm.DB) (map[uint]string, error) {

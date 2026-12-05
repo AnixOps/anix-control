@@ -554,6 +554,12 @@ export async function getKernelAdminNodes(params = {}) {
 // caller keeps it only as long as it shows it and never writes it anywhere.
 // Refusals: 400 invalid_request, 403 super_admin_required, 404 node_not_found,
 // 409 node_disabled / agent_pki_disabled.
+// A node's Agent certificate lifetime in days (7 to 90), for machines that are
+// offline for long periods; it takes effect at the next renewal.
+export async function setKernelAgentCertificateLifetime({ node, days }) {
+  return unwrap(await v4({ url: '/kernel/agents/certificate-lifetime', method: 'put', data: { node, days: Number(days) } }))
+}
+
 export async function rotateKernelAgentCredentials({ node, ttlSeconds, reason = '' }) {
   const data = { node }
   if (ttlSeconds) data.ttl_seconds = ttlSeconds
@@ -829,7 +835,7 @@ export async function getKernelMeshSummary() {
   return unwrap(await v4({ url: meshPath('summary'), method: 'get' }))
 }
 
-export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, hostGroupPrefix, reservedRanges }) {
+export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, hostGroupPrefix, reservedRanges, responderPort, transitionPort, preferredRegion }) {
   return unwrap(await v4({
     url: meshPath('settings'),
     method: 'put',
@@ -837,9 +843,26 @@ export async function saveKernelMeshSettings({ nameSuffix, hostGroupSupernet, ho
       name_suffix: String(nameSuffix || '').trim(),
       host_group_supernet: String(hostGroupSupernet || '').trim(),
       host_group_prefix: Number(hostGroupPrefix) || 0,
-      reserved_ranges: (reservedRanges || []).map(item => String(item).trim()).filter(Boolean)
+      reserved_ranges: (reservedRanges || []).map(item => String(item).trim()).filter(Boolean),
+      // The panel always sends both ports; 0 is the default. A request body
+      // without a port keeps the saved one.
+      responder_port: Number(responderPort) || 0,
+      transition_port: Number(transitionPort) || 0,
+      preferred_region: String(preferredRegion || '').trim()
     }
   }))
+}
+
+export async function listKernelMeshLocalLegacy(nodeRef) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy'), method: 'get' }))
+}
+
+export async function addKernelMeshLocalLegacy(nodeRef, name) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy'), method: 'post', data: { name: String(name || '') } }))
+}
+
+export async function removeKernelMeshLocalLegacy(nodeRef, id) {
+  return unwrap(await v4({ url: meshPath('nodes', nodeRef, 'local-legacy', id), method: 'delete' }))
 }
 
 export async function listKernelMeshDevices() {
@@ -934,6 +957,92 @@ export async function saveKernelMeshBridge(id, { node, iface, routes, allow }) {
 
 export async function deleteKernelMeshBridge(id) {
   return unwrap(await v4({ url: meshPath('bridges', id), method: 'delete' }))
+}
+
+// Legacy networks: networks of the previous implementation registered for a
+// migration (code, name, network key, listen port, mode, range, business subnets, peers)
+// and the mesh nodes that bridge them. The network key is only sent: an empty
+// secret on an edit keeps it, and no answer carries it.
+export async function listKernelMeshLegacyNetworks() {
+  return unwrap(await v4({ url: meshPath('legacy-networks'), method: 'get' }))
+}
+
+export async function saveKernelMeshLegacyNetwork(id, { code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers }) {
+  const data = {
+    code: String(code || '').trim(),
+    name: String(name ?? ''),
+    secret: String(secret ?? ''),
+    listen_port: Number(listen_port) || 0,
+    secure_mode: Boolean(secure_mode),
+    cipher: cipher || '',
+    cidr: String(cidr || '').trim(),
+    subnets: (subnets || []).map(subnet => String(subnet).trim()).filter(Boolean),
+    peers: (peers || []).map(peer => String(peer).trim()).filter(Boolean)
+  }
+  return unwrap(await v4(id ? { url: meshPath('legacy-networks', id), method: 'put', data } : { url: meshPath('legacy-networks'), method: 'post', data }))
+}
+
+export async function deleteKernelMeshLegacyNetwork(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id), method: 'delete' }))
+}
+
+export async function addKernelMeshLegacyBridge(id, { node, address }) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'bridges'), method: 'post', data: { node: node || '', address: String(address || '').trim() } }))
+}
+
+export async function removeKernelMeshLegacyBridge(id, bridgeId) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'bridges', bridgeId), method: 'delete' }))
+}
+
+// The delivery set of a legacy network: the nodes that get its item without
+// bridging it. There is no removal; a node leaves by migrating out.
+export async function listKernelMeshLegacyMembers(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members'), method: 'get' }))
+}
+
+// entries: [{ node_ref, address }].
+export async function addKernelMeshLegacyMembers(id, entries) {
+  const members = (entries || []).map(entry => ({ node_ref: String(entry.node_ref || '').trim(), address: String(entry.address || '').trim() }))
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members'), method: 'post', data: { members } }))
+}
+
+// address (optional, one node only): the node's address in the legacy network
+// when it is not a member yet and keeps a local network of the same name.
+export async function migrateOutKernelMeshLegacyMembers(id, nodeRefs, address = '') {
+  const refs = (nodeRefs || []).map(ref => String(ref).trim())
+  const data = address && refs.length === 1 ? { members: [{ node_ref: refs[0], address: String(address).trim() }] } : { node_refs: refs }
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'migrate-out'), method: 'post', data }))
+}
+
+// Takes members out of a replacing phase that does not end; the item stays delivered.
+export async function cancelReplaceKernelMeshLegacyMembers(id, nodeRefs) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'members', 'cancel-replace'), method: 'post', data: { node_refs: (nodeRefs || []).map(ref => String(ref).trim()) } }))
+}
+
+// The migration progress counted from the Agents' reports.
+export async function getKernelMeshLegacyProgress(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'progress'), method: 'get' }))
+}
+
+// The decommissioning of a legacy network: the conditions and the 24 hours,
+// the members seen, the offline nodes and, while withdrawing, the nodes that
+// have not confirmed yet.
+export async function getKernelMeshLegacyDecommission(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission'), method: 'get' }))
+}
+
+export async function decommissionKernelMeshLegacyNetwork(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission'), method: 'post', data: { confirm: true } }))
+}
+
+export async function cancelKernelMeshLegacyDecommission(id) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission', 'cancel'), method: 'post' }))
+}
+
+// Stops waiting for nodes of the confirmation set (the key is deleted when none
+// is left pending; the nodes may still run the network).
+export async function dropKernelMeshLegacyDecommissionNodes(id, nodeRefs) {
+  return unwrap(await v4({ url: meshPath('legacy-networks', id, 'decommission', 'drop-nodes'), method: 'post', data: { node_refs: nodeRefs, confirm: true } }))
 }
 
 // Custom paths: for one source member (node:<node>, device:<id> of a full

@@ -187,8 +187,7 @@ func TestAgentControlStreamDispatchAckObservedAndHeartbeat(t *testing.T) {
 	require.NotNil(t, helloAck)
 	require.NotEmpty(t, helloAck.SessionId)
 
-	snapshot, connected := environment.manager.Connection(uint32(environment.node.ID))
-	require.True(t, connected)
+	snapshot := requireRegisteredConnection(t, environment.manager, uint32(environment.node.ID))
 	assert.Equal(t, "test-agent-v1", snapshot.AgentVersion)
 	assert.Contains(t, snapshot.Capabilities, "agent.ping")
 
@@ -728,7 +727,7 @@ func TestAgentControlRegisterAndReplaySerializesConcurrentDispatch(t *testing.T)
 	}
 
 	replayDone := make(chan error, 1)
-	go func() { replayDone <- manager.registerAndReplay(connection) }()
+	go func() { replayDone <- manager.registerAndReplay(context.Background(), connection) }()
 	select {
 	case <-stream.firstSend:
 	case <-time.After(time.Second):
@@ -793,7 +792,7 @@ func TestAgentControlReplayRebindsPluginEnvelopeToNewSession(t *testing.T) {
 		NodeID: nodeID, SessionID: "current-session", Capabilities: []*agentv1pb.Capability{{Name: "plugin.enable"}}, stream: stream,
 	}
 
-	require.NoError(t, manager.registerAndReplay(connection))
+	require.NoError(t, manager.registerAndReplay(context.Background(), connection))
 	stream.mu.Lock()
 	require.Len(t, stream.sent, 1)
 	replayed := stream.sent[0].GetDesiredOperation()
@@ -817,8 +816,8 @@ func TestAgentControlManagerRejectsReplacedSessionReports(t *testing.T) {
 	nodeID := uint32(9)
 	oldConnection := &AgentControlConnection{NodeID: nodeID, SessionID: "old-session"}
 	currentConnection := &AgentControlConnection{NodeID: nodeID, SessionID: "current-session"}
-	manager.register(oldConnection)
-	manager.register(currentConnection)
+	require.NoError(t, manager.register(context.Background(), oldConnection))
+	require.NoError(t, manager.register(context.Background(), currentConnection))
 	operation := &agentv1pb.DesiredOperation{OperationId: "operation-9", Kind: "agent.ping", Revision: 9}
 	waiter := make(chan *agentv1pb.OperationAck, 1)
 	key := agentOperationKey{nodeID: nodeID, operationID: operation.OperationId}

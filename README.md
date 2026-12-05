@@ -19,7 +19,7 @@ truth for implemented, partial, planned, compatibility, and deferred features.
 - Database: PostgreSQL by default (every real deployment); SQLite only for
   trials, chosen explicitly with `database.driver: sqlite`. Control never
   falls back to SQLite by itself ([Database](docs/reference/configuration.md#database)).
-- Current release: `v5.0.14`, the 5.0 stable release ([upgrading from 4.2.x](docs/UPGRADE.md#upgrading-from-42x-to-500-rc1)).
+- Current release: `v5.0.18`, the 5.0 stable release ([upgrading from 4.2.x](docs/UPGRADE.md#upgrading-from-42x-to-500-rc1)).
   The 18 official packages under `packages/` are built into the Control
   binary, which installs, upgrades and enables them at every start; there is
   no packages archive and nothing to import. Binaries are published for Linux
@@ -120,6 +120,14 @@ The `--include-deploy-backups` mode is only for ignored local deploy archive
 leftovers in the checkout, such as stale frontend tarballs and internal zip
 archives. It keeps database backups, config, certificates, and
 `web/node_modules`.
+
+## Mesh Network Keys
+
+The network keys of the intranet mesh (regions and legacy networks) are stored
+sealed under the root key and are never in an answer, a log or an error. The
+program zeroes the bytes it opens and the keys it derives once it has used
+them, as a best effort only: Go strings and the runtime may keep copies, so
+this narrows the exposure and does not promise that no copy is left in memory.
 
 ## Development Checks
 

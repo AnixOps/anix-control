@@ -28,7 +28,7 @@ vi.mock('@/api/kernel', () => kernelApi)
 vi.mock('@/ui/internal/echarts.js', () => ({ init: vi.fn(() => ({ setOption: vi.fn(), setTheme: vi.fn(), resize: vi.fn(), dispose: vi.fn() })), registerTheme: vi.fn() }))
 
 const ANSWER = {
-  categories: ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download', 'web', 'unknown'],
+  categories: ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download', 'update', 'cloud_storage', 'developer', 'office', 'shopping', 'ads', 'network', 'web', 'unknown'],
   builtin: [{ category: 'video', domains: ['youtube.com'], networks: [], protocols: [] }],
   rules: [{ id: 1, kind: 'domain', value: 'music.youtube.com', category: 'music', note: '' }],
   sources: [{ id: 2, name: 'netflix', url: 'https://example.test/netflix', category: 'video', enabled: true, refresh_hours: 24, entry_count: 12, fetched_at: '2026-11-01T00:00:00Z', fetch_error: '' }]

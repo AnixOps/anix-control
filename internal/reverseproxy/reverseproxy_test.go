@@ -208,3 +208,32 @@ func TestReverseProxyListenConflict(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalid)
 	require.ErrorContains(t, err, "listen [::]:8443 on proxy-1 is taken by protocol 3")
 }
+
+// The mesh's ports on an entry are not a reverse proxy's: the listen port of
+// a legacy network the entry bridges is refused for the port and the redirect
+// port, and another node may use it.
+func TestReverseProxyKeepsOffTheMeshPorts(t *testing.T) {
+	s := newService(t)
+	ctx := context.Background()
+	require.NoError(t, s.DB.AutoMigrate(model.MeshModels()...))
+	legacy := model.MeshLegacyNetwork{Code: "old", Name: "Old", SecretSealed: "x", Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 8443, CreatedAt: testNow, UpdatedAt: testNow}
+	require.NoError(t, s.DB.Create(&legacy).Error)
+	require.NoError(t, s.DB.Create(&model.MeshLegacyBridge{LegacyNetworkID: legacy.ID, NodeRef: "proxy-1", Address: "10.126.0.5", CreatedAt: testNow}).Error)
+	cert, key := selfSigned(t, "blog.example.com", "*.blog.example.com")
+
+	port := blogInput(cert, key)
+	port.ListenPort = 8443
+	_, err := s.Create(ctx, port, Actor{})
+	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorContains(t, err, `port 8443 is used on proxy-1 by the mesh legacy network "old"`)
+	redirect := blogInput(cert, key)
+	redirect.HTTPPort = 8443
+	_, err = s.Create(ctx, redirect, Actor{})
+	require.ErrorIs(t, err, ErrInvalid)
+	require.ErrorContains(t, err, "the mesh legacy network")
+
+	other := blogInput(cert, key)
+	other.Entries, other.ListenPort = []string{"proxy-2"}, 8443
+	_, err = s.Create(ctx, other, Actor{})
+	require.NoError(t, err)
+}

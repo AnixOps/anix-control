@@ -22,6 +22,7 @@
 
     <div class="monitor-section__toolbar">
       <UiSegmentedControl v-model="range" :options="rangeOptions" :aria-label="t('adminMonitor.range.label')" data-monitor-range />
+      <UiSegmentedControl v-model="transport" :options="transportOptions" :aria-label="t('portal.destinationStats.transport.label')" data-destination-transport />
       <UiCombobox
         class="monitor-section__picker"
         :model-value="selectedUserId"
@@ -42,7 +43,7 @@
 
 <script setup>
 // 访问统计 of 流量与监控: each user's traffic by destination domain and
-// category (GET /api/v4/admin/traffic/destinations?hours=&user_id=), for all
+// category (GET /api/v4/admin/traffic/destinations?hours=&user_id=&transport=), for all
 // users or one picked from the traffic ranking of the range, and the
 // statistics' settings (GET and PUT /api/v4/admin/traffic/destinations/
 // settings): on or off, and how many days are kept. Late answers of an
@@ -67,6 +68,7 @@ const { t } = useAppI18n()
 const toast = useToast()
 const { range, hours } = useMonitorRange()
 
+const transport = ref('')
 const selectedUserId = ref(0)
 const ranking = ref([])
 const summary = ref(null)
@@ -83,6 +85,11 @@ let isActive = true
 let summarySeq = 0
 
 const rangeOptions = computed(() => Object.keys(MONITOR_RANGES).map(value => ({ value, label: t(`adminMonitor.range.${value}`) })))
+const transportOptions = computed(() => [
+  { value: '', label: t('portal.destinationStats.transport.all') },
+  { value: 'tcp', label: t('portal.destinationStats.transport.tcp') },
+  { value: 'udp', label: t('portal.destinationStats.transport.udp') }
+])
 const userOptions = computed(() => [
   { value: 0, label: t('adminMonitor.destinations.allUsers') },
   ...ranking.value.map(row => ({ value: row.user_id, label: row.email || `#${row.user_id}` }))
@@ -128,7 +135,7 @@ async function fetchSummary() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const answer = await getTrafficDestinations({ hours: hours.value, userId: selectedUserId.value, limit: 200 })
+    const answer = await getTrafficDestinations({ hours: hours.value, userId: selectedUserId.value, transport: transport.value, limit: 200 })
     if (!isActive || requestSeq !== summarySeq) return
     summary.value = answer
   } catch (err) {
@@ -160,6 +167,7 @@ async function refreshAll() {
 }
 
 watch(hours, () => { void refreshAll() })
+watch(transport, () => { void fetchSummary() })
 
 onMounted(() => {
   void loadSettings()

@@ -21,6 +21,7 @@ export default {
       sharedAddressSpace: '位于共享地址段',
       resolverAddress: '解析地址 {address}',
       resolverAddressHeld: '解析地址被占用',
+      secretUnavailable: '网络密钥不可用，未下发',
       memberCount: '{n} 个节点',
       boundaryCount: '{n} 台边界节点',
       note: '地区网络强制启用前向保密。地区停用后，其节点停止该网络。',
@@ -53,7 +54,25 @@ export default {
         stopped: '未运行',
         lost: '控制面失联'
       },
+      // 命令固定为本方安装器的服务与进程名，面板具备 takeover 设置之前保持如此；之后按名单生成。
+      takeoverHelp: '节点上仍有原组网程序在运行，Agent 暂不应用组网配置。请由部署工具在该节点以 root 执行 anix-agent mesh takeover --service anixops-mesh.service --process anixops-mesh 停止原程序。',
+      transitionPort: '过渡端口',
+      heldForLocalLegacy: '请先在「旧网络」中录入旧网络 {name}，录入前不向该节点下发组网配置',
+      regionProbeHint: '节点内核未上报 mesh_region_probe：请升级内核，或先录入旧网络。',
+      localLegacy: {
+        badge: '本地保留的旧网络',
+        help: '请在「旧网络」中录入同名旧网络（网络名：{name}）。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。',
+        helpNoName: '请在「旧网络」中录入同名旧网络。下发集合上线前，只有确定由该节点担任桥接时才加为桥接，否则保持现状，旧网络照常运行。',
+        refused: '内核拒收，未应用'
+      },
+      security: {
+        no_forward_secrecy: '未启用前向保密'
+      },
       alerts: {
+        local_legacy_config_unreadable: '本机旧网络配置无法读取',
+        local_legacy_unmanaged: '本机旧网络未受管（原因未知）',
+        local_legacy_port_conflict: '与本机保留的旧网络端口冲突（端口 {port}），面板网络暂缓。请为该节点改用过渡端口，或修改冲突端口。',
+        local_legacy_name_taken: '与本机保留的旧网络同名，面板网络未应用',
         address_conflict: '地址冲突',
         address_unmanaged: '地址未受管',
         unsupported: '内核不支持组网',
@@ -64,11 +83,20 @@ export default {
         native_keys_unsupported: '内核不支持准入清单',
         invalid_kind: '网络类型无效',
         static_key_taken: '公钥与其他成员重复',
+        mesh_config_held: '组网配置暂缓下发：密钥无法解封',
+        route_prefixes_exceeded: '路由前缀超过 256 个（同一网络内）：组网配置暂缓下发',
+        mesh_held: '组网配置暂缓中',
         external_bridge_unsupported: '内核不支持外部网络桥接',
         external_bridge_apply_failed: '外部网络桥接未能生效',
         external_bridge_ipv6_forwarding_off: '未开启 IPv6 转发',
         external_bridge_downgrade_residue: '外部网络桥接规则可能残留，请清理后删除记录文件',
-        external_bridge_lock_held: '本机已有其他进程占用外部网络桥接，未启用桥接能力'
+        external_bridge_lock_held: '本机已有其他进程占用外部网络桥接，未启用桥接能力',
+        paths_unsupported: '本机内核不支持自定义路径，路径未生效',
+        advertise_withdrawn: '部分通告网段因本机无法承载而未通告',
+        ipv6_forwarding_off: '本机未开启 IPv6 转发',
+        subnet_router_lock_held: '本机另一进程占用子网路由，所有通告网段均未承载',
+        reverse_zones_truncated: '反向解析区已被截断',
+        subnets_left_out: '部分通告网段超出路由信息容量（最多 256 条），未发送'
       }
     },
     region: {

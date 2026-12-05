@@ -9,6 +9,7 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,7 @@ import (
 
 func TestMeshBridgesAPI(t *testing.T) {
 	env := newDiagnosticsEnv(t)
+	meshsecrettest.Use(t) // the network keys are sealed under the root key
 	require.NoError(t, env.db.AutoMigrate(model.MeshModels()...))
 	now := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
 	handler := &MeshHandler{db: func() *gorm.DB { return env.db }, now: func() time.Time { return now }}
@@ -30,10 +32,9 @@ func TestMeshBridgesAPI(t *testing.T) {
 	router.PUT("/mesh/bridges/:bridge_id", handler.UpdateMeshBridge)
 	router.DELETE("/mesh/bridges/:bridge_id", handler.DeleteMeshBridge)
 
-	features.SetVersion("5.0.13")
+	features.SetVersion("5.0.13") // stable: a release build serves it
 	response := serveJSON(router, http.MethodGet, "/mesh/bridges", "")
-	assert.Equal(t, "feature_disabled", errorCode(t, response))
-	features.SetVersion("5.0.13.dev.1")
+	assert.NotContains(t, response.Body.String(), "feature_disabled")
 	t.Cleanup(func() { features.SetVersion("") })
 
 	response = serveJSON(router, http.MethodPost, "/mesh/regions", `{"code":"cn","name":"中国大陆","cidr":"10.150.0.0/16","enabled":true}`)

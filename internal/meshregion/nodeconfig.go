@@ -49,6 +49,19 @@ func instanceIDs(db *gorm.DB, refs []string) (map[string]string, error) {
 	return ids, nil
 }
 
+// latestStatus is the last report of a single node or device. The zero
+// value means the reporter has no saved report.
+func latestStatus(db *gorm.DB, ref string) (model.MeshStatus, error) {
+	var rows []model.MeshStatus
+	if err := db.Where("node_ref = ?", ref).Limit(1).Find(&rows).Error; err != nil {
+		return model.MeshStatus{}, err
+	}
+	if len(rows) == 0 {
+		return model.MeshStatus{}, nil
+	}
+	return rows[0], nil
+}
+
 // dnsSection is the section "dns": the suffix and every intranet name as
 // <name>.<region code> with its address. A name more than one entry has
 // goes with each of its addresses (R28): the kernel answers them all and
@@ -124,7 +137,8 @@ func regionDNS(dns map[string]any, resolver string) map[string]any {
 // hostGroupSections answers the section "host_groups" of each region: the
 // groups whose gateway's home is the region. A group whose gateway has
 // not reported its instance id yet is left out, and so is a standby that
-// has not.
+// has not. A standby reporting the gateway's instance id is left out too:
+// the kernel rejects a backup_gateway equal to the gateway.
 func hostGroupSections(db *gorm.DB) (map[uint][]map[string]any, error) {
 	var groups []model.MeshHostGroup
 	if err := db.Order("id ASC").Find(&groups).Error; err != nil {
@@ -160,7 +174,7 @@ func hostGroupSections(db *gorm.DB) (map[uint][]map[string]any, error) {
 			continue
 		}
 		section := map[string]any{"cidr": group.Segment, "gateway": gateway}
-		if group.StandbyRef != nil && ids[*group.StandbyRef] != "" {
+		if group.StandbyRef != nil && ids[*group.StandbyRef] != "" && ids[*group.StandbyRef] != gateway {
 			section["backup_gateway"] = ids[*group.StandbyRef]
 		}
 		sections[home] = append(sections[home], section)

@@ -3,12 +3,14 @@ package kernelnodeops
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	kernelnodeopsv1 "github.com/AnixOps/anix-control/sdk/api/kernelnodeops/v1"
 	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/service"
 	"gorm.io/gorm"
@@ -75,11 +77,15 @@ func SyncNode(ctx context.Context, db *gorm.DB, streams agentstreams.Streams, no
 	if opts.Now != nil {
 		now = opts.Now
 	}
-	cfg, err := BuildDesiredConfig(db, node)
-	if err != nil {
-		return nil, err
+	var meshForwardingSession string
+	if live, ok := streams.(interface {
+		MeshLegacyForwardingNegotiated(agentcontrol.AgentNode, string) bool
+	}); ok {
+		if session, connected := streams.Session(node); connected && live.MeshLegacyForwardingNegotiated(node, session.SessionID) {
+			meshForwardingSession = session.SessionID
+		}
 	}
-	stored, changed, err := StoreDesiredConfig(ctx, db, cfg, now())
+	cfg, stored, changed, err := rebuildDesiredConfig(ctx, db, node, now(), true, meshForwardingSession)
 	if err != nil {
 		return nil, err
 	}
@@ -132,8 +138,19 @@ func (s *NodeSync) pushSnapshot(ctx context.Context, db *gorm.DB, streams agents
 			return nil
 		}
 	}
+	snapshot, err := ConfigSnapshotOf(s.Stored)
+	if errors.Is(err, ErrKeyUnavailable) {
+		// A network key does not open: no snapshot is sent, not even one
+		// without that network (the Agent would retire it for good). The
+		// stored configuration stays, and the node keeps what it runs.
+		slog.Warn("node sync: the configuration is not pushed, a mesh network key cannot be unsealed", "node", s.Node.String(), "error", err)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
 	s.Pushed = true
-	s.config = pushConfig(ctx, streams, s.Node, ConfigSnapshotOf(s.Stored))
+	s.config = pushConfig(ctx, streams, s.Node, snapshot)
 	s.Snapshot, s.SessionID, s.DispatchErr = s.config.Snapshot, s.config.SessionID, s.config.Err
 	return nil
 }
@@ -166,6 +183,11 @@ func (x nodeSyncExecutor) Execute(ctx context.Context, run *Run) Outcome {
 	if err != nil {
 		if errors.Is(err, ErrNodeGone) {
 			return Failed(kernelnodeopsv1.ErrorCode_ERROR_CODE_TARGET_GONE, "the node no longer exists", false)
+		}
+		if errors.Is(err, meshregion.ErrConfigHeld) {
+			// Nothing was stored: the node keeps its configuration until the
+			// network key opens again.
+			return Failed(kernelnodeopsv1.ErrorCode_ERROR_CODE_INTERNAL, "the mesh configuration is held: a network key cannot be unsealed", true)
 		}
 		return Failed(kernelnodeopsv1.ErrorCode_ERROR_CODE_INTERNAL, "the desired configuration could not be stored: "+err.Error(), true)
 	}

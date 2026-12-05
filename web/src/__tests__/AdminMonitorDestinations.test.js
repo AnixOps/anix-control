@@ -20,8 +20,9 @@ const SUMMARY = {
   download: 990,
   connections: 3,
   categories: [{ category: 'video', upload: 10, download: 990, connections: 3 }],
-  domains: [{ domain: 'youtube.com', category: 'video', upload: 10, download: 990, connections: 3 }, { domain: '', category: 'unknown', upload: 0, download: 1, connections: 0 }],
+  domains: [{ domain: 'youtube.com', category: 'video', transports: ['tcp', 'udp'], upload: 10, download: 990, connections: 3 }, { domain: '', category: 'unknown', upload: 0, download: 1, connections: 0 }],
   domain_count: 2,
+  transports: [{ transport: 'tcp', upload: 5, download: 500, connections: 2 }, { transport: 'udp', upload: 5, download: 491, connections: 1 }],
   settings: { enabled: false, retention_days: 30 }
 }
 
@@ -51,13 +52,22 @@ describe('流量与监控 · 访问统计', () => {
   it('loads the summary of all users and says the statistics are off', async () => {
     const { wrapper } = await mountSection()
     expect(wrapper.find('[data-monitor-destinations]').exists()).toBe(true)
-    expect(adminApi.getTrafficDestinations).toHaveBeenCalledWith({ hours: 24, userId: 0, limit: 200 })
+    expect(adminApi.getTrafficDestinations).toHaveBeenCalledWith({ hours: 24, userId: 0, transport: '', limit: 200 })
     expect(wrapper.find('[data-destination-off]').exists()).toBe(true)
     const categories = wrapper.get('[data-destination-categories]').text()
     expect(categories).toContain('Video')
     expect(categories).toContain('100.0%')
     expect(wrapper.text()).toContain('youtube.com')
     expect(wrapper.text()).toContain('Other (beyond the per-report limit)')
+    expect(wrapper.get('[data-summary="transport"]').text()).toContain('50.4% / 49.6%')
+    expect(wrapper.text()).toContain('TCP+UDP')
+  })
+
+  it('reloads for one transport', async () => {
+    const { wrapper } = await mountSection()
+    await wrapper.get('[data-destination-transport]').findAll('button, [role="radio"]').find(el => el.text() === 'UDP').trigger('click')
+    await flushPromises()
+    expect(adminApi.getTrafficDestinations).toHaveBeenLastCalledWith({ hours: 24, userId: 0, transport: 'udp', limit: 200 })
   })
 
   it('saves the switch and the retention', async () => {

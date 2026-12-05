@@ -459,6 +459,7 @@ expect_out "already joined as forward-41; the token was not used (add --reset to
 expect_out "kept /etc/anixops/agent/config.json"
 expect_out "legacy:      nothing to remove"
 ! grep -q '^agent join' "${STATE}/log" || fail "re-run joined again"
+grep -q '^runuser -u anixops-agent -- .*/anix-agent identity ' "${STATE}/log" || fail "the identity check must run as anixops-agent: $(grep runuser "${STATE}/log")"
 grep -qF 'systemctl stop anix-agent.service' "${STATE}/log" || fail "re-run did not stop the old Agent first"
 ok "re-run is an in-place upgrade"
 

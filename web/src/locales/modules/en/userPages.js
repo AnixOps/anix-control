@@ -170,7 +170,10 @@ export default {
         downloadLabel: 'Download {os} {name}',
         testflight: 'Join TestFlight',
         testflightAsk: 'Installed through TestFlight. Contact support for an invitation.',
-        verify: 'Download links carry your subscription token. Do not share them. Checksums:'
+        verify: 'Download links carry your subscription token. Do not share them. Checksums:',
+        region: 'The client is not offered in mainland China.',
+        unavailable: 'Client downloads are not available in this region.',
+        mainland: 'The AnixOps Net client is not offered in mainland China. If you are in mainland China, do not download, install or use it.'
       },
       clients: {
         title: 'Import to a client',
@@ -377,7 +380,16 @@ export default {
         split: 'Upload {upload} · Download {download}',
         topCategory: 'Top category',
         domains: 'Sites visited',
-        connections: '{count} connections'
+        connections: '{count} connections',
+        transport: 'TCP / UDP',
+        transportSplit: 'TCP {tcp} · UDP {udp}'
+      },
+      transport: {
+        label: 'Transport',
+        all: 'All',
+        tcp: 'TCP',
+        udp: 'UDP',
+        both: 'TCP+UDP'
       },
       categories: {
         title: 'Traffic types',
@@ -389,6 +401,7 @@ export default {
         label: 'Sites visited',
         domain: 'Site',
         category: 'Type',
+        transport: 'Transport',
         total: 'Traffic',
         upload: 'Upload',
         download: 'Download',
@@ -403,6 +416,13 @@ export default {
         gaming: 'Gaming',
         ai: 'AI',
         download: 'Downloads',
+        update: 'Updates',
+        cloud_storage: 'Cloud storage',
+        developer: 'Development',
+        office: 'Productivity',
+        shopping: 'Shopping & payments',
+        ads: 'Ads & analytics',
+        network: 'Network services',
         web: 'Websites',
         unknown: 'Unknown'
       }

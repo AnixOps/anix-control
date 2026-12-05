@@ -35,7 +35,9 @@ func TestDefaultsCapSteamAndLowerDownloads(t *testing.T) {
 	settings, err := Load(db)
 	require.NoError(t, err)
 	assert.True(t, settings.Enabled)
-	assert.Equal(t, PriorityLow, settings.Priorities[destinationstats.CategoryDownload])
+	for _, category := range []string{destinationstats.CategoryDownload, destinationstats.CategoryUpdate, destinationstats.CategoryCloud, destinationstats.CategoryDeveloper} {
+		assert.Equal(t, PriorityLow, settings.Priorities[category])
+	}
 	require.Len(t, settings.Caps, 1)
 	assert.Equal(t, 5, settings.Caps[0].LimitMbps)
 
@@ -54,7 +56,8 @@ func TestDefaultsCapSteamAndLowerDownloads(t *testing.T) {
 	assert.Equal(t, PriorityLow, download["priority"])
 	// The capped domains stay out of the category class, so the cap wins.
 	assert.NotContains(t, download["domains"], "steamcontent.com")
-	assert.Contains(t, download["domains"], "mega.nz")
+	assert.Contains(t, download["domains"], "thepiratebay.org")
+	assert.Contains(t, classes["cloud_storage"]["domains"], "mega.nz")
 	assert.Equal(t, []string{"bittorrent"}, download["protocols"])
 }
 

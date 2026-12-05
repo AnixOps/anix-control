@@ -224,3 +224,28 @@ func TestRandomText(t *testing.T) {
 		require.True(t, strings.ContainsRune(alphabet, r))
 	}
 }
+
+// The mesh's ports on the node are not a temporary proxy's: the listen port
+// of a legacy network the node bridges, and the transition port while the
+// node is in the mesh.
+func TestOpenKeepsOffTheMeshPorts(t *testing.T) {
+	db := openDB(t)
+	require.NoError(t, db.AutoMigrate(model.MeshModels()...))
+	now := time.Date(2026, 11, 25, 8, 0, 0, 0, time.UTC)
+	network := model.MeshLegacyNetwork{Code: "old", Name: "Old", SecretSealed: "x", Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, db.Create(&network).Error)
+	require.NoError(t, db.Create(&model.MeshLegacyBridge{LegacyNetworkID: network.ID, NodeRef: "proxy-3", Address: "10.126.0.5", CreatedAt: now}).Error)
+	require.NoError(t, db.Create(&model.MeshMember{RegionID: 1, NodeRef: "proxy-3", Address: "10.150.0.5", Home: true, CreatedAt: now}).Error)
+
+	_, err := Open(context.Background(), db, 3, Request{Listen: "10.150.0.5", Port: 11011}, now, nil)
+	require.ErrorIs(t, err, ErrPortTaken)
+	require.ErrorContains(t, err, `the mesh legacy network "old"`)
+	_, err = Open(context.Background(), db, 3, Request{Listen: "10.150.0.5", Port: 11012}, now, nil)
+	require.ErrorIs(t, err, ErrPortTaken)
+	require.ErrorContains(t, err, "the mesh transition port")
+	// Another node, and another port, are free.
+	_, err = Open(context.Background(), db, 4, Request{Listen: "10.150.0.6", Port: 11011}, now, nil)
+	require.NoError(t, err)
+	_, err = Open(context.Background(), db, 3, Request{Listen: "10.150.0.5", Port: 1080}, now, nil)
+	require.NoError(t, err)
+}

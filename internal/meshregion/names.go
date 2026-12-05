@@ -31,6 +31,9 @@ const (
 	NameDevice    = "device"
 	NameHostGroup = "host_group"
 	NameLocal     = "local"
+	// NameExternal: a device of an external network, named by the bridge
+	// node that advertises its address (spec section 15.12 item 5).
+	NameExternal = "external"
 )
 
 // NameEntry is one intranet name.
@@ -39,13 +42,17 @@ type NameEntry struct {
 	Name       string `json:"name"`
 	RegionCode string `json:"region_code"`
 	Address    string `json:"address"`
-	// Source is node, device, host_group or local; Ref is the node, the
+	// Source is node, device, host_group, local or external; Ref is the node, the
 	// device id or the device name id.
 	Source string `json:"source"`
 	Ref    string `json:"ref"`
 	// Duplicate: another entry has the same name; every one is answered
 	// (R28).
 	Duplicate bool `json:"duplicate"`
+	// BridgedBy: for a local name, the other bridge nodes of the gateway's
+	// home region whose external routes hold its address; the traffic goes
+	// through their bridge, not through the gateway that publishes the name.
+	BridgedBy []string `json:"bridged_by"`
 }
 
 // UnnamedNode is a node whose name has no letter or digit, so it has no
@@ -196,7 +203,7 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 	list := NameList{Suffix: settings.NameSuffix, SuffixInvalid: checkSuffix(settings.NameSuffix) != nil, Entries: []NameEntry{}, Unnamed: []UnnamedNode{}}
 	add := func(name string, region uint, address, source, ref string) {
 		code := codes[region]
-		list.Entries = append(list.Entries, NameEntry{FQDN: fqdn(name, code, settings.NameSuffix), Name: name, RegionCode: code, Address: address, Source: source, Ref: ref})
+		list.Entries = append(list.Entries, NameEntry{FQDN: fqdn(name, code, settings.NameSuffix), Name: name, RegionCode: code, Address: address, Source: source, Ref: ref, BridgedBy: []string{}})
 	}
 	var homes []model.MeshMember
 	if err := db.Where("home = ?", true).Order("id ASC").Find(&homes).Error; err != nil {
@@ -227,16 +234,42 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 	if err := db.Order("id ASC").Find(&names).Error; err != nil {
 		return NameList{}, err
 	}
+	// The external addresses each bridge node advertises: a name its
+	// gateway publishes for one of them is an external device's.
+	var bridges []model.MeshExternalBridge
+	if err := db.Order("node_ref ASC").Find(&bridges).Error; err != nil {
+		return NameList{}, err
+	}
+	external := map[string][]netip.Prefix{}
+	for _, bridge := range bridges {
+		for _, raw := range splitSubnets(bridge.Routes) {
+			if prefix, err := netip.ParsePrefix(raw); err == nil {
+				external[bridge.NodeRef] = append(external[bridge.NodeRef], prefix)
+			}
+		}
+	}
 	for _, name := range names {
 		region, ok := homeRegion[name.GatewayRef]
 		if !ok {
 			continue
 		}
 		source := NameLocal
+		bridgedBy := []string{}
 		if name.HostGroupID != nil {
 			source = NameHostGroup
+		} else if address, err := netip.ParseAddr(name.Address); err == nil {
+			if holds(external[name.GatewayRef], address) {
+				source = NameExternal
+			} else {
+				for _, bridge := range bridges {
+					if bridge.NodeRef != name.GatewayRef && homeRegion[bridge.NodeRef] == region && holds(external[bridge.NodeRef], address) {
+						bridgedBy = append(bridgedBy, bridge.NodeRef)
+					}
+				}
+			}
 		}
 		add(name.Name, region, name.Address, source, strconv.FormatUint(uint64(name.ID), 10))
+		list.Entries[len(list.Entries)-1].BridgedBy = bridgedBy
 	}
 	count := map[string]int{}
 	for _, entry := range list.Entries {
@@ -252,4 +285,14 @@ func Names(ctx context.Context, db *gorm.DB) (NameList, error) {
 		return list.Entries[i].Address < list.Entries[j].Address
 	})
 	return list, nil
+}
+
+// holds tells whether one of the prefixes contains the address.
+func holds(prefixes []netip.Prefix, address netip.Addr) bool {
+	for _, prefix := range prefixes {
+		if prefix.Contains(address) {
+			return true
+		}
+	}
+	return false
 }

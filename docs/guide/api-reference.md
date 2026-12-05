@@ -564,6 +564,19 @@ GET /api/v3/plugins/machine-telemetry/nodes/12/services
 没有权限时返回错误，管理端「节点」列表的「服务状态」列只显示「—」。字段说明见
 [`../architecture/package-reports.md`](../architecture/package-reports.md)。
 
+### 设置节点的 Agent 证书有效期
+
+```http
+# 给长期离线的节点更长的 Agent 证书有效期（7 到 90 天，默认 7；仅超级管理员）
+PUT /api/v4/kernel/agents/certificate-lifetime
+{"node": "proxy-12", "days": 30}
+```
+
+应答 `200`，`data` 为 `{"node", "days"}`；`days` 超出范围返回 `400 invalid_request`，非超级管理员返回 `403 super_admin_required`，节点不存在返回 `404 node_not_found`。
+从该节点下次注册或续期起生效，已持有的证书不变；转发链路证书不受影响。审计动作 `agent_certificate_lifetime_set`。
+`GET /api/v4/kernel/agents/transports` 的每个节点带 `certificate_lifetime_days`。设计见
+[`../architecture/kernel-ca.md`](../architecture/kernel-ca.md)。
+
 ### 轮换节点的 Agent 凭据
 
 ```http

@@ -172,6 +172,39 @@ describe('User Subscribe flow', () => {
     expect(screen.queryByRole('region', { name: 'AnixOps Net (ANX edition)' })).toBeNull()
   })
 
+  it('says the client is not offered here when the reverse proxy answers 451', async () => {
+    mockGetSubscription.mockResolvedValue(ok(SUMMARY))
+    mockFetch.mockResolvedValue({ ok: false, status: 451 })
+    await renderPage()
+    const section = await screen.findByRole('region', { name: 'AnixOps Net (ANX edition)' })
+    expect(within(section).getByText('Client downloads are not available in this region.')).toBeTruthy()
+    expect(within(section).getByText('The client is not offered in mainland China.')).toBeTruthy()
+    expect(within(section).queryAllByRole('link')).toHaveLength(0)
+  })
+
+  it('warns but still lists the files when the reverse proxy marks a mainland request', async () => {
+    mockGetSubscription.mockResolvedValue(ok(SUMMARY))
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: name => (name.toLowerCase() === 'x-anixops-region' ? 'mainland' : null) },
+      json: async () => ({
+        data: {
+          version: '0.3.0-beta.6',
+          sha256sums_url: '/s/sub-token-1/client/0.3.0-beta.6/SHA256SUMS',
+          files: [
+            { name: 'anixops-net-anx-0.3.0-beta.6-windows-x64-portable.zip', platform: 'windows-portable', os: 'windows', size: 30 * 1024 ** 2, url: '/s/sub-token-1/client/0.3.0-beta.6/anixops-net-anx-0.3.0-beta.6-windows-x64-portable.zip' }
+          ]
+        }
+      })
+    })
+    await renderPage()
+    const section = await screen.findByRole('region', { name: 'AnixOps Net (ANX edition)' })
+    expect(within(section).getByRole('note').textContent).toBe('The AnixOps Net client is not offered in mainland China. If you are in mainland China, do not download, install or use it.')
+    expect(within(section).getByRole('link', { name: 'Download Windows Portable' })).toBeTruthy()
+    expect(within(section).queryByText('The client is not offered in mainland China.')).toBeNull()
+  })
+
   it('previews another format from this origin and downloads it with the right extension', async () => {
     mockGetSubscription.mockResolvedValue(ok({ ...SUMMARY, subscribe_domains: ['sub-a.example.com'] }))
     mockFetch.mockResolvedValue({ ok: true, status: 200, text: async () => '[Interface]\nPrivateKey = test' })

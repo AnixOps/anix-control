@@ -4,6 +4,7 @@
 
     <div class="traffic-page__toolbar">
       <UiSegmentedControl v-model="range" :options="rangeOptions" :aria-label="t('portal.traffic.rangeLabel')" data-traffic-range />
+      <UiSegmentedControl v-model="transport" :options="transportOptions" :aria-label="t('portal.destinationStats.transport.label')" data-traffic-transport />
       <p v-if="summary" class="traffic-page__note" role="status" data-traffic-note>
         {{ settings.enabled ? t('portal.traffic.retention', { days: settings.retention_days }) : t('portal.traffic.off') }}
       </p>
@@ -25,7 +26,7 @@
 // 访问统计: the signed-in user's own traffic by destination domain and
 // category (GET /api/v4/user/traffic/destinations), so each user can see
 // what the nodes record about them and for how long. Late answers of an
-// earlier range are ignored.
+// earlier range or transport are ignored.
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getMyTrafficDestinations } from '@/api/user'
 import { useAppI18n } from '@/composables/useAppI18n'
@@ -39,6 +40,7 @@ const RANGES = Object.freeze({ '24h': 24, '7d': 168, '30d': 720 })
 const { t } = useAppI18n()
 
 const range = ref('24h')
+const transport = ref('')
 const summary = ref(null)
 const loading = ref(false)
 const loadError = ref(null)
@@ -47,6 +49,11 @@ let isActive = true
 let requestSeq = 0
 
 const rangeOptions = computed(() => Object.keys(RANGES).map(value => ({ value, label: t(`portal.traffic.range.${value}`) })))
+const transportOptions = computed(() => [
+  { value: '', label: t('portal.destinationStats.transport.all') },
+  { value: 'tcp', label: t('portal.destinationStats.transport.tcp') },
+  { value: 'udp', label: t('portal.destinationStats.transport.udp') }
+])
 const settings = computed(() => readDestinationSummary(summary.value).settings)
 
 async function load() {
@@ -54,7 +61,7 @@ async function load() {
   loading.value = true
   loadError.value = null
   try {
-    const answer = await getMyTrafficDestinations({ hours: RANGES[range.value], limit: 200 })
+    const answer = await getMyTrafficDestinations({ hours: RANGES[range.value], transport: transport.value, limit: 200 })
     if (!isActive || seq !== requestSeq) return
     summary.value = answer
   } catch (err) {
@@ -66,7 +73,7 @@ async function load() {
   }
 }
 
-watch(range, () => { void load() })
+watch([range, transport], () => { void load() })
 
 onMounted(() => { void load() })
 

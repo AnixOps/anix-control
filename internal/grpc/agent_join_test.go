@@ -217,7 +217,7 @@ func TestAgentStreamsPushConfigRefusesAPendingNode(t *testing.T) {
 	_ = session.untilHeartbeatAck()
 	require.NoError(t, database.Get().Model(&model.Node{}).Where("id = ?", env.node.ID).Update("approval", model.NodeApprovalPending).Error)
 	streams := NewAgentStreams(env.manager, NewAgentControlManager())
-	_, sent, err := streams.PushConfig(context.Background(), env.agentNode(), kernelnodeops.ConfigSnapshotOf(row))
+	_, sent, err := streams.PushConfig(context.Background(), env.agentNode(), snapshotOf(t, row))
 	assert.ErrorIs(t, err, agentstreams.ErrPendingApproval)
 	assert.False(t, sent)
 	require.NoError(t, session.stream.CloseSend())

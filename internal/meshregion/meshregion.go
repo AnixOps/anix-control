@@ -38,6 +38,7 @@ import (
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
@@ -58,9 +59,9 @@ const (
 // Network settings Control fixes for every region network.
 const (
 	// Port is the TCP and UDP port the nodes listen on.
-	Port   = 11010
-	cipher = "aes-gcm"
-	policy = "latency"
+	Port          = 11010
+	networkCipher = "aes-gcm"
+	policy        = "latency"
 )
 
 var (
@@ -111,7 +112,10 @@ type Region struct {
 	// Warnings: WarningFewBoundaryNodes when the region is enabled with
 	// fewer than two boundary nodes (R19); WarningSharedAddressSpace when
 	// its range lies in 100.64.0.0/10; WarningResolverAddressHeld while a
-	// device holds its resolver address, which is then not delivered.
+	// device holds its resolver address, which is then not delivered;
+	// WarningSecretUnavailable when the region is enabled and its sealed
+	// network key is missing or does not open, so that the region is not
+	// delivered.
 	Warnings []string `json:"warnings"`
 }
 
@@ -124,6 +128,32 @@ const WarningFewBoundaryNodes = "few_boundary_nodes"
 // (dns.resolver_address) until the device takes another address.
 const WarningResolverAddressHeld = "resolver_address_held"
 
+// WarningMeshConfigHeld: a warning of a member row. The node's mesh
+// configuration is held because a network key it should get cannot be
+// unsealed (ErrConfigHeld): the node keeps the configuration it has until
+// the key opens again. The region's (or the legacy network's) own warning is
+// secret_unavailable.
+const WarningMeshConfigHeld = "mesh_config_held"
+
+// WarningMeshHeld: a warning of a member row. The node's Agent reported the
+// top-level "held": true of its status: it keeps the network state it has
+// because the panel sent the held mesh member ({"hold": true}).
+const WarningMeshHeld = "mesh_held"
+
+// reportedHeld tells whether a node's report has the top-level "held": true.
+func reportedHeld(payload string) bool {
+	var shape struct {
+		Held bool `json:"held"`
+	}
+	return json.Unmarshal([]byte(payload), &shape) == nil && shape.Held
+}
+
+// WarningSecretUnavailable: an enabled region's network key is missing or
+// cannot be unsealed (no usable root key, or a key sealed under another),
+// so the region network is delivered to no node and no device. The legacy
+// networks have the same warning (WarningLegacySecretUnavailable).
+const WarningSecretUnavailable = "secret_unavailable"
+
 // MemberView is a membership with its node and the node's last status.
 type MemberView struct {
 	model.MeshMember
@@ -134,9 +164,36 @@ type MemberView struct {
 	Status           json.RawMessage `json:"status" swaggertype:"object"`
 	StatusObservedAt *time.Time      `json:"status_observed_at"`
 	StatusReceivedAt *time.Time      `json:"status_received_at"`
+	// RegionSuggestion is the move the node's kernel suggests in its last
+	// status (region_probe.suggestion, appendix D.6): null for none.
+	RegionSuggestion *RegionSuggestion `json:"region_suggestion"`
+	// LocalLegacy: the local legacy networks the node's Agent keeps
+	// (legacylocal.go), on the home row only.
+	LocalLegacy []LocalLegacy `json:"local_legacy"`
+	// HeldForLocalLegacy: on the home row, the registered names of local
+	// legacy networks no legacy network of the panel has, while the node's
+	// mesh member is held for them (it has such a registration and its report
+	// does not list mesh_legacy_keep); empty otherwise.
+	HeldForLocalLegacy []string `json:"held_for_local_legacy"`
+	// OnTransitionPort: on the home row, the node's region network listens on
+	// the transition port, because its legacy network comes from the machine (a
+	// held node keeps the member it has, so it is false there).
+	OnTransitionPort bool `json:"on_transition_port"`
+	// TransitionPortConflict: with OnTransitionPort, what else listens on
+	// the transition port at the node (a phrase naming the use); empty when
+	// nothing known does.
+	TransitionPortConflict string `json:"transition_port_conflict,omitempty"`
+	// DeliveredIDs: the ids of the networks the panel delivers to the node
+	// (its enabled regions and the legacy networks it bridges); a reported
+	// id outside them that has the form legacy-local[-N] is a kept local
+	// network.
+	DeliveredIDs []string `json:"delivered_ids"`
 	// ExternalBridge: the node is an external network bridge of its home
 	// region (R36).
 	ExternalBridge bool `json:"external_bridge"`
+	// UnmanagedPeerAddresses lists currently reported peer addresses without
+	// a Control allocation in this membership's region.
+	UnmanagedPeerAddresses []string `json:"unmanaged_peer_addresses,omitempty"`
 	// Warnings: WarningStaticKeyTaken when the node's static key in
 	// this region is a device's or another node's.
 	Warnings []string `json:"warnings"`
@@ -144,7 +201,16 @@ type MemberView struct {
 
 // List answers every region in order with its members.
 func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
-	db = db.WithContext(ctx)
+	var answer []Region
+	err := addressSnapshot(db.WithContext(ctx), func(tx *gorm.DB) error {
+		var err error
+		answer, err = listRegions(tx, tx.NowFunc())
+		return err
+	})
+	return answer, err
+}
+
+func listRegions(db *gorm.DB, now time.Time) ([]Region, error) {
 	var regions []model.MeshRegion
 	if err := db.Order("sort ASC, id ASC").Find(&regions).Error; err != nil {
 		return nil, err
@@ -153,6 +219,11 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err := db.Order("home DESC, address ASC").Find(&members).Error; err != nil {
 		return nil, err
 	}
+	var devices []model.MeshDevice
+	if err := db.Select("region_id", "address").Where("address IS NOT NULL").Find(&devices).Error; err != nil {
+		return nil, err
+	}
+	allocated := regionAllocations(members, devices)
 	var statuses []model.MeshStatus
 	if err := db.Find(&statuses).Error; err != nil {
 		return nil, err
@@ -184,7 +255,27 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 	if err != nil {
 		return nil, err
 	}
+	memberRefs := make([]string, 0, len(infos))
+	for ref := range infos {
+		memberRefs = append(memberRefs, ref)
+	}
+	holds, err := localHolds(db, memberRefs, payloads)
+	if err != nil {
+		return nil, err
+	}
 	resolvers, err := resolverAddresses(db, regions)
+	if err != nil {
+		return nil, err
+	}
+	held, err := heldNodes(db, regions, members)
+	if err != nil {
+		return nil, err
+	}
+	over, err := nodesOverRoutePrefixes(db, regions, members)
+	if err != nil {
+		return nil, err
+	}
+	delivered, err := deliveredIDs(db, members, regions)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +300,10 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		if answer[i].ResolverAddress != "" && resolvers[region.ID] == "" {
 			answer[i].Warnings = append(answer[i].Warnings, WarningResolverAddressHeld)
 		}
+		// Only whether the key opens is asked: nothing of it is kept.
+		if region.Enabled && checkRegionSecret(region) != nil {
+			answer[i].Warnings = append(answer[i].Warnings, WarningSecretUnavailable)
+		}
 		index[region.ID] = i
 	}
 	for _, member := range members {
@@ -220,8 +315,47 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 		if warnings, ok := keyWarnings[member.ID]; ok {
 			view.Warnings = warnings
 		}
+		if (held[member.NodeRef] || over[member.NodeRef]) && !contains(view.Warnings, WarningMeshConfigHeld) {
+			view.Warnings = append(view.Warnings, WarningMeshConfigHeld)
+		}
+		if over[member.NodeRef] {
+			view.Warnings = append(view.Warnings, WarningRoutePrefixesExceeded)
+		}
+		view.LocalLegacy = []LocalLegacy{}
+		view.HeldForLocalLegacy = []string{}
+		if hold := holds[member.NodeRef]; member.Home {
+			view.OnTransitionPort = hold.Machine && !hold.Held
+			if view.OnTransitionPort {
+				if view.TransitionPortConflict, err = transitionPortConflict(db, member.NodeRef); err != nil {
+					return nil, err
+				}
+			}
+			if hold.Held {
+				view.HeldForLocalLegacy = hold.Unmatched
+			}
+		}
+		view.DeliveredIDs = make([]string, 0, len(delivered[member.NodeRef]))
+		for id := range delivered[member.NodeRef] {
+			view.DeliveredIDs = append(view.DeliveredIDs, id)
+		}
+		sort.Strings(view.DeliveredIDs)
 		if status, ok := byNode[member.NodeRef]; ok {
+			if member.Home {
+				var warnings []string
+				view.LocalLegacy, warnings = localLegacy(status.Payload, delivered[member.NodeRef])
+				view.Warnings = append(view.Warnings, warnings...)
+			}
+			if reportedHeld(status.Payload) && !contains(view.Warnings, WarningMeshHeld) {
+				view.Warnings = append(view.Warnings, WarningMeshHeld)
+			}
+			if !held[member.NodeRef] && !over[member.NodeRef] && !holds[member.NodeRef].Held {
+				view.UnmanagedPeerAddresses = unmanagedPeerAddresses(status, answer[i].MeshRegion, allocated[member.RegionID], now)
+				if len(view.UnmanagedPeerAddresses) != 0 {
+					view.Warnings = append(view.Warnings, WarningAddressUnmanaged)
+				}
+			}
 			view.Status = json.RawMessage(status.Payload)
+			view.RegionSuggestion = suggestionOf(status.Payload)
 			view.StatusObservedAt, view.StatusReceivedAt = &status.ObservedAt, &status.ReceivedAt
 		}
 		answer[i].Members = append(answer[i].Members, view)
@@ -244,6 +378,9 @@ func List(ctx context.Context, db *gorm.DB) ([]Region, error) {
 func normalize(input *RegionInput) (netip.Prefix, error) {
 	if !codePattern.MatchString(input.Code) {
 		return netip.Prefix{}, invalid("code: 2 to 16 lowercase letters, digits or dashes, starting with a letter and ending with a letter or digit")
+	}
+	if isReservedLocalCode(input.Code) {
+		return netip.Prefix{}, invalid("code: codes starting with %q are reserved", reservedLocalPrefix)
 	}
 	if n := utf8.RuneCountInString(input.Name); n == 0 || n > 32 {
 		return netip.Prefix{}, invalid("name: 1 to 32 characters")
@@ -295,6 +432,12 @@ func checkRegion(tx *gorm.DB, id uint, input RegionInput, prefix netip.Prefix) e
 	if err := checkBridgeRoutes(tx, "cidr", prefix); err != nil {
 		return err
 	}
+	if err := checkRegionAgainstLegacy(tx, input.Code); err != nil {
+		return err
+	}
+	if err := checkLegacyOverlap(tx, "cidr", prefix); err != nil {
+		return err
+	}
 	return checkFullNodeSubnets(tx, "cidr", prefix)
 }
 
@@ -312,10 +455,25 @@ func CreateRegion(ctx context.Context, db *gorm.DB, input RegionInput, now time.
 		if err := checkRegion(tx, 0, input, prefix); err != nil {
 			return err
 		}
-		row.Secret = rand.Text()
+		// The key is sealed with the row id (the code can change, the id
+		// does not), so the row is inserted first and sealed in the same
+		// transaction: no plaintext key is ever written. Without a usable
+		// root key nothing is created.
+		if !meshsecret.ValidKEK(meshsecret.KEK()) {
+			return errNoKEK()
+		}
+		row.ID, row.SecretSealed = 0, "" // a retried change starts from a clean row
 		if err := tx.Create(&row).Error; err != nil {
 			return err
 		}
+		sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+		if err != nil {
+			return err
+		}
+		if err := updateExisting(tx, &model.MeshRegion{}, row.ID, map[string]any{"secret_sealed": sealedKey}, "region"); err != nil {
+			return err
+		}
+		row.SecretSealed = sealedKey
 		var boundaries []model.MeshMember
 		if err := tx.Where("home = ? AND boundary = ?", true, true).Order("id ASC").Find(&boundaries).Error; err != nil {
 			return err
@@ -325,9 +483,20 @@ func CreateRegion(ctx context.Context, db *gorm.DB, input RegionInput, now time.
 				return err
 			}
 		}
-		return nil
+		// Every boundary node advertises the range of the new region.
+		return checkBoundaryRoutePrefixes(tx)
 	})
 	return row, err
+}
+
+// checkBoundaryRoutePrefixes checks the route prefixes of every boundary node
+// (and so refuses a change of the regions that would put one over the limit).
+func checkBoundaryRoutePrefixes(tx *gorm.DB) error {
+	refs, err := boundaryNodeRefs(tx)
+	if err != nil {
+		return err
+	}
+	return checkRoutePrefixes(tx, refs...)
 }
 
 // UpdateRegion changes a region. Its range changes only while it has no
@@ -350,6 +519,12 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 		if err := checkRegion(tx, id, input, prefix); err != nil {
 			return err
 		}
+		// Disabling delivers no network to its nodes: a legacy item would go too.
+		if row.Enabled && !input.Enabled {
+			if err := checkRegionLegacyNodes(tx, id); err != nil {
+				return err
+			}
+		}
 		// The code names the network and every name in the region.
 		if input.CIDR != row.CIDR || input.Code != row.Code {
 			var count int64
@@ -371,11 +546,36 @@ func UpdateRegion(ctx context.Context, db *gorm.DB, id uint, input RegionInput, 
 				return err
 			}
 		}
-		if row.Secret == "" {
-			row.Secret = rand.Text()
+		if row.SecretSealed == "" {
+			sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+			if err != nil {
+				return err
+			}
+			row.SecretSealed = sealedKey
 		}
+		// The old plaintext column stays empty (0061_mesh_secret_sealing).
+		row.PlainSecret = ""
+		changesAdvertise := input.Enabled && (!row.Enabled || input.CIDR != row.CIDR)
 		row.Code, row.Name, row.CIDR, row.Enabled, row.Sort, row.UpdatedAt = input.Code, input.Name, input.CIDR, input.Enabled, input.Sort, now
-		return saveExisting(tx, &row, "region")
+		if err := saveExisting(tx, &row, "region"); err != nil {
+			return err
+		}
+		// Enabling a region or changing its range changes what every
+		// boundary node advertises. Enabling also counts the host groups and
+		// legacy bridges of the region's own nodes, which were not counted
+		// while it was disabled (they can pile up on a non-boundary node).
+		if changesAdvertise {
+			refs, err := boundaryNodeRefs(tx)
+			if err != nil {
+				return err
+			}
+			var members []string
+			if err := tx.Model(&model.MeshMember{}).Where("region_id = ?", row.ID).Pluck("node_ref", &members).Error; err != nil {
+				return err
+			}
+			return checkRoutePrefixes(tx, append(refs, members...)...)
+		}
+		return nil
 	})
 	return row, err
 }
@@ -390,7 +590,11 @@ func RotateRegionSecret(ctx context.Context, db *gorm.DB, id uint, now time.Time
 		if err := findLockedRegion(tx, id, &row); err != nil {
 			return err
 		}
-		return tx.Model(&row).Updates(map[string]any{"secret": rand.Text(), "updated_at": now}).Error
+		sealedKey, err := sealRegionSecret(row.ID, rand.Text())
+		if err != nil {
+			return err
+		}
+		return tx.Model(&row).Updates(map[string]any{"secret_sealed": sealedKey, "secret": "", "updated_at": now}).Error
 	})
 }
 
@@ -434,6 +638,11 @@ func DeleteRegion(ctx context.Context, db *gorm.DB, id uint) error {
 // AddNode makes regionID the home region of node, with a fixed address
 // from its server segment; a boundary node joins every other region too.
 func AddNode(ctx context.Context, db *gorm.DB, regionID uint, node agentcontrol.AgentNode, boundary bool, now time.Time) (model.MeshMember, error) {
+	return addNode(ctx, db, regionID, node, boundary, model.MeshBasisAdmin, now)
+}
+
+// addNode is AddNode with the basis of the node's region (appendix D.9.1).
+func addNode(ctx context.Context, db *gorm.DB, regionID uint, node agentcontrol.AgentNode, boundary bool, basis string, now time.Time) (model.MeshMember, error) {
 	var row model.MeshMember
 	err := change(ctx, db, func(tx *gorm.DB) error {
 		if boundary {
@@ -455,12 +664,23 @@ func AddNode(ctx context.Context, db *gorm.DB, regionID uint, node agentcontrol.
 		if count > 0 {
 			return conflict("the node is already in a region")
 		}
+		// An administrator's choice replaces waiting for the latencies.
+		if err := tx.Where("node_ref = ?", node.String()).Delete(&model.MeshAutoNode{}).Error; err != nil {
+			return err
+		}
 		var err error
 		if row, err = join(tx, region, node.String(), true, boundary, now); err != nil {
 			return err
 		}
+		if err := setBasis(tx, &row, basis); err != nil {
+			return err
+		}
 		if boundary {
-			return joinOthers(tx, node.String(), regionID, now)
+			if err := joinOthers(tx, node.String(), regionID, now); err != nil {
+				return err
+			}
+			// A boundary node advertises the range of every other region.
+			return checkRoutePrefixes(tx, node.String())
 		}
 		return nil
 	})
@@ -485,8 +705,9 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 			return err
 		}
 		row = home
-		if regionID != 0 && regionID != home.RegionID {
-			if row, err = moveNode(tx, home, regionID, boundary, now); err != nil {
+		moved := regionID != 0 && regionID != home.RegionID
+		if moved {
+			if row, err = moveNode(tx, home, regionID, boundary, model.MeshBasisAdmin, now); err != nil {
 				return err
 			}
 			if err := recordMove(tx, &home.NodeRef, nil, home.RegionID, regionID, home.Address, row.Address, actor, now); err != nil {
@@ -498,9 +719,18 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 			}
 		}
 		if boundary {
-			return joinOthers(tx, home.NodeRef, row.RegionID, now)
+			if err := joinOthers(tx, home.NodeRef, row.RegionID, now); err != nil {
+				return err
+			}
+		} else if err := tx.Where("node_ref = ? AND home = ?", home.NodeRef, false).Delete(&model.MeshMember{}).Error; err != nil {
+			return err
 		}
-		return tx.Where("node_ref = ? AND home = ?", home.NodeRef, false).Delete(&model.MeshMember{}).Error
+		// A boundary node advertises the range of every other region, and a
+		// node that moved counts the host groups of its new region.
+		if boundary || moved {
+			return checkRoutePrefixes(tx, home.NodeRef)
+		}
+		return nil
 	})
 	return row, err
 }
@@ -508,7 +738,7 @@ func UpdateMember(ctx context.Context, db *gorm.DB, memberID, regionID uint, bou
 // moveNode makes regionID the home region of the node of home, with a new
 // fixed address there; the caller rejoins the other regions of a boundary
 // node.
-func moveNode(tx *gorm.DB, home model.MeshMember, regionID uint, boundary bool, now time.Time) (model.MeshMember, error) {
+func moveNode(tx *gorm.DB, home model.MeshMember, regionID uint, boundary bool, basis string, now time.Time) (model.MeshMember, error) {
 	if err := checkGatewayStays(tx, home.NodeRef); err != nil {
 		return model.MeshMember{}, err
 	}
@@ -527,13 +757,31 @@ func moveNode(tx *gorm.DB, home model.MeshMember, regionID uint, boundary bool, 
 	if result.RowsAffected == 0 {
 		return model.MeshMember{}, conflict("the node left the mesh meanwhile")
 	}
-	return join(tx, region, home.NodeRef, true, boundary, now)
+	row, err := join(tx, region, home.NodeRef, true, boundary, now)
+	if err != nil {
+		return row, err
+	}
+	return row, setBasis(tx, &row, basis)
+}
+
+// setBasis records why the home membership row is in its region.
+func setBasis(tx *gorm.DB, row *model.MeshMember, basis string) error {
+	row.RegionBasis = &basis
+	return updateExisting(tx, &model.MeshMember{}, row.ID, map[string]any{"region_basis": basis}, "member")
 }
 
 // RemoveNode takes the node of the home membership memberID out of the
 // mesh.
 func RemoveNode(ctx context.Context, db *gorm.DB, memberID uint) error {
-	return change(ctx, db, func(tx *gorm.DB) error {
+	_, err := RemoveNodeWithPaths(ctx, db, memberID)
+	return err
+}
+
+// RemoveNodeWithPaths is RemoveNode that answers how many custom paths
+// naming the node it deleted, as the transaction deleted them.
+func RemoveNodeWithPaths(ctx context.Context, db *gorm.DB, memberID uint) (int, error) {
+	paths := 0
+	err := change(ctx, db, func(tx *gorm.DB) error {
 		home, err := findHome(tx, memberID)
 		if err != nil {
 			return err
@@ -549,11 +797,14 @@ func RemoveNode(ctx context.Context, db *gorm.DB, memberID uint) error {
 		if err := rejectPendingOf(tx, home.NodeRef, "the node left the mesh", time.Now().UTC()); err != nil {
 			return err
 		}
-		if err := deleteSourcePaths(tx, AllowNode+":"+home.NodeRef); err != nil {
+		deleted, err := deleteMemberPaths(tx, AllowNode+":"+home.NodeRef)
+		if err != nil {
 			return err
 		}
+		paths = deleted
 		return tx.Where("node_ref = ?", home.NodeRef).Delete(&model.MeshMember{}).Error
 	})
+	return paths, err
 }
 
 // findRegion reads a region a change is about to use, after locking its
@@ -716,16 +967,144 @@ func lookupNode(tx *gorm.DB, ref string) (nodeInfo, error) {
 	return nodeInfo{name: rows[0].Name, host: rows[0].Host}, nil
 }
 
+// heldNodes answers the nodes (by node ref) whose mesh configuration NodeMember
+// holds: a member of an enabled region whose network key does not open, or
+// the home member of one whose legacy network key does not. Only whether a
+// key opens is asked.
+func heldNodes(db *gorm.DB, regions []model.MeshRegion, members []model.MeshMember) (map[string]bool, error) {
+	held := map[string]bool{}
+	enabled := map[uint]model.MeshRegion{}
+	for _, region := range regions {
+		if region.Enabled {
+			enabled[region.ID] = region
+		}
+	}
+	var bridges []model.MeshLegacyBridge
+	if err := db.Order("id ASC").Find(&bridges).Error; err != nil {
+		return nil, err
+	}
+	var networks []model.MeshLegacyNetwork
+	if err := db.Find(&networks).Error; err != nil {
+		return nil, err
+	}
+	broken := map[uint]bool{}
+	for _, network := range networks {
+		// A network that is being decommissioned is delivered to nobody, and one
+		// that is done has no key: neither holds a node.
+		broken[network.ID] = network.DecommissionState == "" && checkLegacySecret(network.Code, network.SecretSealed) != nil
+	}
+	bridged := map[string]bool{}
+	for _, bridge := range bridges {
+		bridged[bridge.NodeRef] = bridged[bridge.NodeRef] || broken[bridge.LegacyNetworkID]
+	}
+	delivering, err := deliveredMemberRows(db, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range delivering {
+		bridged[row.NodeRef] = bridged[row.NodeRef] || broken[row.LegacyID]
+	}
+	for _, member := range members {
+		region, ok := enabled[member.RegionID]
+		if !ok {
+			continue
+		}
+		if checkRegionSecret(region) != nil || (member.Home && bridged[member.NodeRef]) {
+			held[member.NodeRef] = true
+		}
+	}
+	return held, nil
+}
+
 // NodeMember is the member "mesh" of node's desired configuration: the
 // networks of its enabled regions (agent-contract.md section 2), nil when
-// it is in none, when the feature is off, or before the tables exist.
+// it is in none, when the feature is off, or before the tables exist. When
+// a network key the node should get (a region's, or the legacy network's of
+// a bridge it is) cannot be unsealed, a node whose report lists mesh_hold
+// (FeatureAgentHold) gets the held member {"hold": true, "region": ...}, with
+// no "networks" at all (the Agent keeps the network state it has, and the
+// other members of its configuration are built and pushed as usual); any
+// other node gets ErrConfigHeld and no member: the whole configuration is
+// held, no item is dropped, and never an empty "networks" (which the Agent
+// reads as "retire every network").
 func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error) {
+	member, err := nodeMember(db, node)
+	if !errors.Is(err, ErrConfigHeld) {
+		return member, err
+	}
+	capable, featuresErr := nodeHonoursHold(db, node.String())
+	if featuresErr != nil {
+		return nil, featuresErr
+	}
+	if !capable {
+		return nil, err
+	}
+	slog.Warn("mesh: only the node's mesh configuration is held, the rest of its configuration is built as usual", "node", node.String())
+	return heldMember(db, node.String())
+}
+
+// nodeHonoursHold tells whether the node's latest report lists the Agent
+// feature mesh_hold: an older Agent ignores the flag and would apply the rest
+// of the snapshot as if the mesh member were empty, so it is never sent one.
+func nodeHonoursHold(db *gorm.DB, nodeRef string) (bool, error) {
+	var rows []model.MeshStatus
+	if err := db.Where("node_ref = ?", nodeRef).Limit(1).Find(&rows).Error; err != nil {
+		return false, err
+	}
+	return len(rows) > 0 && reportedFeatures(rows[0].Payload)[FeatureAgentHold], nil
+}
+
+// heldMember is the member "mesh" of a node whose mesh configuration is held
+// (NodeMember): the flag, and the region object as it is for a delivered
+// network (the home region's code and basis, the directory, the border
+// node's responder). It has no "networks".
+func heldMember(db *gorm.DB, nodeRef string) (map[string]any, error) {
+	var homes []model.MeshMember
+	if err := db.Where("node_ref = ? AND home = ?", nodeRef, true).Order("id ASC").Limit(1).Find(&homes).Error; err != nil {
+		return nil, err
+	}
+	var home *model.MeshRegion
+	var homeMember model.MeshMember
+	if len(homes) > 0 {
+		var regions []model.MeshRegion
+		if err := db.Where("id = ? AND enabled = ?", homes[0].RegionID, true).Limit(1).Find(&regions).Error; err != nil {
+			return nil, err
+		}
+		if len(regions) > 0 {
+			home, homeMember = &regions[0], homes[0]
+		}
+	}
+	directory, err := defaultDirectory(db)
+	if err != nil {
+		return nil, err
+	}
+	var responder map[string]any
+	if home != nil && homeMember.Boundary {
+		if responder, err = responderSection(db); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"hold": true, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
+}
+
+// nodeMember is NodeMember without the held form.
+func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error) {
 	if !features.Enabled(Feature) || !db.Migrator().HasTable(&model.MeshMember{}) {
 		return nil, nil
 	}
 	var own []model.MeshMember
-	if err := db.Where("node_ref = ?", node.String()).Find(&own).Error; err != nil || len(own) == 0 {
+	if err := db.Where("node_ref = ?", node.String()).Find(&own).Error; err != nil {
 		return nil, err
+	}
+	if len(own) == 0 {
+		// A node added without a region has no network until its
+		// latencies place it (autoassign.go); its region object gives it
+		// the directory to measure.
+		wait, err := waiting(db, node.String())
+		if err != nil || !wait {
+			return nil, err
+		}
+		return waitingMember(db)
 	}
 	boundary := false
 	ids := make([]uint, 0, len(own))
@@ -748,6 +1127,17 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		Order("id ASC").Find(&boundaries).Error; err != nil {
 		return nil, err
 	}
+	// The port of the region network at each node that is a peer, and at
+	// this one: the transition port where the node keeps a local legacy
+	// network on the region port (localhold.go).
+	portRefs := []string{node.String()}
+	for _, peer := range boundaries {
+		portRefs = append(portRefs, peer.NodeRef)
+	}
+	ports, err := regionPorts(db, portRefs)
+	if err != nil {
+		return nil, err
+	}
 	peers := map[uint][]map[string]any{}
 	hosts := map[string]string{}
 	for _, peer := range boundaries {
@@ -760,7 +1150,7 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			host, hosts[peer.NodeRef] = info.host, info.host
 		}
 		if host != "" {
-			peers[peer.RegionID] = append(peers[peer.RegionID], map[string]any{"server": host, "port": Port, "transport": "tcp"})
+			peers[peer.RegionID] = append(peers[peer.RegionID], map[string]any{"server": host, "port": ports[peer.NodeRef], "transport": "tcp"})
 		}
 	}
 	dns, err := dnsSection(db)
@@ -771,6 +1161,11 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	status, err := latestStatus(db, node.String())
+	if err != nil {
+		return nil, err
+	}
+	instanceID := statusInstanceID(status.Payload)
 	keys, err := nativeKeys(db, ids)
 	if err != nil {
 		return nil, err
@@ -780,20 +1175,44 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		return nil, err
 	}
 	networks := []map[string]any{}
+	var evidenceNetworks []addressEvidenceNetwork
+	var home *model.MeshRegion
+	var homeMember model.MeshMember
 	for _, region := range regions {
 		member, ok := mine[region.ID]
 		if !ok {
 			continue
 		}
+		// A region whose network key does not open holds the node's whole
+		// mesh configuration (ErrConfigHeld; the list says
+		// secret_unavailable and the node mesh_config_held): the item is
+		// not dropped, because the Agent retires a dropped item for good.
+		// Only the check is made here: the item holds a reference, and the
+		// key is put in when the document is sent (kernelnodeops).
+		if err := checkRegionSecret(region); err != nil {
+			slog.Warn("mesh: the node's mesh configuration is held, a region network key cannot be unsealed", "region", region.Code, "node", node.String(), "error", err)
+			return nil, fmt.Errorf("%w: region %q of %s", ErrConfigHeld, region.Code, node.String())
+		}
 		prefix, err := netip.ParsePrefix(region.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
 		}
-		advertise := []string{}
-		if boundary {
-			for _, other := range regions {
-				if other.ID != region.ID {
-					advertise = append(advertise, other.CIDR)
+		advertise := boundaryAdvertise(regions, region, boundary)
+		budgetedAdvertisements := len(advertise)
+		// Deliver the legacy network memberships after the home region.
+		// Their migration routes belong to the separate forwarding plan.
+		var legacyItemList []map[string]any
+		if member.Home {
+			deliveries, err := legacyDeliveries(db, node.String())
+			if err != nil {
+				return nil, err
+			}
+			if len(deliveries) > 0 {
+				// Reserve the cross-network forwarding budget even when the
+				// snapshot only carries ordinary advertisements.
+				budgetedAdvertisements = len(mergeAdvertise(advertise, legacyHomeAdvertise(deliveries)))
+				if legacyItemList, err = legacyItems(db, deliveries); err != nil {
+					return nil, err
 				}
 			}
 		}
@@ -805,17 +1224,42 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if groups == nil {
 			groups = []map[string]any{}
 		}
+		// The kernel refuses a network with more than maxRoutePrefixes
+		// prefixes, and so the whole configuration: it is held, never cut.
+		// The external bridge routes of the home network count too.
+		var bridge map[string]any
+		bridged := 0
+		if member.Home {
+			if bridge, err = bridgeSection(db, node.String(), region.ID); err != nil {
+				return nil, err
+			}
+			if routes, ok := bridge["routes"].([]string); ok {
+				bridged = len(routes)
+			}
+		}
+		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(budgetedAdvertisements, bridged, groupsOfInstance(groups, instanceID))); err != nil {
+			return nil, err
+		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
-			"secret": region.Secret, "secure_mode": true, "cipher": cipher,
+			"secret": regionSecretReference(region), "secure_mode": true, "cipher": networkCipher,
 			"address": fmt.Sprintf("%s/%d", member.Address, prefix.Bits()), "role": "full",
-			"listen":      []map[string]any{{"transport": "tcp", "port": Port}, {"transport": "udp", "port": Port}},
+			"listen":      []map[string]any{{"transport": "tcp", "port": ports[node.String()]}, {"transport": "udp", "port": ports[node.String()]}},
 			"peers":       regionPeers,
 			"subnets":     map[string]any{"accept": []string{}, "advertise": advertise},
 			"routing":     map[string]any{"policy": policy, "paths": []any{}},
 			"dns":         regionDNS(dns, resolvers[region.ID]),
 			"host_groups": groups,
 		}
+		// The region's display information goes to every Agent node: an
+		// Agent passes it to its kernel only when the kernel lists
+		// mesh_region_info, and an older Agent leaves it out (it copies the
+		// known fields of a network only).
+		info, err := regionInfo(db, region, prefix)
+		if err != nil {
+			return nil, err
+		}
+		network["region_info"] = info
 		// Custom paths belong to the node's home region (paths.go).
 		if member.Home {
 			paths, err := deliveredPaths(db, AllowNode+":"+node.String(), region.ID)
@@ -827,25 +1271,83 @@ func NodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		// An external network bridge bridges in its home region only
 		// (spec section 15.12).
 		if member.Home {
-			bridge, err := bridgeSection(db, node.String(), region.ID)
-			if err != nil {
-				return nil, err
-			}
 			if bridge != nil {
 				network["external_bridge"] = bridge
 			}
+			// The region request of the node, on its home network only
+			// (appendix D.7); the Agent leaves it out of a kernel
+			// without mesh_region_request_state.
+			request, err := regionRequestValue(db, node.String(), 0)
+			if err != nil {
+				return nil, err
+			}
+			network["region_request"] = request
+			region := region
+			home, homeMember = &region, member
 		}
 		networks = append(networks, network)
+		networks = append(networks, legacyItemList...)
+		evidenceNetworks = append(evidenceNetworks, addressEvidenceNetwork{region: region, address: member.Address, config: network})
 	}
 	if len(networks) == 0 {
 		return nil, nil
 	}
-	return map[string]any{"networks": networks}, nil
+	if reportsAddressAllocations(status.Payload) {
+		if err := addAddressAllocations(db, node.String(), 0, evidenceNetworks, db.NowFunc()); err != nil {
+			slog.Debug("mesh: address evidence could not be prepared", "node", node.String(), "error", err)
+		}
+	}
+	// The region object (appendix D.9.1), which the Agent leaves out of a
+	// kernel without mesh_region_probe: the node's home region while its
+	// network is delivered, the directory and, for a border node, the
+	// probe responder.
+	directory, err := defaultDirectory(db)
+	if err != nil {
+		return nil, err
+	}
+	var responder map[string]any
+	if home != nil && homeMember.Boundary {
+		if responder, err = responderSection(db); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"networks": networks, "region": regionObject(directory, home, basisValue(homeMember.RegionBasis), responder)}, nil
+}
+
+// memberlessPayload keeps of a report of a node that has no mesh member only
+// "platform" and "features" (at most MaxFeatures names), with no networks:
+// the report is not a member's status and nothing else of it is stored.
+func memberlessPayload(payload []byte) ([]byte, error) {
+	var shape struct {
+		Platform string   `json:"platform"`
+		Features []string `json:"features"`
+	}
+	if err := json.Unmarshal(payload, &shape); err != nil {
+		return nil, invalid("payload: a JSON object with a networks array")
+	}
+	kept := map[string]any{"networks": []any{}}
+	if platform := strings.TrimSpace(shape.Platform); platform != "" && len(platform) <= 32 {
+		kept["platform"] = platform
+	}
+	if len(shape.Features) > 0 {
+		names := make([]string, 0, len(shape.Features))
+		for i, name := range shape.Features {
+			if i == MaxFeatures {
+				break
+			}
+			names = append(names, name)
+		}
+		kept["features"] = names
+	}
+	return json.Marshal(kept)
 }
 
 // RecordStatus keeps payload, a "mesh.status" report of node, as the
 // node's latest status. payload must be a JSON object with a "networks"
 // array; its "instance_id", when valid, names the node in the host groups.
+// A node that is in no region and not waiting for one is taken only with an
+// empty array, and only its "platform" and "features" are kept
+// (memberlessPayload): no member view, region row or error comes of it.
 func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, payload []byte, observedAt, receivedAt time.Time) error {
 	var shape struct {
 		Networks []json.RawMessage `json:"networks"`
@@ -858,8 +1360,24 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	if err := db.Model(&model.MeshMember{}).Where("node_ref = ?", node.String()).Count(&members).Error; err != nil {
 		return err
 	}
+	// memberless: a report of a node that is in no region and is not waiting
+	// for one, with no networks. It carries only platform and features.
+	memberless := false
 	if members == 0 {
-		return ErrNotMember
+		// A node waiting for its region reports the latencies it measured.
+		wait, err := waiting(db, node.String())
+		if err != nil {
+			return err
+		}
+		if !wait {
+			if len(shape.Networks) > 0 {
+				return ErrNotMember
+			}
+			memberless = true
+			if payload, err = memberlessPayload(payload); err != nil {
+				return err
+			}
+		}
 	}
 	before, err := instanceIDs(db, []string{node.String()})
 	if err != nil {
@@ -873,6 +1391,7 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	// that, an earlier observedAt is the node's clock set back, and the
 	// report is taken.
 	dropped := false
+	previousPayload := ""
 	err = db.Transaction(func(tx *gorm.DB) error {
 		var previous []model.MeshStatus
 		if err := forUpdate(tx).Where("node_ref = ?", node.String()).Limit(1).Find(&previous).Error; err != nil {
@@ -881,6 +1400,7 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 		var last *model.MeshStatus
 		if len(previous) > 0 {
 			last = &previous[0]
+			previousPayload = last.Payload
 			if observedAt.Before(last.ObservedAt) && receivedAt.Sub(last.ReceivedAt) < reorderWindow {
 				droppedReports.Add(1)
 				slog.Warn("mesh: dropped a status report observed before the stored one", "node", node.String(),
@@ -896,6 +1416,9 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 		}).Create(&row).Error; err != nil {
 			return err
 		}
+		if members == 0 {
+			return nil
+		}
 		if err := touchDevices(tx, payload, observedAt); err != nil {
 			return err
 		}
@@ -905,6 +1428,28 @@ func RecordStatus(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode,
 	})
 	if err != nil || dropped {
 		return err
+	}
+	if err := localReportChanged(ctx, db, node, members > 0, previousPayload, string(payload)); err != nil {
+		return err
+	}
+	// A member that is migrating out leaves the delivery set, or is migrated,
+	// by what this report lists (legacymember.go).
+	if err := settleLegacyMembers(ctx, db, node.String(), string(payload), receivedAt); err != nil {
+		return err
+	}
+	// The membership record, the nodes a decommissioning waits for and the
+	// decommission readiness (legacyprogress.go, legacydecommission.go). They are
+	// bookkeeping: a failure is logged and never fails the report.
+	if err := recordLegacySeen(ctx, db, node.String(), string(payload), receivedAt); err != nil {
+		slog.Warn("mesh: the membership record of a legacy network was not written", "node", node.String(), "error", err)
+	}
+	settleAfterReport(ctx, db, node.String(), receivedAt)
+	evaluateAfterReport(db, node.String(), receivedAt)
+	if memberless {
+		return nil
+	}
+	if members == 0 {
+		return placeAutoNode(ctx, db, node, payload, receivedAt)
 	}
 	// A new or changed static key of the node changes its regions'
 	// native_keys.

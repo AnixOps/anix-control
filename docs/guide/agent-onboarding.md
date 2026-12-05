@@ -255,6 +255,36 @@ its SHA-256, and from the mirror through the relay otherwise; checksum and
 signature are checked as always, and a zip from a cache is installed only
 with its signature (from the mirror, or from Control through the relay),
 which needs OpenSSL 3 on the host.
+
+Control's backend CI tests this installer path against a loopback HTTPS
+relay cache. After the package origin becomes unavailable, it checks that
+the installer unpacks the cached package with a valid release signature and
+rejects a signature from a different key before unpacking.
+
+The Cross-Repo E2E job warms an `anix-relay` cache from Control's HTTPS
+download route and then makes the direct package request return HTTP 503.
+The job starts a campaign through Control's admin API. The Agent keeps its
+enrolled client certificate when it connects through the relay with its
+direct gRPC target closed, then stages the pinned checkout's signed
+successor from the warm cache. The scenario
+checks that Control records the operation's handoff on that mTLS session,
+that the request and ZIP on disk match the campaign, and that the relay
+serves the digest without retrying Control. In the runner's user systemd
+manager, the installer-generated path unit triggers the updater. The
+updater verifies the staged release again, installs the successor and
+restarts the service. The scenario requires a fresh mTLS session at the
+target version with the same client certificate and a successful Control
+campaign. Separate checks on copies of the handoff cover signature refusal
+by the regular updater and restoration after an injected restart failure.
+
+The separate Cross-Repo Agent Root Sandbox job runs the installer-rendered
+services with the system systemd manager in a loopback-only namespace.
+The Agent service must be able to write its state and must be denied write
+access to the installed executable. The root updater consumes that Agent's
+handoff. The scenario checks that the installed executable is root-owned,
+matches the successor's SHA-256, and reports a fresh target-version mTLS
+session that completes the Control campaign.
+
 Control rate limits the install routes for addresses in
 `grpc.relay_sources` with a budget of their own (50 requests a second,
 burst 200), as every install of the region arrives from the relay.

@@ -18,19 +18,24 @@ import (
 // A ConfigStatus is judged against the desired configuration: only the
 // desired revision with its hash is applied or failed.
 func TestConfigVerdict(t *testing.T) {
-	desired := model.KernelNodeDesiredConfig{Revision: 4, ConfigHash: "abc"}
+	// A document without a reference: the wire hash is the stored one.
+	desired := model.KernelNodeDesiredConfig{Revision: 4, ConfigJSON: `{"a":1}`, ConfigHash: documentHash(`{"a":1}`)}
+	wire, err := WireHash(desired)
+	require.NoError(t, err)
+	require.Equal(t, desired.ConfigHash, wire, "no reference, no difference")
+	abc := wire
 	for _, test := range []struct {
 		name   string
 		found  bool
 		status *agentv1pb.ConfigStatus
 		want   string
 	}{
-		{"applied", true, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: "abc", Applied: true}, model.ConfigVerdictApplied},
-		{"failed", true, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: "abc", Error: "boom"}, model.ConfigVerdictFailed},
-		{"stale", true, &agentv1pb.ConfigStatus{ConfigRevision: 3, ConfigHash: "abc", Applied: true}, model.ConfigVerdictStale},
+		{"applied", true, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: abc, Applied: true}, model.ConfigVerdictApplied},
+		{"failed", true, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: abc, Error: "boom"}, model.ConfigVerdictFailed},
+		{"stale", true, &agentv1pb.ConfigStatus{ConfigRevision: 3, ConfigHash: abc, Applied: true}, model.ConfigVerdictStale},
 		{"other hash", true, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: "abd", Applied: true}, model.ConfigVerdictMismatch},
-		{"future revision", true, &agentv1pb.ConfigStatus{ConfigRevision: 5, ConfigHash: "abc", Applied: true}, model.ConfigVerdictMismatch},
-		{"no desired configuration", false, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: "abc", Applied: true}, model.ConfigVerdictMismatch},
+		{"future revision", true, &agentv1pb.ConfigStatus{ConfigRevision: 5, ConfigHash: abc, Applied: true}, model.ConfigVerdictMismatch},
+		{"no desired configuration", false, &agentv1pb.ConfigStatus{ConfigRevision: 4, ConfigHash: abc, Applied: true}, model.ConfigVerdictMismatch},
 	} {
 		assert.Equal(t, test.want, ConfigVerdict(desired, test.found, test.status), test.name)
 	}
@@ -113,7 +118,15 @@ func TestRecordConfigStatus(t *testing.T) {
 		assert.Equal(t, agentcontrol.ConfigErrorCodeApplyFailed, status.ReportedErrorCode)
 		assert.False(t, status.ReportedApplied)
 		assert.Equal(t, row.Revision, status.AppliedRevision, "a failure keeps the applied revision")
-		assert.Equal(t, row.ConfigHash, status.AppliedHash)
+		wantApplied, err := StoredHash(row.ConfigHash)
+		require.NoError(t, err)
+		assert.Equal(t, wantApplied, status.AppliedHash, "the hash is stored as its MAC")
+		assert.True(t, strings.HasPrefix(status.AppliedHash, "h1:"))
+		assert.NotContains(t, status.AppliedHash, row.ConfigHash)
+		assert.Equal(t, wantApplied, status.ReportedHash)
+		assert.True(t, StoredHashMatches(row, status.AppliedHash))
+		assert.False(t, StoredHashMatches(row, row.ConfigHash), "the hash as reported is not a stored hash")
+		assert.False(t, StoredHashMatches(row, ""))
 
 		var count int64
 		require.NoError(t, db.Model(&model.KernelNodeConfigStatus{}).Count(&count).Error)

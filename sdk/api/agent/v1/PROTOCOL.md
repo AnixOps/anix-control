@@ -170,6 +170,11 @@ stream equivalent.
     Control serves the session `config.v1`;
   - `mesh.v1` (see "Intranet mesh"): proxy and forward nodes, while
     Control runs the gated feature `mesh`;
+  - `mesh_legacy_forwarding_v1` at version `v1`: offered on an authenticated
+    stream when the Agent offers it for its selected local kernel and both
+    sides negotiate `config.v1`, `mesh.v1`, and `package-reports.v1`. The offer
+    applies only to that stream. Publication of migration forwarding plans
+    remains disabled.
   - `maintenance.v1` (see "Maintenance events"): proxy nodes, whose node log
     stores the events;
   - `alive.v1` (see "Alive list"): proxy nodes, whose users have device

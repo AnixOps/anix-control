@@ -61,10 +61,11 @@ func networkForward(route *forwardv1.Route) (networkmodel.Forward, bool) {
 	}
 	listen := networkmodel.Endpoint{Address: address, Port: route.GetListen().GetPort()}
 	forward := networkmodel.Forward{
-		ID:        route.GetId(),
-		Protocols: NetworkProtocols(route.GetListen().GetProtocol()),
-		Policy:    NetworkPolicy(route),
-		Paused:    route.GetPaused(),
+		ID:           route.GetId(),
+		Protocols:    NetworkProtocols(route.GetListen().GetProtocol()),
+		Policy:       NetworkPolicy(route),
+		Paused:       route.GetPaused(),
+		AllowPrivate: route.GetPolicy().GetTargetPolicy() == forwardv1.TargetPolicy_TARGET_POLICY_ALLOW_PRIVATE,
 	}
 	for _, target := range route.GetTargets() {
 		forward.Targets = append(forward.Targets, &networkv1.ForwardTarget{

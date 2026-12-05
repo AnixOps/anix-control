@@ -68,10 +68,9 @@ duplicate it here); the docs landing page is `docs/README.md`.
   `master` or `production`. The only other long-lived branches are the
   maintenance branches `release/vX.Y`, cut with the owner's approval and
   changed through PRs like `main` (`docs/RELEASING.md`).
-- The `main` ruleset (`.github/BRANCH_PROTECTION.md`) requires a PR with
-  0 approvals and these checks: Go Quality Gates, Go Lint Gate, Backend Tests,
-  Frontend Build, Documentation Sync Check, Release Workflow Policy Check,
-  Frontend Visual Regression. No
+- The `main` ruleset (`.github/BRANCH_PROTECTION.md`) requires a PR, merged
+  through the merge queue, with 0 approvals and one check: "CI summary", the
+  job that fails when any other gating job failed or was cancelled. No
   force pushes or deletions; administrators may bypass only by merging a PR.
   The intended `release/**` ruleset has the same rules.
 - CI has two lanes (`config/scripts/classify_changes.py`, job "Classify
@@ -88,16 +87,19 @@ duplicate it here); the docs landing page is `docs/README.md`.
     shards, Frontend E2E (n/3) (Frontend Checks and its live Control gate
     still run; Frontend Build requires them all).
   - **Full lane.** Every job, including benchmarks.
-    It runs on `main` and `release/**` pushes, tags, the nightly
-    schedule, manual runs, PRs labelled `ci:full`, and PRs that change the Go
-    dependencies or the classifier.
+    It runs in the merge queue (`merge_group`, once per batch), on
+    `release/**` pushes, tags, the nightly schedule (on `main`), manual runs,
+    PRs labelled `ci:full`, and PRs that change the Go dependencies or the
+    classifier. A push to `main` does not run CI again: the queue already
+    tested that commit. Merge with "Merge when ready" or auto-merge; both
+    enqueue the PR.
   - **Workflow changes.** A PR that changes `ci.yml` runs the full lane,
     unless the change stays inside the bodies of jobs gated on one class
     (`if: ${{ needs.changes.outputs.<class> == 'true' }}`) or of always-run
     jobs, with their `if:`, `needs:` and `outputs:` unchanged. Then it runs
     those classes plus the classes of the jobs that need the changed ones.
     Changes to the header, to Classify Changes or the tag gate, adding or
-    removing a job, and edits to release, edge or schedule-only jobs still
+    removing a job, and edits to CI summary, release or schedule-only jobs still
     run the full lane.
   - **Job graph.**
     - "Go Quality Gates" runs the static gates: protobuf and `go mod tidy`
@@ -132,8 +134,9 @@ duplicate it here); the docs landing page is `docs/README.md`.
       "Docker Build Smoke" and "Kubernetes Smoke" load its archives and
       start without waiting for the Go jobs.
     - "E2E Tests" starts at once as well.
-    - The edge image publish still waits for the Go quality and security
-      gates, Backend Tests, the frontend and the Docker smoke.
+    - The edge image publish is its own workflow (`edge-image.yml`) on pushes
+      to `main`; it waits for nothing because the merge queue tested the
+      commit.
   - **Race detector** ("Go Race Detector (1/3)" to "(3/3)", `go test
     -race`). It runs only in the nightly schedule and manual runs, and no
     release job waits for it. Check the latest nightly run before tagging.

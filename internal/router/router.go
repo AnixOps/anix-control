@@ -583,6 +583,7 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		// a network call (any administrator).
 		v4.GET("/kernel/agents/install-readiness", agentInstall.Readiness)
 		v4.POST("/kernel/agents/rotate-credentials", agents.RotateCredentials)
+		v4.PUT("/kernel/agents/certificate-lifetime", agents.SetCertificateLifetime)
 		v4.GET("/kernel/agents/transports", handler.NewAgentTransportsHandler().List)
 		// Node groups (5.0 node onboarding): a group's join token makes any
 		// machine that runs its install command a node of the group. The
@@ -710,6 +711,9 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		v4.DELETE("/kernel/mesh/regions/:id", mesh.DeleteRegion)
 		v4.POST("/kernel/mesh/regions/:id/rotate-secret", mesh.RotateRegionSecret)
 		v4.POST("/kernel/mesh/regions/:id/members", mesh.AddMember)
+		v4.POST("/kernel/mesh/auto-members", mesh.AddAutoMember)
+		v4.GET("/kernel/mesh/auto-members", mesh.ListAutoMembers)
+		v4.DELETE("/kernel/mesh/auto-members/:auto_id", mesh.RemoveAutoMember)
 		v4.PUT("/kernel/mesh/members/:member_id", mesh.UpdateMember)
 		v4.DELETE("/kernel/mesh/members/:member_id", mesh.RemoveMember)
 		v4.GET("/kernel/mesh/summary", mesh.MeshSummary)
@@ -735,6 +739,24 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		v4.POST("/kernel/mesh/bridges", mesh.CreateMeshBridge)
 		v4.PUT("/kernel/mesh/bridges/:bridge_id", mesh.UpdateMeshBridge)
 		v4.DELETE("/kernel/mesh/bridges/:bridge_id", mesh.DeleteMeshBridge)
+		v4.GET("/kernel/mesh/legacy-networks", mesh.ListMeshLegacyNetworks)
+		v4.POST("/kernel/mesh/legacy-networks", mesh.CreateMeshLegacyNetwork)
+		v4.PUT("/kernel/mesh/legacy-networks/:legacy_id", mesh.UpdateMeshLegacyNetwork)
+		v4.DELETE("/kernel/mesh/legacy-networks/:legacy_id", mesh.DeleteMeshLegacyNetwork)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/bridges", mesh.AddMeshLegacyBridge)
+		v4.DELETE("/kernel/mesh/legacy-networks/:legacy_id/bridges/:bridge_id", mesh.RemoveMeshLegacyBridge)
+		v4.GET("/kernel/mesh/legacy-networks/:legacy_id/members", mesh.ListMeshLegacyMembers)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/members", mesh.AddMeshLegacyMembers)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/members/migrate-out", mesh.MigrateOutMeshLegacyMembers)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/members/cancel-replace", mesh.CancelReplaceMeshLegacyMembers)
+		v4.GET("/kernel/mesh/legacy-networks/:legacy_id/progress", mesh.GetMeshLegacyProgress)
+		v4.GET("/kernel/mesh/legacy-networks/:legacy_id/decommission", mesh.GetMeshLegacyDecommission)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission", mesh.DecommissionMeshLegacyNetwork)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission/cancel", mesh.CancelMeshLegacyDecommission)
+		v4.POST("/kernel/mesh/legacy-networks/:legacy_id/decommission/drop-nodes", mesh.DropMeshLegacyDecommissionNodes)
+		v4.GET("/kernel/mesh/nodes/:node_ref/local-legacy", mesh.ListMeshLocalLegacy)
+		v4.POST("/kernel/mesh/nodes/:node_ref/local-legacy", mesh.AddMeshLocalLegacy)
+		v4.DELETE("/kernel/mesh/nodes/:node_ref/local-legacy/:local_legacy_id", mesh.RemoveMeshLocalLegacy)
 		v4.GET("/kernel/mesh/paths", mesh.ListMeshPaths)
 		v4.POST("/kernel/mesh/paths", mesh.CreateMeshPath)
 		v4.PUT("/kernel/mesh/paths/:path_id", mesh.UpdateMeshPath)
@@ -804,7 +826,7 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 	// Mesh devices without an Agent (internal/meshregion/enroll.go): enroll
 	// with a one-time credential, then read the networks, report the status,
 	// ask for another region and ask to advertise subnets with the device
-	// token. Rate limited like
+	// token; the region directory is read with a credential or the token. Rate limited like
 	// the other public routes; 404 while the gated feature "mesh" is off.
 	meshDevices := handler.NewMeshHandler()
 	meshDevice := r.Group("/api/v5/mesh/device")
@@ -812,8 +834,11 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 	{
 		meshDevice.POST("/enroll", meshDevices.EnrollMeshDevice)
 		meshDevice.GET("/config", meshDevices.MeshDeviceConfig)
+		meshDevice.GET("/directory", meshDevices.MeshDeviceDirectory)
 		meshDevice.POST("/report", meshDevices.MeshDeviceReport)
+		meshDevice.POST("/address-reassignment", meshDevices.MeshDeviceAddressReassignment)
 		meshDevice.POST("/region-change", meshDevices.MeshDeviceChange)
+		meshDevice.DELETE("/region-change", meshDevices.MeshDeviceWithdrawChange)
 		meshDevice.POST("/subnet-request", meshDevices.MeshDeviceSubnetRequest)
 	}
 

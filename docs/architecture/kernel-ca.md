@@ -53,8 +53,28 @@ listener (`grpc.*`, port 50051).
 - **Issuer and lifetime.** The kernel CA, with its `current`/`next`
   rotation. Agent certificates last 7 days (decision D9) and are renewed at
   two thirds of the lifetime with `AgentEnrollment.Renew`, authenticated by
-  the current certificate. Retired CAs stay trusted for agent certificates
-  until the last one they signed has expired.
+  the current certificate. An administrator can give a node a longer
+  lifetime, 7 to 90 days (`v5_node.agent_cert_lifetime_days`,
+  `v5_forward_node.agent_cert_lifetime_days`; 0 is the default), for machines
+  expected to be offline for long periods:
+  `PUT /api/v4/kernel/agents/certificate-lifetime` with `{"node":
+  "proxy-<id>", "days": 30}`, audited as `agent_certificate_lifetime_set`,
+  and the 凭据 tab of the node page. It applies to the certificates issued
+  from then on, at enrollment and renewal alike (`agentpki.issue`); the
+  certificate a node holds keeps its end, and every Agent version renews at
+  two thirds of whatever lifetime its certificate has. Forward link
+  certificates keep their own lifetime. A longer lifetime leans on
+  revocation (`RevokeNode`) for an Agent that is lost. A node that was offline past its certificate's
+  end renews with the expired certificate for 90 days after it
+  (`agentpki.ExpiredRenewalGrace`) when it is not revoked and the node is
+  enabled; an expired certificate authenticates nothing else. Retired CAs
+  stay trusted for agent certificates until the last one they signed is past
+  that grace, sized by the longest lifetime a node may have
+  (`agentpki.MaxCertificateLifetime`, 90 days) and not the default, and
+  certificate records are pruned only after it (by their own `not_after`). Behind an
+  nginx edge (`ssl_verify_client optional_no_ca`) nginx itself refuses an
+  expired client certificate, so there such a node needs a new enrollment
+  token as before.
 - **Forward link CA (H28).** The same `module_runtime.ca_kek` also seals
   a second, separate root: the forward link CA
   (`v4_kernel_forward_link_ca`, `internal/agentpki/link.go`), created at

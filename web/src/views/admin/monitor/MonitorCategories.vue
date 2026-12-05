@@ -147,7 +147,7 @@ import { useToast } from '@/ui/composables/useToast'
 import QosSettingsCard from './QosSettingsCard.vue'
 import { errorText } from './trafficData'
 
-const RULE_CATEGORIES = ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download', 'web']
+const RULE_CATEGORIES = ['video', 'music', 'messaging', 'social', 'gaming', 'ai', 'download', 'update', 'cloud_storage', 'developer', 'office', 'shopping', 'ads', 'network', 'web']
 
 const { t, te } = useAppI18n()
 const toast = useToast()

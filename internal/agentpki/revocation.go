@@ -205,12 +205,13 @@ func (c *revocationCache) put(serial string, node agentcontrol.AgentNode, revoke
 	c.entries[revocationKey{serial: serial, node: node}] = revocationEntry{revoked: revoked, checkedAt: now, epoch: epoch}
 }
 
-// Prune deletes the records of certificates (Agent and, with the link CA,
-// forward link certificates) that expired before cutoff and of enrollment
-// credentials that expired unused before it.
+// Prune deletes the records of Agent certificates that expired
+// ExpiredRenewalGrace before cutoff (until then they may renew), of forward
+// link certificates (with the link CA) that expired before cutoff and of
+// enrollment credentials that expired unused before it.
 func (s *Service) Prune(ctx context.Context, cutoff time.Time) error {
 	db := s.db.WithContext(ctx)
-	if err := db.Where("not_after < ?", cutoff).Delete(&model.AgentCertificate{}).Error; err != nil {
+	if err := db.Where("not_after < ?", cutoff.Add(-ExpiredRenewalGrace)).Delete(&model.AgentCertificate{}).Error; err != nil {
 		return err
 	}
 	if s.link != nil {

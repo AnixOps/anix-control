@@ -96,7 +96,7 @@ func (h *EgressRoutesHandler) nodeState(ctx context.Context, states map[uint]egr
 		return state
 	}
 	switch {
-	case status.AppliedRevision == stored.Revision && status.AppliedHash == stored.ConfigHash:
+	case status.AppliedRevision == stored.Revision && kernelnodeops.StoredHashMatches(stored, status.AppliedHash):
 		state.State = egressNodeApplied
 	case status.Verdict == model.ConfigVerdictFailed && status.ReportedRevision == stored.Revision:
 		state = egressNodeState{State: egressNodeFailed, Error: status.ReportedError}

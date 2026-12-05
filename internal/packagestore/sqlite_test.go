@@ -275,7 +275,7 @@ func TestForwardNodeViewKeepsItsPublishedColumns(t *testing.T) {
 	var tableColumns, viewColumns []string
 	require.NoError(t, db.Raw("SELECT name FROM pragma_table_info('v5_forward_node') ORDER BY cid").Scan(&tableColumns).Error)
 	require.NoError(t, db.Raw("SELECT name FROM pragma_table_info('kapi_forward_node_v1') ORDER BY cid").Scan(&viewColumns).Error)
-	later := map[string]bool{"node_group_id": true, "machine_fingerprint": true, "approval": true, "last_public_address": true}
+	later := map[string]bool{"node_group_id": true, "machine_fingerprint": true, "approval": true, "last_public_address": true, "agent_cert_lifetime_days": true}
 	var published []string
 	for _, column := range tableColumns {
 		if !later[column] {

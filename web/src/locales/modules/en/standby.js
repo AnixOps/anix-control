@@ -10,6 +10,7 @@ export default {
       prepare: 'Prepare channels…',
       allReality: 'All to tier 1',
       allXhttp: 'All to tier 2',
+      bulkSwitch: 'Switch all channels',
       allOff: 'All back',
       loadFailed: 'Could not load the cross-border links',
       emptyTitle: 'No cross-border links',

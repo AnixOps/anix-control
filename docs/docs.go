@@ -1079,7 +1079,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "访问统计判定流量类型的规则: categories 为类型 (video、music、messaging、social、gaming、ai、download、web、unknown); builtin 为内置规则 (按类型的 domains、networks、protocols); rules 为管理员规则 (kind 为 domain、network 或 protocol), 优先于远程规则源与内置规则, 指向 web 可把域名移出内置类型; sources 为远程规则源 (按 refresh_hours 定时拉取, entry_count 为最近一次成功拉取的条目数, fetch_error 为最近一次失败原因)。",
+                "description": "访问统计判定流量类型的规则: categories 为类型 (video、music、messaging、social、gaming、ai、download、update、cloud_storage、developer、office、shopping、ads、network、web、unknown); builtin 为内置规则 (按类型的 domains、networks、protocols); rules 为管理员规则 (kind 为 domain、network 或 protocol), 优先于远程规则源与内置规则, 指向 web 可把域名移出内置类型; sources 为远程规则源 (按 refresh_hours 定时拉取, entry_count 为最近一次成功拉取的条目数, fetch_error 为最近一次失败原因)。",
                 "produces": [
                     "application/json"
                 ],
@@ -1434,7 +1434,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "最近 hours 小时 (默认 24, 最多 4320) 各目标域名与流量类型 (视频、音乐、通讯、社交、游戏、AI、下载、网站、未知) 的上下行字节与连接数, 来自节点 Agent 的 destinations.v1 上报, 按 UTC 小时汇总。user_id、node_id 为 0 或省略时统计全部用户或节点。domains 按字节从大到小, 最多 limit 个 (默认 50, 最多 500), domain_count 为总数; 空域名是超出 Agent 每窗口上限的其余流量。类型按当前规则判定。settings 为统计开关与保留天数。字节为原始字节, 不乘节点倍率。",
+                "description": "最近 hours 小时 (默认 24, 最多 4320) 各目标域名与流量类型 (视频、音乐、通讯、社交、游戏、AI、下载、系统与软件更新、云存储、开发、办公、购物与支付、广告与统计、网络服务、网站、未知) 的上下行字节与连接数, 来自节点 Agent 的 destinations.v1 上报, 按 UTC 小时汇总。user_id、node_id 为 0 或省略时统计全部用户或节点。domains 按字节从大到小, 最多 limit 个 (默认 50, 最多 500), domain_count 为总数; 空域名是超出 Agent 每窗口上限的其余流量。类型按当前规则判定。transport 为 tcp 或 udp 时只统计该传输协议 (内核上报的 quic、udp 流量为 UDP, 其余为 TCP); 响应的 transports 按 TCP、UDP 给出本次查询全部流量的拆分 (不受 transport 过滤), 每个域名的 transports 为其流量用到的传输协议。settings 为统计开关与保留天数。字节为原始字节, 不乘节点倍率。",
                 "produces": [
                     "application/json"
                 ],
@@ -1459,6 +1459,12 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "节点 ID",
                         "name": "node_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "传输协议, tcp 或 udp; 省略为全部",
+                        "name": "transport",
                         "in": "query"
                     },
                     {
@@ -5791,6 +5797,102 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/auto-members": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The Agent nodes added with an automatic region that have not reported latencies of an enabled region yet, with the node's name.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The nodes waiting for an automatic region",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.AutoNodeView"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Adds an Agent node that is in no region and lets its measured latencies choose the region (appendix D.5): the node's configuration carries the region directory and no network until its mesh status reports region_probe.regions (region code and rtt_ms of each region it reached); the panel then chooses the enabled region of the lowest score (the latency, times 0.8 for the default preferred region of the mesh settings; ties by sort, then id), gives the node its fixed address of that region's server segment as AddMember does, with the basis latency, and removes the waiting entry. 409 mesh_conflict when the node is in a region or already waits. Audited (module mesh, action mesh_member_add_auto).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Add a node to the mesh with an automatic region",
+                "parameters": [
+                    {
+                        "description": "node",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.meshAutoMemberRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.MeshAutoNode"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/auto-members/{auto_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the waiting entry auto_id; the node's configuration loses the member mesh at once. 404 when it was placed or removed meanwhile. Audited (module mesh, action mesh_member_auto_remove).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Stop a node from waiting for an automatic region",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "waiting entry id",
+                        "name": "auto_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/bridges": {
             "get": {
                 "security": [
@@ -5824,7 +5926,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:\u003cnode\u003e, device:\u003cid\u003e or host_group:\u003cid\u003e). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create).",
+                "description": "node (a node in the mesh, not yet a bridge; it bridges in its home region), interface (its network interface on the external network), routes (1 to 64 external addresses, IPv4 /32 or IPv6 /128, which may lie in 100.64.0.0/10 or fd7a:115c:a1e0::/48, and subnets inside the private ranges outside those two; never ranges of the mesh) and allow (at most 256 sources in the node's home region: node:\u003cnode\u003e, device:\u003cid\u003e or host_group:\u003cid\u003e). 409 mesh_conflict when a route overlaps a region, the host group supernet or a full node's subnets. Audited (module mesh, action mesh_bridge_create). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5863,7 +5965,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update).",
+                "description": "Changes the interface, routes and allow list; the node never changes. An address or segment that leaves the list is not given to another member until the node reports the new list in force (its digest, applied after the change). Audited (module mesh, action mesh_bridge_update). 409 mesh_route_prefixes_exceeded when the node would carry more than 256 route prefixes in its home network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5938,7 +6040,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The latest 500 region changes, pending first, or those of one status (pending, approved, rejected), with their regions' codes.",
+                "description": "The latest 500 region changes, pending first, or those of one status (pending, approved, rejected, withdrawn: the member took its request back), with their regions' codes.",
                 "produces": [
                     "application/json"
                 ],
@@ -5949,7 +6051,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "pending, approved or rejected",
+                        "description": "pending, approved, rejected or withdrawn",
                         "name": "status",
                         "in": "query"
                     }
@@ -6011,7 +6113,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve).",
+                "description": "Moves the node or device to the requested region, where it gets a new address, and records the decision with the optional note. 409 mesh_conflict when the change is no longer pending or the member has moved since (reject it then). Audited (module mesh, action mesh_change_approve). 409 mesh_route_prefixes_exceeded when the moved node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6618,7 +6720,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Issues a one-time credential for a device without an Agent: hostname (one DNS label, the device's name), region_id (0 lets the device's reported latencies choose among the enabled regions) and hours (1 to 168, 24 when 0). role access (default) enrolls a personal device with a pool address; role full enrolls a full node without an Agent (a router or a server), which needs region_id and gets a fixed address of the region's server segment: address, kept for the credential until it is used or withdrawn, or the lowest free one when empty (409 mesh_conflict when taken). A full node listens and advertises only the subnets an administrator confirms. With device_id the credential enrolls that existing device again (its name, region, role and address stay; hostname and region_id are ignored, role and address are refused); a device key another device has is refused otherwise. The token (` + "`" + `mse_` + "`" + ` and 26 characters) is answered only here; only its SHA-256 is stored. Audited (module mesh, action mesh_enrollment_create).",
+                "description": "Issues a one-time credential for a device without an Agent: hostname (one DNS label, the device's name), region_id (0 lets the device's reported latencies choose among the enabled regions, the lowest latency times 0.8 for the preferred region, which is preferred_region, a region code, or else the default preferred region of the mesh settings; preferred_region is refused with a region_id or device_id and for an unknown code) and hours (1 to 168, 24 when 0). role access (default) enrolls a personal device with a pool address; role full enrolls a full node without an Agent (a router or a server), which needs region_id and gets a fixed address of the region's server segment: address, kept for the credential until it is used or withdrawn, or the lowest free one when empty (409 mesh_conflict when taken). A full node listens and advertises only the subnets an administrator confirms. With device_id the credential enrolls that existing device again (its name, region, role and address stay; hostname and region_id are ignored, role and address are refused); a device key another device has is refused otherwise. The token (` + "`" + `mse_` + "`" + ` and 26 characters) is answered only here; only its SHA-256 is stored. Audited (module mesh, action mesh_enrollment_create).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6631,7 +6733,7 @@ const docTemplate = `{
                 "summary": "Issue a mesh enrollment credential",
                 "parameters": [
                     {
-                        "description": "region_id, hostname, hours, role, address",
+                        "description": "region_id, preferred_region, hostname, hours, role, address",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -6688,7 +6790,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every host group by segment, with its gateway node, standby node and the gateway's home region.",
+                "description": "Every host group by segment, with its gateway node, standby node and the gateway's home region. warnings may include gateway_windows when the gateway or the standby runs Windows and the range is not advertised; the data is not changed.",
                 "produces": [
                     "application/json"
                 ],
@@ -6714,7 +6816,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create).",
+                "description": "A host group is the virtual machines or containers behind a gateway node, on a segment of the host group supernet: segment (empty for the next free one), gateway and standby (nodes in the mesh; the standby, which may be empty, has the gateway's home region). Audited (module mesh, action mesh_host_group_create). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6753,7 +6855,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update).",
+                "description": "Changes the name, gateway and standby; the segment never changes. The names published for its hosts follow the new gateway. Audited (module mesh, action mesh_host_group_update). 400 mesh_host_group_gateway_windows when the gateway or the standby is a Windows node, which cannot carry the group's range; a node whose platform is unknown is allowed. 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6821,6 +6923,604 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/legacy-networks": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every legacy network: code, name, mode (secure_mode, cipher), range (cidr), registered business subnets, peers, its bridge nodes with their address, home region, platform (the reported platform, else the system recorded when the node joined, empty when neither says) and whether they are online (the last status was received within 3 minutes and reports both the legacy network and the network of the node's home region running), and bridges_by_region (region_id, total, online). listen_port (the port of the network item at its bridge nodes), bridge_alerts ([{code, region_id, region_code, online, total}], one per region that has designated bridges and fewer than two online: legacy_bridge_missing when none is online (severe), legacy_bridge_insufficient when one is; a network with no bridge at all has one legacy_bridge_missing with region_id null; the configuration is delivered all the same), and warnings for the network (secret_unavailable: the network key cannot be unsealed, so the network is not delivered; bridge_address_conflict: a node's report shows another peer on the address of one of the network's bridges; legacy_bridge_platform_unsupported: a bridge node does not run Linux; a node that never got the network item is not given it, one that has it keeps it until the network is migrated out; legacy_bridge_platform_unknown: neither a report nor the join record of a bridge node says what it runs, the item is delivered all the same; legacy_port_conflict: the network's listen_port is also used on a bridge node by something else the panel knows, port_conflicts says where and by what). A bridge node that does not run Linux or of which the platform is unknown (forwards false) is never online and its home region network does not advertise the legacy ranges; its network item is delivered all the same. The network key is never answered.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The mesh's legacy networks",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyNetworkView"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "code (like a region code, different from every region and legacy network code and not starting with legacy-local; never changes), name (the existing network's name, 1 to 64 bytes without control characters, kept as given and compared byte for byte; unique among the legacy networks, not mesh-\u003cregion code\u003e of any region; never changes after registration), secret (the network key; sealed under the root key, 400 invalid_request while module_runtime.ca_kek is not configured), listen_port (required, 1024 to 65535: the port of the network item at its bridge nodes and of the peers that point to the network's other bridge nodes; not the region network port, the transition port or the responder port, 409 mesh_conflict when another legacy network has it; a changed port is compared with the known listening ports of the network's bridge nodes), secure_mode, cipher (aes-gcm, aes-256-gcm, chacha20 or none; none only without secure_mode), cidr (private IPv4 network that no region, host group supernet, full node subnet or external bridge route overlaps), subnets (at most 64 private IPv4 business subnets outside the regions and the host group supernet) and peers (at most 16 host:port). 409 mesh_conflict on a duplicate or an overlap. Answers the network as the list does. Audited (module mesh, action mesh_legacy_create).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Register a legacy network",
+                "parameters": [
+                    {
+                        "description": "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyNetworkView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The same fields as the registration; code and name must be the network's code and name (400 invalid_request when either differs). A changed listen_port is compared with the known listening ports of the bridge nodes (inbound protocols, forward node ports, planned forwarding hops and reserved ports; 400 invalid_request naming the use). An empty secret keeps the network key, a value seals a new one. A range that leaves a bridge address outside is refused. Answers the network as the list does. Audited (module mesh, action mesh_legacy_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Change a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "code, name, secret, listen_port, secure_mode, cipher, cidr, subnets, peers",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyNetworkView"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the network with its bridge and member rows, its membership record and its sealed network key. Allowed only when the network is decommissioned (decommission_state done) or was never delivered (no bridge row and no member row); otherwise 409 legacy_delete_not_decommissioned. Audited (module mesh, action mesh_legacy_delete).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Delete a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/bridges": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "node (a node in the mesh, which bridges next to its home region network) and address (its virtual address in the legacy network: inside its cidr and unique there). 400 invalid_request when the node is not in the mesh, the address is outside the range, or the node does not run Linux (legacy_bridge_linux_only; the platform is the one its latest mesh.status reports, else the system recorded when it joined), the node platform is unknown (legacy_bridge_platform_unknown: it must first report with a new Agent or be recorded when it joins), or the network's listen_port is already used on the node (inbound protocols, forward node ports, planned forwarding hops, reserved ports; the answer names the use), 409 mesh_conflict for a node or address already used. Audited (module mesh, action mesh_legacy_bridge_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Make a node a bridge of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node, address",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyBridgeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/model.MeshLegacyBridge"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/bridges/{bridge_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes a bridge that never got the network item. 409 legacy_bridge_delivered when the node's stored desired configuration has the network item (the item leaves it by decommissioning the network), 409 legacy_decommissioning while the network is being withdrawn. Audited (module mesh, action mesh_legacy_bridge_remove).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Remove a bridge of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "bridge id",
+                        "name": "bridge_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "decommission_state (empty, withdrawing or done), the conditions ([{code, met}]: bridges_present, bridges_reporting, no_members_remaining, statistics_complete) with met, ready_since (when they began to hold without a break; a bridge that misses a report clears it), ready_at (24 hours later) and ready (that time has come: the panel only says so, an administrator confirms), recent_members (the addresses seen in the last 30 days with their node, source and times), offline_nodes (nodes of the delivery set, bridges and delivered members, whose latest report is not fresh) and, while withdrawing, pending_nodes (the nodes of the confirmation set that have not confirmed yet: a node confirms when its latest report, received after the confirmation, does not list the network and shows the network of its home region running, its stored desired configuration has no item of the network, and the configuration it applied is that configuration). Asking evaluates the conditions and applies the reports received so far. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The decommissioning state of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Body {\"confirm\": true}. The conditions must have held for 24 hours (409 legacy_decommission_not_ready; 409 legacy_decommissioning when it is being withdrawn already, 409 legacy_decommission_done when it is done). The state becomes withdrawing: from the next build the network is delivered to nobody (bridges and members) and no region network advertises its ranges; the bridge and member rows stay. Every node leaves the network and its Agent records it as withdrawn, so it does not merge a local item back. The network key is deleted only after every bridge and every member that was delivered at confirmation has confirmed (a report without the network that shows its home region network running, and an applied configuration that is its current desired configuration without the network), and the deletion is written to the operation log by the system (action mesh_legacy_key_deleted: legacy id, code and the nodes; never the key); nodes that will never confirm are dropped with the drop-nodes route; until then the decommissioning can be cancelled. While it is withdrawing or done, a bridge, a member, a migration out and a new key or port are refused (409 legacy_decommissioning). Audited (module mesh, action mesh_legacy_decommission; never the key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Decommission a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "confirm",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.LegacyDecommissionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Only while the state is withdrawing: the network is delivered again to its bridges and members and the 24 hours start again. 409 legacy_decommission_done once it is done (the network key is deleted), 409 mesh_conflict when the network is not being decommissioned. Audited (module mesh, action mesh_legacy_decommission_cancel).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Cancel the decommissioning of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/decommission/drop-nodes": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Body {\"node_refs\": [\"proxy-3\", ...], \"confirm\": true}. Only while the state is withdrawing: the listed nodes leave the confirmation set (decommission_nodes), so the panel no longer waits for them; then the decommissioning is settled at once, and when no node is left pending the network key is deleted and the state becomes done, which cannot be undone. The dropped node may still run the network until it next applies a configuration, and the panel no longer waits for it. 400 invalid_request when confirm is not true or node_refs is empty, 409 legacy_decommission_done when it is done, 409 mesh_conflict when it is not being decommissioned or a listed node is not pending now (the answer names it). Answers the decommissioning as the read does. Audited per node (module mesh, action mesh_legacy_decommission_drop_node; never the key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Stop waiting for nodes of a decommissioning",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_refs, confirm",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.LegacyDropNodesRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyDecommissionView"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The nodes that get the legacy network item without bridging it, with their virtual address in the network, state (active; migrating_out while the node's latest report still lists the network or, with phase replacing, while the item keeps being delivered until the local network of the same name on the host is gone; migrated once the report no longer lists the network), added_at, migrate_requested_at, migrated_at, the node's name, home region and platform (a known system other than linux is worth a hint: a member does not forward, so any platform is accepted) and reported (the latest report still lists the network). The network key is never answered. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The members of a legacy network's delivery set",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyMemberView"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref and address) or several (members: [{node_ref, address}]), all or none. The node gets the legacy network item with address (a host address inside the network's cidr that no bridge and no other member has) and the network's listen_port for its listen and for the peers that point to the other nodes of the delivery set; it does not forward, so the item advertises nothing, the home region network advertises no legacy range and the node counts in no bridge figure. Conditions: the node is in a region, is no bridge of this network, is not in the delivery set of another legacy network (409 mesh_conflict), and the network's listen_port is free on it (400 invalid_request naming the use, as for a bridge); any platform is accepted. A node that migrated out before is put back. There is no way to remove a member: it leaves only by migrating out. Answers the added members. Audited per node (module mesh, action mesh_legacy_member_add; no key).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Put nodes in the delivery set of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref and address, or members",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.MeshLegacyMember"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/cancel-replace": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref) or several (node_refs), all or none. Only a member that is migrating_out with phase replacing can be cancelled (409 mesh_conflict otherwise; 404 not_found for a node that is no member): it becomes active again and migrate_requested_at is cleared. The item is delivered the whole time, so nothing is withdrawn. 409 legacy_decommissioning while the network is being decommissioned. Audited per node (module mesh, action mesh_legacy_member_cancel_replace).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Cancel a replacing phase that does not end",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref, or node_refs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/model.MeshLegacyMember"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/members/migrate-out": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One node (node_ref) or several (node_refs, or members: [{node_ref, address}]), all or none. The node leaves the network: from the next build it no longer gets the item, its legacy connections break and its Agent will not merge the local item back (it records the network as withdrawn). The node and the nodes that point to it are rebuilt. The state becomes migrating_out and turns migrated once the node's report no longer lists the network (an item with the network's code, or a legacy-local item with the network's name). Conditions: 400 legacy_bridge_cannot_migrate for a bridge (handled when the network is decommissioned); 404 not_found for a node that is no member; 409 legacy_migrate_region_not_running unless the node's latest report, received within 3 minutes, shows the network of its home region running. When the node's report lists a legacy-local item with the network's name, the panel never delivered it and cannot withdraw it: the node is put in the delivery set first when it is not in it (at the address that item reports, or the given address), the item keeps being delivered (phase replacing) and is withdrawn once the report no longer lists the local item and shows the item running. That needs mesh_legacy_keep in the report (409 legacy_migrate_needs_keep: upgrade the Agent) and one legacy network with that name (409 legacy_migrate_name_ambiguous). A node that is migrating out already is left as it is. Audited per node (module mesh, action mesh_legacy_member_migrate_out).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Migrate nodes out of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "node_ref, or node_refs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyMembersRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LegacyMigrateResult"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/legacy-networks/{legacy_id}/progress": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Counted from the membership record (every virtual address seen in the network, kept 30 days) and the Agents' latest reports: bridges (the bridge nodes, in no other figure), migrated (addresses of members that migrated out and whose report no longer lists the network), still ({online, offline, items: [{address, node_ref, node_name, last_seen_at, online, migrating_out, local}]}: addresses seen within 30 days that are not migrated and not a bridge's; an address of a node of the previous implementation has no node_ref), total (migrated plus still), local_unlisted (nodes whose latest report lists a kept local network without a name or with the name of no legacy network; the same number for every network) and incomplete (local_unlisted is more than 0, so the figures miss some nodes). A node counts in one legacy network only. 404 not_found for a network that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The migration progress of a legacy network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "legacy network id",
+                        "name": "legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LegacyProgress"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/members/{member_id}": {
             "put": {
                 "security": [
@@ -6828,7 +7528,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update).",
+                "description": "On the node's home membership: boundary makes it a boundary node (an address in every other region) or an ordinary member; region_id, when not 0, moves the node to that region, where it gets a new fixed address. Answers the node's home membership. 404 when member_id is not a home membership. Audited (module mesh, action mesh_member_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6917,6 +7617,125 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/meshregion.NameList"
                         }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/nodes/{node_ref}/local-legacy": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The names an administrator registered for the node: the legacy networks the installer of the previous implementation configured on the host. Each has id, node_ref, name, created_at and entered (a legacy network of the panel has the name). A node with a registration no legacy network has is held, that is, it gets no new mesh configuration, until its Agent reports mesh_legacy_keep (the member row says held_for_local_legacy). Names only, never a key. 404 not_found for a node that does not exist.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The local legacy networks registered for a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/meshregion.LocalLegacyRegistration"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "name (the legacy network's name: 1 to 64 bytes without control characters, kept as given). While no legacy network of the panel has the name and the node's Agent has not reported mesh_legacy_keep, the panel does not send the node a new mesh configuration (the one it has stays as it is); a node that never reported features gets only the waiting member. A node has at most 16 registrations. 400 invalid_request for a bad node or name, 404 not_found for a node that does not exist, 409 mesh_conflict for a name the node has already. Audited (module mesh, action mesh_local_legacy_add).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Register a local legacy network of a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "name",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LocalLegacyInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.LocalLegacyRegistration"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/nodes/{node_ref}/local-legacy/{local_legacy_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Removes the registration; a node without one is no longer held. 404 not_found when the node has no such registration. Audited (module mesh, action mesh_local_legacy_remove).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Remove a local legacy network registration of a node",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "node ref, proxy-\u003cid\u003e or forward-\u003cid\u003e",
+                        "name": "node_ref",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "registration id",
+                        "name": "local_legacy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 }
             }
@@ -7094,7 +7913,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create).",
+                "description": "A region is a network of its own: code (2 to 16 lowercase letters, digits or dashes, the network id the nodes see), name, cidr (an IPv4 network of /8 to /24 inside 10/8, 172.16/12, 192.168/16 or 100.64/10 that overlaps no other region; its lower half holds the fixed addresses, its upper half is the device pool), enabled and sort. Control generates its network key. Every boundary node gets an address in it. 409 mesh_conflict for a code or range another region has. Audited (module mesh, action mesh_region_create). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7133,7 +7952,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update).",
+                "description": "Changes code, name, cidr, enabled and sort. The range of a region with members cannot change (409 mesh_conflict). The nodes of an enabled region get its network in their configuration at once; disabling it takes the network away. Audited (module mesh, action mesh_region_update). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7254,7 +8073,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add).",
+                "description": "Makes the region the node's home region with the lowest free fixed address of its server segment (the lower half of its range). A boundary node (boundary true) also gets an address in every other region. 409 mesh_conflict when the node is already in a region, segment_full when the segment has no free address. Audited (module mesh, action mesh_member_add). 409 mesh_route_prefixes_exceeded when a node would carry more than 256 route prefixes in a network (advertised ranges plus the external bridge routes plus the host groups it is gateway or backup gateway of); the message names the node, the network and the count.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7331,7 +8150,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap). 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).",
+                "description": "name_suffix (a name is name.region-code.suffix; at least two DNS labels under internal, such as mesh.internal, at most 172 characters; a single label, arpa, local and other domains are refused), host_group_supernet (a private network of /8 to /24 outside every region) and host_group_prefix (the segment length; both change only while no host group exists), reserved_ranges (at most 32 networks no region or host group may overlap), preferred_region (a region code, empty for none: the default preferred region of the automatic region choice, whose latency counts 0.8 times; 400 for an unknown code), responder_port (the UDP port of the border nodes' probe responders; 0 for the default; omitted keeps the saved port) and transition_port (the port of the region network at a node that keeps a local legacy network on the region port, and of the peers that point to it; 1024 to 65535, 0 for the default 11012, omitted keeps the saved port; not the region network port, the responder port or the listen port of a legacy network, and not a port that something else listens on at such a node; 400 invalid_request, 409 mesh_conflict for a legacy network's port). The settings answer has both ports. 409 mesh_conflict when a range overlaps a region. Audited (module mesh, action mesh_settings_update).",
                 "consumes": [
                     "application/json"
                 ],
@@ -9168,6 +9987,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "传输协议, tcp 或 udp; 省略为全部",
+                        "name": "transport",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "域名条数, 1 到 500",
                         "name": "limit",
@@ -9430,6 +10255,39 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v5/mesh/device/address-reassignment": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The device token selects the device. The request identifies the device's current region and IPv4 address. Only a free address may be allocated. A repeated request for an address the device no longer holds is a no-op. After 204 the device reads its configuration again.",
+                "consumes": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Replace a mesh device's own conflicted pool address",
+                "parameters": [
+                    {
+                        "description": "current region and address",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handler.meshDeviceAddressReassignment"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
         "/api/v5/mesh/device/config": {
             "get": {
                 "security": [
@@ -9437,7 +10295,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The device's networks in the shape of the Agent's member mesh: its region's network, kind managed with the static keys of its members and devices as native_keys, as an access member (its pool address, no listeners, the region's boundary nodes as peers) while the region is enabled, none otherwise. The networks follow the capabilities of the device's kernel, from features (comma separated) or else its latest report's features: without mesh_native_keys no network is answered, and dns.resolver_address only with mesh_resolver_address. Every read uses the device's address. A device reads it every minute. 401 for an unknown or revoked device token.",
+                "description": "The device's networks in the shape of the Agent's member mesh: its region's network, kind managed with the static keys of its members and devices as native_keys, as an access member (its pool address, no listeners, the region's boundary nodes as peers) while the region is enabled, none otherwise. The networks follow the capabilities of the device's kernel, from features (comma separated) or else its latest report's features: without mesh_native_keys no network is answered, dns.resolver_address only with mesh_resolver_address, and each network's region_info (code, directory of code and subnet, border_addresses) only with mesh_region_info, the key being absent otherwise. The answer's top-level region (current, basis: latency, credential, admin or migration, directory, responder null) is added only when the kernel lists mesh_region_probe, and each network's region_request (null, or id, region, state pending or rejected, reason, reject_reason) only with mesh_region_request_state. Every read uses the device's address. A device reads it every minute. 401 for an unknown or revoked device token. 503 mesh_config_held (no networks in the answer) while the region's network key cannot be unsealed: the device keeps the configuration it has and reads again; it is never answered with an empty networks list, and never with 401.",
                 "produces": [
                     "application/json"
                 ],
@@ -9458,6 +10316,38 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "type": "object"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v5/mesh/device/directory": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The directory a device measures to choose or change its region (appendix D.2): version 1, preferred (the code of the credential's preferred region, else the mesh settings' default, else null; for a device token the default), and the enabled regions in order with code, subnet and borders (name, probe: the border node's address literal and the responder port, key: the responder's X25519 public key in base64). Only border nodes whose latest status reports a responder key are listed, and a region with none is left out. Authorization: Bearer an enrollment credential (mse_), which is not used up by this read (it counts while unexpired, not withdrawn and unused or used within 10 minutes), or a device token (msd_). 401 otherwise. Rate limited; 404 feature_disabled while the mesh is not available in this build.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "The mesh region directory",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshregion.Directory"
                         }
                     }
                 }
@@ -9532,6 +10422,23 @@ const docTemplate = `{
                         "schema": {
                             "$ref": "#/definitions/model.MeshRegionChange"
                         }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Takes back the device's pending region change request (status withdrawn in the administrator's region changes), and clears a rejected one the device's configuration still shows, so that the network's region_request becomes null (appendix D.7). Answered 204 also when there is none. 401 for an unknown or revoked device token.",
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Withdraw a mesh device's region change request",
+                "responses": {
+                    "204": {
+                        "description": "No Content"
                     }
                 }
             }
@@ -10243,6 +11150,28 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.LegacyDecommissionRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handler.LegacyDropNodesRequest": {
+            "type": "object",
+            "properties": {
+                "confirm": {
+                    "type": "boolean"
+                },
+                "node_refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "handler.abortAgentUpgradeRequest": {
             "type": "object",
             "properties": {
@@ -10393,10 +11322,30 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.meshAutoMemberRequest": {
+            "type": "object",
+            "properties": {
+                "node": {
+                    "description": "Node is proxy-\u003cid\u003e or forward-\u003cid\u003e.",
+                    "type": "string"
+                }
+            }
+        },
         "handler.meshDecisionRequest": {
             "type": "object",
             "properties": {
                 "note": {
+                    "type": "string"
+                }
+            }
+        },
+        "handler.meshDeviceAddressReassignment": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "region": {
                     "type": "string"
                 }
             }
@@ -10744,6 +11693,26 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.AutoNodeView": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
         "meshregion.BridgeAllowView": {
             "type": "object",
             "properties": {
@@ -10931,7 +11900,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "description": "Status is \"pending\", \"approved\" or \"rejected\".",
+                    "description": "Status is \"pending\", \"approved\", \"rejected\" or \"withdrawn\".",
                     "type": "string"
                 },
                 "to_region_code": {
@@ -11005,11 +11974,23 @@ const docTemplate = `{
                 "last_seen_at": {
                     "type": "string"
                 },
+                "region_basis": {
+                    "description": "RegionBasis is why the device is in its region (0057_mesh_region_basis):\nthe MeshBasis values; NULL counts as admin.",
+                    "type": "string"
+                },
                 "region_code": {
                     "type": "string"
                 },
                 "region_id": {
                     "type": "integer"
+                },
+                "region_suggestion": {
+                    "description": "RegionSuggestion is the move the device's kernel suggests in its\nlast report (region_probe.suggestion, appendix D.6): null for none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/meshregion.RegionSuggestion"
+                        }
+                    ]
                 },
                 "role": {
                     "description": "Role is access (a pool address) or full (a fixed address of the\nserver segment, R32); Subnets are a full node's confirmed subnets.",
@@ -11039,6 +12020,13 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "unmanaged_peer_addresses": {
+                    "description": "UnmanagedPeerAddresses lists currently reported peer addresses without\na Control allocation in this device's region.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 },
@@ -11047,6 +12035,58 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "meshregion.Directory": {
+            "type": "object",
+            "properties": {
+                "preferred": {
+                    "description": "Preferred is the code of the preferred region, null for none; only\nfor display, the panel applies the factor (D.5).",
+                    "type": "string"
+                },
+                "regions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.DirectoryRegion"
+                    }
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.DirectoryBorder": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "description": "Key is the responder's X25519 public key, standard base64.",
+                    "type": "string"
+                },
+                "name": {
+                    "description": "Name is a DNS label of the node, unique in its region.",
+                    "type": "string"
+                },
+                "probe": {
+                    "description": "Probe is the node's address literal and the responder port.",
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.DirectoryRegion": {
+            "type": "object",
+            "properties": {
+                "borders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.DirectoryBorder"
+                    }
+                },
+                "code": {
+                    "type": "string"
+                },
+                "subnet": {
+                    "type": "string"
                 }
             }
         },
@@ -11112,6 +12152,10 @@ const docTemplate = `{
                     "description": "Hours the credential stays valid: 1 to 168, 24 when 0.",
                     "type": "integer"
                 },
+                "preferred_region": {
+                    "description": "PreferredRegion is the code of the region whose latency counts 0.8\ntimes when the device's latencies choose the region (D.5); empty:\nthe settings' default. Only for a credential without a region.",
+                    "type": "string"
+                },
                 "region_id": {
                     "type": "integer"
                 },
@@ -11147,6 +12191,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "id": {
+                    "type": "integer"
+                },
+                "preferred_region": {
+                    "type": "string"
+                },
+                "preferred_region_id": {
+                    "description": "PreferredRegionID is the region whose latency counts 0.8 times when\nthe latencies choose the region (0055_mesh_region_assignment); NULL:\nthe settings' default.",
                     "type": "integer"
                 },
                 "region_id": {
@@ -11189,6 +12240,13 @@ const docTemplate = `{
                     "description": "GatewayRef and StandbyRef are nodes (\"proxy-\u003cid\u003e\", \"forward-\u003cid\u003e\").",
                     "type": "string"
                 },
+                "gateway_shared_with": {
+                    "description": "GatewaySharedWith and StandbySharedWith list the other nodes that\nreport the gateway's or the standby's instance id in the gateway's\nregion, boundary nodes of other regions included; never null.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -11207,11 +12265,17 @@ const docTemplate = `{
                 "standby_ref": {
                     "type": "string"
                 },
+                "standby_shared_with": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "updated_at": {
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10.",
+                    "description": "Warnings: WarningSharedAddressSpace when the segment lies in\n100.64.0.0/10; WarningGatewayInstanceShared when GatewaySharedWith is\nnot empty; WarningStandbyInstanceShared when StandbySharedWith is not\nempty, in this order.\nWarningGatewayWindows follows them when the gateway or the standby\nruns Windows.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -11243,6 +12307,13 @@ const docTemplate = `{
                 "id": {
                     "type": "integer"
                 },
+                "preferred_region": {
+                    "type": "string"
+                },
+                "preferred_region_id": {
+                    "description": "PreferredRegionID is the region whose latency counts 0.8 times when\nthe latencies choose the region (0055_mesh_region_assignment); NULL:\nthe settings' default.",
+                    "type": "integer"
+                },
                 "region_id": {
                     "description": "RegionID is the device's region; 0 lets the latencies the device\nreports choose among the enabled regions.",
                     "type": "integer"
@@ -11254,6 +12325,624 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "used_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyBridgeAlert": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "description": "Code is AlertLegacyBridgeMissing (no node online) or\nAlertLegacyBridgeInsufficient (one node online).",
+                    "type": "string"
+                },
+                "online": {
+                    "type": "integer"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyBridgeInput": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "node": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyBridgeView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "forwards": {
+                    "description": "Forwards indicates a Linux bridge platform. A separately verified\nmigration forwarding plan governs routes between its networks.",
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_network_id": {
+                    "type": "integer"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "online": {
+                    "description": "Online: the node runs Linux, its last status was received within the\nfreshness window and reports both the legacy network and the network\nof the node's home region (id = the region code) running.",
+                    "type": "boolean"
+                },
+                "platform": {
+                    "description": "Platform is the operating system of the node as GOOS names it: the\nreported \"platform\", else the system recorded when the node joined,\nempty when neither says.",
+                    "type": "string"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyDecommissionNode": {
+            "type": "object",
+            "properties": {
+                "last_report_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyDecommissionView": {
+            "type": "object",
+            "properties": {
+                "conditions": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyReadyCondition"
+                    }
+                },
+                "decommission_requested_at": {
+                    "type": "string"
+                },
+                "decommission_state": {
+                    "description": "State is empty, withdrawing or done.",
+                    "type": "string"
+                },
+                "key_deleted_at": {
+                    "type": "string"
+                },
+                "met": {
+                    "description": "Met: every condition holds now.",
+                    "type": "boolean"
+                },
+                "offline_nodes": {
+                    "description": "OfflineNodes: the nodes of the delivery set (bridges and delivered\nmembers) whose latest report is not fresh.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyDecommissionNode"
+                    }
+                },
+                "pending_nodes": {
+                    "description": "PendingNodes: while withdrawing, the nodes of the confirmation set that\nhave not confirmed yet.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyDecommissionNode"
+                    }
+                },
+                "ready": {
+                    "type": "boolean"
+                },
+                "ready_at": {
+                    "type": "string"
+                },
+                "ready_since": {
+                    "description": "ReadySince is when they began to hold without a break; ReadyAt is 24\nhours later; Ready: that time has come.",
+                    "type": "string"
+                },
+                "recent_members": {
+                    "description": "RecentMembers: the addresses seen in the last 30 days.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacySeenView"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyInput": {
+            "type": "object",
+            "properties": {
+                "cidr": {
+                    "type": "string"
+                },
+                "cipher": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "listen_port": {
+                    "description": "ListenPort is the port of the legacy item at the bridge nodes and of\nthe peers that point to the network's other bridge nodes: 1024 to\n65535, not the region network port, the transition port or the\nresponder port, unique among the legacy networks. Required.",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "secret": {
+                    "type": "string"
+                },
+                "secure_mode": {
+                    "type": "boolean"
+                },
+                "subnets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyMemberInput": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyMemberView": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "type": "string"
+                },
+                "address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_id": {
+                    "type": "integer"
+                },
+                "migrate_requested_at": {
+                    "type": "string"
+                },
+                "migrated_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "platform": {
+                    "description": "Platform is the operating system of the node as GOOS names it (see\nLegacyBridgeView); empty when unknown. A member need not run Linux, the\npage only hints at a known other system.",
+                    "type": "string"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "reported": {
+                    "description": "Reported: the node's latest report still lists the network (an item\nwith the network's code, or a local one with its name).",
+                    "type": "boolean"
+                },
+                "state": {
+                    "type": "string"
+                },
+                "unmanaged_reason": {
+                    "description": "UnmanagedReason: while the member is replacing, why the Agent does not\nend it (the reason of the legacy_network_unmanaged alert on the network's\nitem: name_taken, port_conflict, kept, config_permission, config_invalid\nor config_io); empty otherwise.",
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyMembersRequest": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyMemberInput"
+                    }
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "node_refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyMigrateResult": {
+            "type": "object",
+            "properties": {
+                "added": {
+                    "description": "Added: the node was not in the delivery set and was put in it (the\nreplacing case).",
+                    "type": "boolean"
+                },
+                "member": {
+                    "$ref": "#/definitions/model.MeshLegacyMember"
+                },
+                "replacing": {
+                    "description": "Replacing: the node keeps a local network of the same name, so the item\nkeeps being delivered until the local one is gone.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LegacyNetworkView": {
+            "type": "object",
+            "properties": {
+                "bridge_alerts": {
+                    "description": "BridgeAlerts: one per region with designated bridges that has fewer\nthan two online, or the one without a region when there is no bridge.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyBridgeAlert"
+                    }
+                },
+                "bridges": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyBridgeView"
+                    }
+                },
+                "bridges_by_region": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyRegionBridges"
+                    }
+                },
+                "can_delete": {
+                    "description": "CanDelete: the network can be deleted: it is decommissioned, or it was\nnever delivered (no bridge row and no member row).",
+                    "type": "boolean"
+                },
+                "cidr": {
+                    "type": "string"
+                },
+                "cipher": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "decommission_requested_at": {
+                    "type": "string"
+                },
+                "decommission_state": {
+                    "description": "DecommissionState is empty, \"withdrawing\" (no node is given the network,\nthe key is kept so that the decommissioning can be cancelled) or \"done\"\n(every node confirmed, the key is deleted). DecommissionNodes is the\nconfirmation set recorded when the decommissioning was confirmed: the\nnode references (comma separated) of the bridges and of the members that\nwere delivered then; later changes of the delivery set do not change it.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "key_deleted_at": {
+                    "type": "string"
+                },
+                "listen_port": {
+                    "description": "ListenPort is the port of the legacy item at the bridge nodes\n(0060_mesh_legacy_listen_port): 1024 to 65535, not the region network\nport, unique among the legacy networks.",
+                    "type": "integer"
+                },
+                "member_count": {
+                    "description": "MemberCount: the member rows of the network, whatever their state.",
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "port_conflicts": {
+                    "description": "PortConflicts: the stored listen_port against the other known\nlistening ports of each bridge node (see nodeListenPorts).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyPortConflict"
+                    }
+                },
+                "ready_checked_at": {
+                    "type": "string"
+                },
+                "ready_since": {
+                    "description": "ReadySince is when the decommission conditions began to hold without a\nbreak and ReadyCheckedAt when they were last evaluated\n(0066_mesh_legacy_progress); a gap longer than a report's freshness\nbetween two evaluations counts as a missed report and clears ReadySince.",
+                    "type": "string"
+                },
+                "secure_mode": {
+                    "type": "boolean"
+                },
+                "subnets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "updated_at": {
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings (network level): WarningLegacySecretUnavailable,\nWarningLegacyBridgeAddressConflict, WarningLegacyPortConflict, the\nplatform warnings.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "meshregion.LegacyPortConflict": {
+            "type": "object",
+            "properties": {
+                "node_ref": {
+                    "type": "string"
+                },
+                "port": {
+                    "type": "integer"
+                },
+                "use": {
+                    "description": "Use names what else listens on the port.",
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LegacyProgress": {
+            "type": "object",
+            "properties": {
+                "bridges": {
+                    "description": "Bridges: the number of bridge nodes.",
+                    "type": "integer"
+                },
+                "incomplete": {
+                    "description": "Incomplete: LocalUnlisted is more than 0, so the figures miss some nodes.",
+                    "type": "boolean"
+                },
+                "local_unlisted": {
+                    "description": "LocalUnlisted: the nodes whose latest report (received within 30 days)\nlists a kept local network that has no name or the name of no legacy\nnetwork (or of several). The same number is shown for every network.",
+                    "type": "integer"
+                },
+                "migrated": {
+                    "description": "Migrated: the addresses of members that migrated out and whose report\ndoes not list the network any more.",
+                    "type": "integer"
+                },
+                "still": {
+                    "description": "Still: the addresses seen within 30 days that are not migrated and not a\nbridge's.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/meshregion.LegacyProgressStill"
+                        }
+                    ]
+                },
+                "total": {
+                    "description": "Total = Migrated + Still.",
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyProgressItem": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "description": "LastSeenAt is nil for a member that was never seen in the network.",
+                    "type": "string"
+                },
+                "local": {
+                    "description": "Local: the node's latest report lists a kept local network with the\nnetwork's name.",
+                    "type": "boolean"
+                },
+                "migrating_out": {
+                    "description": "MigratingOut: the node is migrating out and its report still lists the\nnetwork.",
+                    "type": "boolean"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "description": "NodeRef and NodeName name the node of ours that has the address; empty\nfor an address of a node of the previous implementation.",
+                    "type": "string"
+                },
+                "online": {
+                    "description": "Online: the node's latest report is fresh and lists the network; for an\naddress without a node of ours, the address was seen within the freshness\nwindow of a report and the interval the record is written at.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LegacyProgressStill": {
+            "type": "object",
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LegacyProgressItem"
+                    }
+                },
+                "offline": {
+                    "type": "integer"
+                },
+                "online": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacyReadyCondition": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "met": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LegacyRegionBridges": {
+            "type": "object",
+            "properties": {
+                "online": {
+                    "type": "integer"
+                },
+                "region_code": {
+                    "type": "string"
+                },
+                "region_id": {
+                    "type": "integer"
+                },
+                "total": {
+                    "type": "integer"
+                }
+            }
+        },
+        "meshregion.LegacySeenView": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "first_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "node_name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LocalLegacy": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "alerts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LocalLegacyAlert"
+                    }
+                },
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "refused": {
+                    "description": "Refused: the kernel refused the kept network, so it is not applied.",
+                    "type": "boolean"
+                },
+                "running": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshregion.LocalLegacyAlert": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "peer": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LocalLegacyInput": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "description": "Name is the name of the legacy network the host runs: 1 to 64 bytes\nwithout control characters, kept as given.",
+                    "type": "string"
+                }
+            }
+        },
+        "meshregion.LocalLegacyRegistration": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "entered": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: the node is a member and something else known\nlistens on the transition port there (the registration is kept, the\nregion network of the node would clash); empty otherwise.",
                     "type": "string"
                 }
             }
@@ -11270,15 +12959,36 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "delivered_ids": {
+                    "description": "DeliveredIDs: the ids of the networks the panel delivers to the node\n(its enabled regions and the legacy networks it bridges); a reported\nid outside them that has the form legacy-local[-N] is a kept local\nnetwork.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "external_bridge": {
                     "description": "ExternalBridge: the node is an external network bridge of its home\nregion (R36).",
                     "type": "boolean"
+                },
+                "held_for_local_legacy": {
+                    "description": "HeldForLocalLegacy: on the home row, the registered names of local\nlegacy networks no legacy network of the panel has, while the node's\nmesh member is held for them (it has such a registration and its report\ndoes not list mesh_legacy_keep); empty otherwise.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "home": {
                     "type": "boolean"
                 },
                 "id": {
                     "type": "integer"
+                },
+                "local_legacy": {
+                    "description": "LocalLegacy: the local legacy networks the node's Agent keeps\n(legacylocal.go), on the home row only.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshregion.LocalLegacy"
+                    }
                 },
                 "node_host": {
                     "type": "string"
@@ -11290,8 +13000,24 @@ const docTemplate = `{
                     "description": "NodeRef is the node (\"proxy-\u003cid\u003e\" or \"forward-\u003cid\u003e\").",
                     "type": "string"
                 },
+                "on_transition_port": {
+                    "description": "OnTransitionPort: on the home row, the node's region network listens on\nthe transition port, because its legacy network comes from the machine (a\nheld node keeps the member it has, so it is false there).",
+                    "type": "boolean"
+                },
+                "region_basis": {
+                    "description": "RegionBasis is, on a home row, why the node is in its region\n(0057_mesh_region_basis): the MeshBasis values; NULL counts as admin.",
+                    "type": "string"
+                },
                 "region_id": {
                     "type": "integer"
+                },
+                "region_suggestion": {
+                    "description": "RegionSuggestion is the move the node's kernel suggests in its last\nstatus (region_probe.suggestion, appendix D.6): null for none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/meshregion.RegionSuggestion"
+                        }
+                    ]
                 },
                 "static_key": {
                     "description": "StaticKey is the node's static public key in this region's network\nas its Agent last reported it (0050_mesh_native_keys): 32 bytes of\nX25519 in standard base64; nil before the first report.",
@@ -11307,6 +13033,17 @@ const docTemplate = `{
                 "status_received_at": {
                     "type": "string"
                 },
+                "transition_port_conflict": {
+                    "description": "TransitionPortConflict: with OnTransitionPort, what else listens on\nthe transition port at the node (a phrase naming the use); empty when\nnothing known does.",
+                    "type": "string"
+                },
+                "unmanaged_peer_addresses": {
+                    "description": "UnmanagedPeerAddresses lists currently reported peer addresses without\na Control allocation in this membership's region.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "warnings": {
                     "description": "Warnings: WarningStaticKeyTaken when the node's static key in\nthis region is a device's or another node's.",
                     "type": "array",
@@ -11321,6 +13058,13 @@ const docTemplate = `{
             "properties": {
                 "address": {
                     "type": "string"
+                },
+                "bridged_by": {
+                    "description": "BridgedBy: for a local name, the other bridge nodes of the gateway's\nhome region whose external routes hold its address; the traffic goes\nthrough their bridge, not through the gateway that publishes the name.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "duplicate": {
                     "description": "Duplicate: another entry has the same name; every one is answered\n(R28).",
@@ -11339,7 +13083,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "source": {
-                    "description": "Source is node, device, host_group or local; Ref is the node, the\ndevice id or the device name id.",
+                    "description": "Source is node, device, host_group, local or external; Ref is the node, the\ndevice id or the device name id.",
                     "type": "string"
                 }
             }
@@ -11461,7 +13205,7 @@ const docTemplate = `{
                     }
                 },
                 "warnings": {
-                    "description": "Warnings: WarningPathMemberMissing, WarningPathUnsupported.",
+                    "description": "Warnings: WarningPathMemberMissing, WarningPathUnsupported,\nWarningPathTargetInHostGroup, WarningPathWaypointNotAdmitted.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -11509,7 +13253,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "warnings": {
-                    "description": "Warnings: WarningFewBoundaryNodes when the region is enabled with\nfewer than two boundary nodes (R19); WarningSharedAddressSpace when\nits range lies in 100.64.0.0/10; WarningResolverAddressHeld while a\ndevice holds its resolver address, which is then not delivered.",
+                    "description": "Warnings: WarningFewBoundaryNodes when the region is enabled with\nfewer than two boundary nodes (R19); WarningSharedAddressSpace when\nits range lies in 100.64.0.0/10; WarningResolverAddressHeld while a\ndevice holds its resolver address, which is then not delivered;\nWarningSecretUnavailable when the region is enabled and its sealed\nnetwork key is missing or does not open, so that the region is not\ndelivered.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -11555,6 +13299,26 @@ const docTemplate = `{
                 }
             }
         },
+        "meshregion.RegionSuggestion": {
+            "type": "object",
+            "properties": {
+                "current_median_ms": {
+                    "description": "CurrentMedianMS and SuggestedMedianMS are the median round trips of\nthe current and the suggested region, in whole milliseconds.",
+                    "type": "integer"
+                },
+                "region": {
+                    "description": "Region is the code of the suggested region.",
+                    "type": "string"
+                },
+                "since": {
+                    "description": "Since is when the condition began to hold (RFC 3339).",
+                    "type": "string"
+                },
+                "suggested_median_ms": {
+                    "type": "integer"
+                }
+            }
+        },
         "meshregion.Settings": {
             "type": "object",
             "properties": {
@@ -11569,12 +13333,28 @@ const docTemplate = `{
                     "description": "NameSuffix: a name is \u003cname\u003e.\u003cregion code\u003e.\u003csuffix\u003e (R28).",
                     "type": "string"
                 },
+                "preferred_region": {
+                    "description": "PreferredRegion is the code of the default preferred region of the\nautomatic region choice (D.5: its latency counts 0.8 times), empty\nfor none; a region deleted since counts as none.",
+                    "type": "string"
+                },
+                "preferred_region_id": {
+                    "description": "PreferredRegionID is its id, 0 for none.",
+                    "type": "integer"
+                },
                 "reserved_ranges": {
                     "description": "ReservedRanges: ranges no region or host group may overlap, such as\nthe range of a network the mesh replaces. They have the regions'\nprefix length: during a migration the old network and the regions\ncarry traffic for each other (spec section 15.7, item 2).",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "responder_port": {
+                    "description": "ResponderPort is the UDP port of the border nodes' probe responders\n(appendix D.9.3), DefaultResponderPort until saved.",
+                    "type": "integer"
+                },
+                "transition_port": {
+                    "description": "TransitionPort is the port of the region network at a node that keeps\na local legacy network on the region port, and of the peers that point\nto it (R3), DefaultTransitionPort until saved.",
+                    "type": "integer"
                 },
                 "updated_at": {
                     "type": "string"
@@ -11600,11 +13380,23 @@ const docTemplate = `{
                 "name_suffix": {
                     "type": "string"
                 },
+                "preferred_region": {
+                    "description": "PreferredRegion is the code of the default preferred region, empty\nfor none.",
+                    "type": "string"
+                },
                 "reserved_ranges": {
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "responder_port": {
+                    "description": "ResponderPort is the UDP port of the border nodes' probe\nresponders, 1 to 65535 other than the network port; 0 for the\ndefault.",
+                    "type": "integer"
+                },
+                "transition_port": {
+                    "description": "TransitionPort is the port of the region network at a node that keeps\na local legacy network on the region port: 1024 to 65535, not the\nnetwork port, the responder port or the port of a legacy network; 0\nfor the default.",
+                    "type": "integer"
                 }
             }
         },
@@ -11664,6 +13456,23 @@ const docTemplate = `{
                 }
             }
         },
+        "model.MeshAutoNode": {
+            "type": "object",
+            "properties": {
+                "created_at": {
+                    "type": "string"
+                },
+                "created_by": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
         "model.MeshDevice": {
             "type": "object",
             "properties": {
@@ -11687,6 +13496,10 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "region_basis": {
+                    "description": "RegionBasis is why the device is in its region (0057_mesh_region_basis):\nthe MeshBasis values; NULL counts as admin.",
+                    "type": "string"
                 },
                 "region_id": {
                     "type": "integer"
@@ -11773,6 +13586,58 @@ const docTemplate = `{
                 }
             }
         },
+        "model.MeshLegacyBridge": {
+            "type": "object",
+            "properties": {
+                "address": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_network_id": {
+                    "type": "integer"
+                },
+                "node_ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "model.MeshLegacyMember": {
+            "type": "object",
+            "properties": {
+                "added_at": {
+                    "type": "string"
+                },
+                "address": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "legacy_id": {
+                    "type": "integer"
+                },
+                "migrate_requested_at": {
+                    "type": "string"
+                },
+                "migrated_at": {
+                    "type": "string"
+                },
+                "node_ref": {
+                    "type": "string"
+                },
+                "phase": {
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
         "model.MeshMember": {
             "type": "object",
             "properties": {
@@ -11793,6 +13658,10 @@ const docTemplate = `{
                 },
                 "node_ref": {
                     "description": "NodeRef is the node (\"proxy-\u003cid\u003e\" or \"forward-\u003cid\u003e\").",
+                    "type": "string"
+                },
+                "region_basis": {
+                    "description": "RegionBasis is, on a home row, why the node is in its region\n(0057_mesh_region_basis): the MeshBasis values; NULL counts as admin.",
                     "type": "string"
                 },
                 "region_id": {
@@ -11902,7 +13771,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "status": {
-                    "description": "Status is \"pending\", \"approved\" or \"rejected\".",
+                    "description": "Status is \"pending\", \"approved\", \"rejected\" or \"withdrawn\".",
                     "type": "string"
                 },
                 "to_region_id": {
@@ -13713,7 +15582,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "5.0.14",
+	Version:          "5.0.18",
 	Host:             "localhost:8080",
 	BasePath:         "/api/v2",
 	Schemes:          []string{"http", "https"},

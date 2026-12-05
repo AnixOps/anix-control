@@ -77,18 +77,51 @@ func TestBootstrapDatabaseMigratesTheSchema(t *testing.T) {
 		// 0007_egress_routes, 0008_reality_target_probes, 0009_reality_target_auto,
 		// 0010_node_entries, 0011_subscription_group_protocols,
 		// 0012_forward_route_subscriptions).
-		require.NoError(t, db.Migrator().DropTable(migrations.MigrationTable, migrations.MetaTable, &model.ACMECacheEntry{}, &model.Backup{}, &model.DestinationStat{}, &model.EgressRoute{}, &model.RealityTargetProbe{}, &model.RealityTargetAuto{}, &model.NodeEntry{}, &model.SubscriptionGroupProtocol{}, &model.ForwardRouteSubscription{}, &model.IWANLine{}, &model.KernelForwardLatency{}, &model.KernelForwardDNSVantage{}, &model.NetworkModel{}, &model.NetworkTransportKey{}, &model.NetworkDevice{}, &model.NodeNetwork{}, &model.ReverseProxy{}, &model.ReverseProxyACMEAccount{}, &model.NodeUplinks{}, &model.TrafficCategoryRule{}, &model.TrafficCategorySource{}, &model.NodeExitPolicy{}, &model.UserSS2022Key{}, &model.L2Standby{}, &model.EntryPoolPolicy{}, &model.UserEntryPool{}, &model.ClientFailureReport{}, &model.Line{}, &model.Transport{}, &model.EntitlementDevice{}, &model.ReachVantage{}, &model.ReachProbe{}, &model.NodeTemporaryProxy{}, &model.MeshRegion{}, &model.MeshMember{}, &model.MeshStatus{}, &model.MeshSettings{}, &model.MeshDevice{}, &model.MeshHostGroup{}, &model.MeshDeviceName{}, &model.MeshRegionChange{}, &model.MeshEnrollment{}, &model.MeshDeviceToken{}, &model.MeshFullNode{}, &model.MeshExternalBridge{}, &model.MeshBridgeHold{}, &model.MeshPath{}))
+		laterTables := []any{
+			migrations.MigrationTable, migrations.MetaTable, &model.ACMECacheEntry{}, &model.Backup{},
+			&model.DestinationStat{}, &model.EgressRoute{}, &model.RealityTargetProbe{}, &model.RealityTargetAuto{},
+			&model.NodeEntry{}, &model.SubscriptionGroupProtocol{}, &model.ForwardRouteSubscription{}, &model.IWANLine{},
+			&model.KernelForwardLatency{}, &model.KernelForwardDNSVantage{}, &model.NetworkModel{}, &model.NetworkTransportKey{},
+			&model.NetworkDevice{}, &model.NodeNetwork{}, &model.ReverseProxy{}, &model.ReverseProxyACMEAccount{},
+			&model.NodeUplinks{}, &model.TrafficCategoryRule{}, &model.TrafficCategorySource{}, &model.NodeExitPolicy{},
+			&model.UserSS2022Key{}, &model.L2Standby{}, &model.EntryPoolPolicy{}, &model.UserEntryPool{},
+			&model.ClientFailureReport{}, &model.Line{}, &model.Transport{}, &model.EntitlementDevice{},
+			&model.ReachVantage{}, &model.ReachProbe{}, &model.NodeTemporaryProxy{},
+		}
+		// Undo 0069 before dropping its target tables. The node table survives
+		// adoption, so its triggers would otherwise refer to a missing source.
+		if db.Name() == "postgres" {
+			require.NoError(t, db.Exec("DROP FUNCTION v5_mesh_forwarding_source_changed() CASCADE").Error)
+		} else {
+			for _, event := range []string{"insert", "delete", "update"} {
+				require.NoError(t, db.Exec("DROP TRIGGER v5_mesh_forwarding_node_"+event).Error)
+			}
+		}
+		laterTables = append(laterTables, &model.MeshForwardingSourceGeneration{})
+		// The entire mesh schema was introduced after the baseline.
+		require.NoError(t, db.Migrator().DropTable(append(laterTables, model.MeshModels()...)...))
+		// 0070 added both fields to the existing desired-config table.
+		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_node_desired_config DROP COLUMN mesh_forwarding_session").Error)
+		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_node_desired_config DROP COLUMN mesh_forwarding_generation").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_agent_transport DROP COLUMN protocol_revision").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
 		// 0049_node_group_relays added v5_node_group.relays and release_caches.
 		require.NoError(t, db.Exec("ALTER TABLE v5_node_group DROP COLUMN relays").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v5_node_group DROP COLUMN release_caches").Error)
+		// 0067_agent_cert_lifetime added the node certificate lifetime columns.
+		require.NoError(t, db.Exec("ALTER TABLE v5_node DROP COLUMN agent_cert_lifetime_days").Error)
+		require.NoError(t, db.Exec("ALTER TABLE v5_forward_node DROP COLUMN agent_cert_lifetime_days").Error)
 		formerTableNames(t, db)
 		droppedTables(t, db)
 		require.NoError(t, bootstrapDatabase(ctx, cfg))
 		meta, err = migrations.Meta(ctx, db)
 		require.NoError(t, err)
 		assert.Equal(t, "adopted", meta[migrations.MetaOrigin])
+		assert.True(t, db.Migrator().HasTable(&model.MeshDeviceConflictHold{}), "adoption creates the conflict hold table")
+		var generation model.MeshForwardingSourceGeneration
+		require.NoError(t, db.First(&generation, 1).Error)
+		assert.NotZero(t, generation.Generation, "adoption installs the forwarding source generation")
+		assert.True(t, db.Migrator().HasColumn(&model.KernelNodeDesiredConfig{}, "MeshForwardingGeneration"))
 	})
 }
 
