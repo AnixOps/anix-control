@@ -83,8 +83,6 @@ type PoolNode struct {
 
 	ParentID *uint `json:"parent_id"`
 
-	HostingType string `json:"hosting_type"`
-
 	MonthlyLimit    *int64 `json:"monthly_limit"`
 	MonthlyUpload   int64  `json:"monthly_upload"`
 	MonthlyDownload int64  `json:"monthly_download"`

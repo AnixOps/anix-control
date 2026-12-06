@@ -57,7 +57,7 @@ type Node struct {
 	// HostingType is how the node's machine is hosted (internal/bigcloud):
 	// HostingStandard, or HostingBigCloud for a mainland big-cloud machine
 	// that runs only the Agent and forwards with its nftables.
-	HostingType string `gorm:"size:16;not null;default:'standard'" json:"hosting_type"`
+	HostingType string `gorm:"size:16;not null;default:'standard'" json:"-"`
 
 	// 月流量限额 (仅本节点自身, 不含子节点单独限额; 子节点流量会同时累加到父节点)
 	MonthlyLimit    *int64 `json:"monthly_limit"`                      // 月流量限额(字节), nil=不限

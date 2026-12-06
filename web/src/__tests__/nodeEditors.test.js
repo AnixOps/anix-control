@@ -314,9 +314,10 @@ describe('node data', () => {
     })
   })
 
-  it('sends the hosting type only for a node that has one', () => {
-    const form = nodeFormFrom({ id: 3, name: 'cloud', host: 'a.example', status: 1, hosting_type: 'big_cloud' })
-    expect(form.hosting_type).toBe('big_cloud')
+  it('sends the hosting type only once the form has one from the hosting view', () => {
+    const form = nodeFormFrom({ id: 3, name: 'cloud', host: 'a.example', status: 1 })
+    expect(form).not.toHaveProperty('hosting_type')
+    form.hosting_type = 'big_cloud'
     expect(buildNodePayload(form).hosting_type).toBe('big_cloud')
     expect(buildNodePayload(nodeFormFrom({ id: 4, name: 'x', host: 'b.example', status: 1 }))).not.toHaveProperty('hosting_type')
   })

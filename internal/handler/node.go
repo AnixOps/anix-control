@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/quota"
 	"github.com/AnixOps/anix-control/v5/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/gin-gonic/gin/binding"
 )
 
 // NodeHandler 节点处理器
@@ -41,10 +44,27 @@ func NewNodeHandler() *NodeHandler {
 // @Failure 500 {object} map[string]any
 // @Router /admin/nodes [post]
 func (h *NodeHandler) CreateNode(c *gin.Context) {
-	var node model.Node
-	if err := c.ShouldBindJSON(&node); err != nil {
+	// hosting_type is not a field of the node's JSON (it stays out of every
+	// node answer), so the body is bound twice: the node, then the hosting type.
+	body, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"message": "参数错误", "error": err.Error()})
 		return
+	}
+	var node model.Node
+	var hosting struct {
+		HostingType *string `json:"hosting_type"`
+	}
+	if err := binding.JSON.BindBody(body, &node); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "参数错误", "error": err.Error()})
+		return
+	}
+	if err := json.Unmarshal(body, &hosting); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "参数错误", "error": err.Error()})
+		return
+	}
+	if hosting.HostingType != nil {
+		node.HostingType = *hosting.HostingType
 	}
 
 	if err := h.nodeService.CreateNode(&node); err != nil {

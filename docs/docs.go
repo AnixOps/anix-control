@@ -13909,10 +13909,6 @@ const docTemplate = `{
                     "description": "服务器地址 (IP或域名)",
                     "type": "string"
                 },
-                "hosting_type": {
-                    "description": "HostingType is how the node's machine is hosted (internal/bigcloud):\nHostingStandard, or HostingBigCloud for a mainland big-cloud machine\nthat runs only the Agent and forwards with its nftables.",
-                    "type": "string"
-                },
                 "id": {
                     "type": "integer"
                 },

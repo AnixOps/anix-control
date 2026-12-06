@@ -99,7 +99,8 @@ export function buildNodePayload(form) {
     monthly_limit: form.monthly_limit_gb ? Math.round(Number(form.monthly_limit_gb) * BYTES_PER_GB) : null,
     monthly_reset_day: Number(form.monthly_reset_day) || 1,
     status: Number(form.status),
-    // Sent only for a node that has one (the console API shows it).
+    // Sent only once the form has one: the node's JSON never shows it, the
+    // form takes it from the node's hosting view.
     ...(form.hosting_type ? { hosting_type: form.hosting_type } : {})
   }
 }
@@ -127,8 +128,7 @@ export function nodeFormFrom(node) {
     status: node.status,
     parent_id: node.parent_id || null,
     monthly_limit_gb: node.monthly_limit ? node.monthly_limit / BYTES_PER_GB : null,
-    monthly_reset_day: node.monthly_reset_day || 1,
-    ...(node.hosting_type ? { hosting_type: node.hosting_type } : {})
+    monthly_reset_day: node.monthly_reset_day || 1
   }
 }
 

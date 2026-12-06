@@ -163,7 +163,7 @@ async function loadHosting() {
   try {
     const view = await getNodeHosting(props.node.id)
     hosting.value = view && view.data ? view.data : view
-    if (hosting.value && hosting.value.feature_enabled && !form.hosting_type) form.hosting_type = hosting.value.hosting_type
+    if (hosting.value && hosting.value.feature_enabled && hosting.value.hosting_type) form.hosting_type = hosting.value.hosting_type
   } catch {
     hosting.value = null
   }
