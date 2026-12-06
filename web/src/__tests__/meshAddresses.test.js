@@ -96,7 +96,7 @@ describe('mesh addresses', () => {
     await flushPromises()
     const text = wrapper.get('[data-testid="mesh-devices"]').text()
     expect(text).toContain('已丢弃 203.0.113.7 的未加密流量')
-    expect(text).toContain('已拒绝握手')
+    expect(text).toContain('握手未完成')
     expect(text).not.toContain('unencrypted_refused')
     wrapper.unmount()
   })

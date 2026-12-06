@@ -100,12 +100,12 @@ export default {
         subnets_left_out: 'Some advertised ranges do not fit in the route information (at most 256) and are not sent',
         unencrypted_refused: 'Unencrypted traffic dropped',
         unencrypted_refused_peer: 'Dropped unencrypted traffic from {peer}',
-        handshake_refused: 'Handshake refused',
-        handshake_refused_peer: 'Refused the handshake from {peer}',
-        secret_mismatch: 'Network secret does not match',
-        secret_mismatch_peer: 'Network secret does not match {peer}',
-        security_mismatch: 'Encryption settings do not match',
-        security_mismatch_peer: 'Encryption settings do not match {peer}'
+        handshake_refused: 'Handshake did not complete',
+        handshake_refused_peer: 'Handshake with {peer} did not complete',
+        secret_mismatch: 'Network name or secret does not match',
+        secret_mismatch_peer: 'Network name or secret does not match {peer}',
+        security_mismatch: 'Encryption mode does not match',
+        security_mismatch_peer: 'Encryption mode does not match {peer}'
       }
     },
     region: {

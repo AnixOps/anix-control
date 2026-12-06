@@ -60,13 +60,13 @@ describe('mesh model', () => {
     expect(statusSummary({
       status: { networks: [{ running: true, failure: { code: 'peer_not_native', detail: 'n-1' }, alerts: [{ code: 'peer_not_native' }] }] },
       status_received_at: fresh
-    }, now)).toEqual({ state: 'running', alerts: [{ code: 'peer_not_native', detail: 'n-1' }] })
+    }, now)).toEqual({ state: 'running', alerts: [{ code: 'peer_not_native', detail: '' }] })
     // A network held until the admission list names its key is pending,
     // not stopped.
     expect(statusSummary({
       status: { networks: [{ running: true }, { running: false, failure: { code: 'native_keys_pending', detail: 'empty' } }] },
       status_received_at: fresh
-    }, now)).toEqual({ state: 'pending', alerts: [{ code: 'native_keys_pending', detail: 'empty' }] })
+    }, now)).toEqual({ state: 'pending', alerts: [{ code: 'native_keys_pending', detail: '' }] })
     expect(statusSummary({
       status: { networks: [{ running: false, failure: { code: 'native_keys_pending' } }, { running: false }] },
       status_received_at: fresh
@@ -150,6 +150,15 @@ describe('mesh model', () => {
     expect(statusSummary({ status: { networks: [{ id: 'cn', running: false, failure: { code: 'handshake_refused', detail: '198.51.100.2' }, alerts: [{ code: 'handshake_refused' }] }] } }).alerts)
       .toEqual([{ code: 'handshake_refused', detail: '198.51.100.2' }])
     expect(statusSummary(net([{ code: 'security_mismatch' }])).alerts).toEqual([{ code: 'security_mismatch', detail: '' }])
+    // The kernel's detail is address:port, [address]:port for IPv6.
+    expect(statusSummary(net([{ code: 'unencrypted_refused', detail: '203.0.113.7:11010' }, { code: 'unencrypted_refused', detail: '[2001:db8::7]:11010' }])).alerts)
+      .toEqual([{ code: 'unencrypted_refused', detail: '203.0.113.7:11010' }, { code: 'unencrypted_refused', detail: '[2001:db8::7]:11010' }])
+    // Every other code is one badge, whatever detail each network gives it.
+    expect(statusSummary({ status: { networks: [
+      { id: 'cn', running: true, alerts: [{ code: 'peer_not_native', detail: 'n-1' }] },
+      { id: 'eu', running: true, alerts: [{ code: 'peer_not_native', detail: 'n-2' }] },
+      { id: 'us', running: false, failure: { code: 'native_keys_pending', detail: 'empty' }, alerts: [{ code: 'native_keys_pending', detail: 'self_missing' }] }
+    ] } }).alerts).toEqual([{ code: 'peer_not_native', detail: '' }, { code: 'native_keys_pending', detail: '' }])
     for (const [lang, mod] of [['en', enMesh], ['zh', zhMesh]]) {
       const messages = mod.mesh.page.alerts
       const t = (key, params) => String(messages[key.replace('mesh.page.alerts.', '')]).replace('{peer}', params?.peer)
@@ -163,7 +172,9 @@ describe('mesh model', () => {
       expect(alertLabel(t, te, { code: 'brand_new_code', detail: 'x' })).toBe('brand_new_code')
     }
     expect(zhMesh.mesh.page.alerts.unencrypted_refused_peer).toBe('已丢弃 {peer} 的未加密流量')
-    expect(zhMesh.mesh.page.alerts.handshake_refused_peer).toBe('已拒绝 {peer} 的握手')
+    expect(zhMesh.mesh.page.alerts.handshake_refused_peer).toBe('与 {peer} 的握手未完成')
+    expect(zhMesh.mesh.page.alerts.secret_mismatch_peer).toBe('与 {peer} 的网络名称或密钥不一致')
+    expect(enMesh.mesh.page.alerts.handshake_refused_peer).toBe('Handshake with {peer} did not complete')
   })
 
   it('uses the ids the panel delivers: a kept network is outside them and has the legacy-local form', () => {
