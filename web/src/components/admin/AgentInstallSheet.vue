@@ -106,6 +106,7 @@ const expiresLabel = computed(() => {
 
 function errorMessage(cause) {
   const response = cause?.response?.data
+  if (response?.error?.code === 'big_cloud_relay_required') return t('admin.nodes.install.bigCloudRelayRequired')
   return response?.error?.message || response?.message || cause?.message || t('admin.nodes.install.failed')
 }
 

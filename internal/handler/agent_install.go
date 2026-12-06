@@ -167,6 +167,26 @@ func (h *AgentInstallHandler) CreateInstallToken(c *gin.Context) {
 		kernelError(c, http.StatusConflict, "agent_install_unconfigured", err.Error())
 		return
 	}
+	// The node's group's region relays (internal/relayroute): a node that
+	// reaches Control only through them is installed again the same way.
+	route, err := relayroute.ForNode(db.WithContext(c.Request.Context()), node)
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
+	// A big-cloud node runs only the Agent, and a mainland machine reaches
+	// Control only through a relay: without one no token or command is
+	// issued, so no command that dials Control directly exists.
+	noKernel, err := bigcloud.Is(db.WithContext(c.Request.Context()), node.String())
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
+	if noKernel && len(route.Relays) == 0 {
+		kernelError(c, http.StatusConflict, "big_cloud_relay_required",
+			"a big-cloud node reaches the panel only through a mainland relay: set relays on its node group before generating an install command")
+		return
+	}
 	pki, err := h.pki()
 	switch {
 	case errors.Is(err, agentpki.ErrDisabled):
@@ -190,19 +210,6 @@ func (h *AgentInstallHandler) CreateInstallToken(c *gin.Context) {
 	var expires time.Time
 	if row.ExpiresAt != nil {
 		expires = *row.ExpiresAt
-	}
-	// The node's group's region relays (internal/relayroute): a node that
-	// reaches Control only through them is installed again the same way.
-	route, err := relayroute.ForNode(database.GetDB().WithContext(c.Request.Context()), node)
-	if err != nil {
-		kernelDBError(c, err)
-		return
-	}
-	// A big-cloud node runs only the Agent.
-	noKernel, err := bigcloud.Is(database.GetDB().WithContext(c.Request.Context()), node.String())
-	if err != nil {
-		kernelDBError(c, err)
-		return
 	}
 	_, signatureErr := agentinstall.LoadSignature(cfg.AgentInstall.SignatureFile, cfg.Plugins.OfficialPublicKey)
 	c.Header("Cache-Control", "no-store")

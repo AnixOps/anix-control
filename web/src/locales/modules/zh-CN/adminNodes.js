@@ -270,7 +270,8 @@ export default {
     signed: '安装脚本已签名，可使用 /install.sh.sig 及官方发布公钥校验。',
     unsigned: '本控制面无安装脚本签名。如需校验，请使用 GitHub Releases 中的 agent-install.sh 及其 .sig。',
     legacy: '安装时将删除旧转发运行时（nftables 表 inet v2b_forward、ip v2b_forward、ip anixops_forward 及 v2forward-agent 服务），并列出删除内容。',
-    failed: '无法生成安装命令'
+    failed: '无法生成安装命令',
+    bigCloudRelayRequired: '该大厂云节点所在的节点组未配置大陆中继，不能生成安装命令：它不得直连面板。请先为节点组配置中继。'
   },
 
   deploySection: {

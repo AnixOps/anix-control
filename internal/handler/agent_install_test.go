@@ -21,6 +21,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/agentinstall"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
 	"github.com/AnixOps/anix-control/v5/internal/config"
+	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -374,4 +375,46 @@ func TestInstallMetadataAndArtifacts(t *testing.T) {
 	commands := decodeInstallToken(t, env.post(t, 7, `{"node":"`+proxy+`"}`)).Data.Commands
 	assert.True(t, commands[0].Available)
 	assert.True(t, commands[1].Available)
+}
+
+// A big-cloud node reaches the panel only through a mainland relay (R34):
+// without a relay in its node group no token and no command is issued.
+func TestInstallTokenForABigCloudNodeNeedsARelay(t *testing.T) {
+	features.SetVersion("5.0.0-rc.1.dev.1")
+	t.Cleanup(func() { features.SetVersion("5.0.0") })
+	env := newInstallTestEnv(t)
+	require.NoError(t, env.db.AutoMigrate(&model.NodeGroup{}))
+	group := model.NodeGroup{Name: "cn", JoinTokenHash: "h", JoinTokenSealed: "s", ResetDay: 1, Rate: 1}
+	require.NoError(t, env.db.Create(&group).Error)
+	require.NoError(t, env.db.Model(&model.Node{}).Where("id = ?", env.node.ID).
+		Updates(map[string]any{"hosting_type": model.HostingBigCloud, "node_group_id": group.ID}).Error)
+	nodeName := "proxy-" + strconv.FormatUint(uint64(env.node.ID), 10)
+	enrollments := func() int64 {
+		var count int64
+		require.NoError(t, env.db.Model(&model.AgentEnrollment{}).Count(&count).Error)
+		return count
+	}
+
+	response := env.post(t, 7, `{"node":"`+nodeName+`"}`)
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), `"code":"big_cloud_relay_required"`)
+	assert.NotContains(t, response.Body.String(), "anixagt_")
+	assert.NotContains(t, response.Body.String(), "install.sh")
+	assert.Zero(t, enrollments(), "no token is stored")
+
+	// With a relay the command carries it and --no-kernel.
+	require.NoError(t, env.db.Model(&group).Update("relays", `["relay.example.com:7443"]`).Error)
+	response = env.post(t, 7, `{"node":"`+nodeName+`"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
+	body := decodeInstallToken(t, response)
+	require.NotEmpty(t, body.Data.Commands)
+	assert.Contains(t, body.Data.Commands[0].Command, "--relay relay.example.com:7443")
+	assert.Contains(t, body.Data.Commands[0].Command, "--no-kernel")
+	assert.EqualValues(t, 1, enrollments())
+
+	// A standard node without a relay is unchanged.
+	require.NoError(t, env.db.Model(&model.Node{}).Where("id = ?", env.node.ID).Update("hosting_type", model.HostingStandard).Error)
+	require.NoError(t, env.db.Model(&group).Update("relays", "").Error)
+	response = env.post(t, 7, `{"node":"`+nodeName+`"}`)
+	require.Equal(t, http.StatusCreated, response.Code, response.Body.String())
 }

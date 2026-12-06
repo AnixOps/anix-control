@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"testing"
 
 	networkv1 "github.com/AnixOps/anix-control/sdk/api/network/v1"
@@ -72,6 +73,10 @@ func TestNodeHostingViewOfABigCloudNode(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{HostingWarningFlushRuleset}, hostingCodes(view))
 	require.Equal(t, 1, view.HostFirewall.ForeignDnatCount)
+	shown, err := json.Marshal(view)
+	require.NoError(t, err)
+	require.NotContains(t, string(shown), "to_host")
+	require.NotContains(t, string(shown), "192.0.2.10", "the rule's target is never shown")
 	require.Equal(t, int64(1700000000000), view.HostFirewall.TableRestoredAtUnixMs)
 	require.False(t, view.SuggestBigCloud, "it is one already")
 }

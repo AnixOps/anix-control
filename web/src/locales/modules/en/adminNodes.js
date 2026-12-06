@@ -270,7 +270,8 @@ export default {
     signed: 'The install script is signed. Verify it with /install.sh.sig and the official release key.',
     unsigned: 'No install script signature on this Control. To verify, use agent-install.sh and its .sig from GitHub releases.',
     legacy: 'The install removes the legacy forward runtime (nftables tables inet v2b_forward, ip v2b_forward and ip anixops_forward, and the v2forward-agent service) and lists what was removed.',
-    failed: 'Could not generate the install command'
+    failed: 'Could not generate the install command',
+    bigCloudRelayRequired: 'This big-cloud node has no mainland relay in its node group, so no install command is issued: it must not connect to the panel directly. Set a relay on the node group first.'
   },
 
   deploySection: {

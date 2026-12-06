@@ -198,6 +198,23 @@ func TestScriptNoKernel(t *testing.T) {
 	assert.Contains(t, script, `"NetworkOnly": true,`)
 	assert.Contains(t, script, `if ((NO_KERNEL)); then
     KERNEL_STATE="not installed (--no-kernel`)
+	// The machine's existing forwarding keeps working until the panel has
+	// adopted it: the --no-kernel path never reaches cleanup_legacy, the only
+	// step that deletes forwarding tables and stops gost / the old agent.
+	assert.Contains(t, script, `if ((NO_KERNEL)); then
+    # The machine's own forwarding (legacy nftables tables, gost) keeps
+    # working until the panel has adopted it: nothing is deleted or stopped.
+    note "--no-kernel: the legacy forward runtime is left in place`)
+	assert.Contains(t, script, `  else
+    cleanup_legacy
+  fi
+  install_units`)
+	assert.Equal(t, 1, strings.Count(script, "cleanup_legacy\n"), "cleanup_legacy is called once, only in the not --no-kernel branch")
+	assert.NotContains(t, script, "\n  cleanup_legacy\n", "never called unconditionally")
+	main := script[strings.Index(script, "\nmain() {"):]
+	for _, call := range []string{"nft delete", "nft flush", "systemctl disable", "systemctl stop gost", "userdel"} {
+		assert.NotContains(t, main[:strings.Index(main, "\n}\n")], call, "main itself deletes nothing")
+	}
 	// nftables.service and the host's rule file are never touched.
 	for _, forbidden := range []string{"systemctl enable nftables", "systemctl start nftables", "systemctl reload nftables", "systemctl restart nftables", "nft -f", "> /etc/nftables.conf", ">/etc/nftables.conf"} {
 		assert.NotContains(t, script, forbidden)

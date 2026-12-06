@@ -15,6 +15,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
@@ -167,7 +168,7 @@ func kernelForwardsOf(row model.NetworkDevice) bool {
 // sdk/network.DecodeStatus) as its latest, and its public keys: a changed
 // key replans.
 func (s *Service) RecordStatus(ctx context.Context, node agentcontrol.AgentNode, status *networkv1.NetworkStatus, observedAt time.Time) error {
-	encoded, err := protojsonWrite.Marshal(status)
+	encoded, err := protojsonWrite.Marshal(redactedStatus(status))
 	if err != nil {
 		return err
 	}
@@ -189,6 +190,22 @@ func (s *Service) RecordStatus(ctx context.Context, node agentcontrol.AgentNode,
 		slog.Warn("network model: uplinks were not evaluated", "component", "network-model", "node", node.String(), "error", err)
 	}
 	return nil
+}
+
+// redactedStatus is status as it is stored and shown: the host firewall's
+// foreign DNAT rules keep their table, family, protocol and ports, but not
+// the address they forward to. Adoption of those rules runs on the report
+// in memory before it is stored, so nothing later needs the address, and no
+// device or administrator answer can return it. status itself is unchanged.
+func redactedStatus(status *networkv1.NetworkStatus) *networkv1.NetworkStatus {
+	if len(status.GetHostFirewall().GetForeignDnats()) == 0 {
+		return status
+	}
+	kept := proto.Clone(status).(*networkv1.NetworkStatus)
+	for _, rule := range kept.GetHostFirewall().GetForeignDnats() {
+		rule.ToHost = ""
+	}
+	return kept
 }
 
 // Status answers node's latest NetworkStatus, nil without one.
@@ -250,10 +267,20 @@ func NodeConfigMember(db *gorm.DB, node agentcontrol.AgentNode) (negotiated bool
 	return true, member, nil
 }
 
-// statusView is a device's latest status as the API shows it.
+// statusView is a device's latest status as the API shows it. A row stored
+// before the address was dropped is redacted again here, and one that does
+// not decode shows nothing rather than its raw text.
 func statusView(raw string) json.RawMessage {
 	if raw == "" {
 		return nil
 	}
-	return json.RawMessage(raw)
+	status := &networkv1.NetworkStatus{}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(raw), status); err != nil {
+		return nil
+	}
+	encoded, err := protojsonWrite.Marshal(redactedStatus(status))
+	if err != nil {
+		return nil
+	}
+	return json.RawMessage(encoded)
 }

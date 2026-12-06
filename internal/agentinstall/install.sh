@@ -2165,7 +2165,13 @@ main() {
   else
     install_kernel
   fi
-  cleanup_legacy
+  if ((NO_KERNEL)); then
+    # The machine's own forwarding (legacy nftables tables, gost) keeps
+    # working until the panel has adopted it: nothing is deleted or stopped.
+    note "--no-kernel: the legacy forward runtime is left in place; remove it yourself once the panel has taken the forwarding over"
+  else
+    cleanup_legacy
+  fi
   install_units
   join_control
   write_config
