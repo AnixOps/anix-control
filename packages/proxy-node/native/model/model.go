@@ -42,6 +42,8 @@ type Node struct {
 
 	ParentID *uint `gorm:"index" json:"parent_id"`
 
+	HostingType string `gorm:"size:16;not null;default:'standard'" json:"hosting_type"`
+
 	MonthlyLimit    *int64 `json:"monthly_limit"`
 	MonthlyUpload   int64  `gorm:"default:0" json:"monthly_upload"`
 	MonthlyDownload int64  `gorm:"default:0" json:"monthly_download"`
