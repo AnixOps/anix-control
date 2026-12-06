@@ -248,7 +248,7 @@ func (s *NodeService) hostingTypeUpdate(id uint, raw any) (string, error) {
 	}
 	if hosting == model.HostingBigCloud && s.db.Migrator().HasTable(&model.MeshMember{}) {
 		var members int64
-		ref := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(id)}.String()
+		ref := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(id)}.String() // #nosec G115 -- node ids are uint32 on every agent channel.
 		if err := s.db.Model(&model.MeshMember{}).Where("node_ref = ?", ref).Count(&members).Error; err != nil {
 			return "", err
 		}
@@ -694,7 +694,7 @@ func (s *NodeService) CreateProtocol(protocol *model.NodeProtocol) error {
 	if err := s.db.First(&node, protocol.NodeID).Error; err != nil {
 		return errors.New("节点不存在")
 	}
-	if big, err := bigcloud.Is(s.db, agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(node.ID)}.String()); err != nil {
+	if big, err := bigcloud.Is(s.db, agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(node.ID)}.String()); err != nil { // #nosec G115 -- node ids are uint32 on every agent channel.
 		return err
 	} else if big {
 		return fmt.Errorf("%w: it serves no protocol", bigcloud.ErrBigCloudNode)

@@ -70,7 +70,7 @@ func Refs(db *gorm.DB) (map[string]bool, error) {
 		return nil, fmt.Errorf("big-cloud nodes: %w", err)
 	}
 	for _, id := range ids {
-		refs[agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(id)}.String()] = true
+		refs[agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(id)}.String()] = true // #nosec G115 -- node ids are uint32 on every agent channel.
 	}
 	return refs, nil
 }
