@@ -789,6 +789,16 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 			return nil, nil, err
 		}
 		network["routing"] = map[string]any{"policy": policy, "paths": pathsValue(paths)}
+		// The node layer's waypoint_relay, for a waypoint of a delivered
+		// path in this region (the kernel that has paths has the switch);
+		// left out otherwise, never false.
+		waypoints, err := waypointRegions(db, deviceEntry(device.ID))
+		if err != nil {
+			return nil, nil, err
+		}
+		if waypoints[region.ID] {
+			network["waypoint_relay"] = true
+		}
 	}
 	// The region request, for a kernel that lists mesh_region_request_state.
 	if capabilities[FeatureRegionRequestState] {

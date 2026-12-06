@@ -746,3 +746,38 @@ func Paths(ctx context.Context, db *gorm.DB) ([]PathView, error) {
 	}
 	return answer, nil
 }
+
+// waypointRegions is the set of regions in which the member entry serves
+// as a waypoint of at least one delivered path: a path whose source is in
+// that region, whose members all resolve there and whose waypoints are
+// full nodes (the same test as deliveredPaths). Only the member's network
+// of such a region is given waypoint_relay (spec intranet-mesh section
+// 17.2.4, the node layer of each network): the kernel default is off, and
+// a node that is no waypoint never opens it.
+func waypointRegions(tx *gorm.DB, entry string) (map[uint]bool, error) {
+	var rows []model.MeshPath
+	if err := tx.Order("id ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	regions := map[uint]bool{}
+	for _, row := range rows {
+		if !slices.Contains(splitSubnets(row.Via), entry) {
+			continue
+		}
+		regionID, _, source, err := pathSource(tx, row.SourceRef)
+		if err != nil {
+			return nil, err
+		}
+		if !source || regionID == 0 || regions[regionID] {
+			continue
+		}
+		_, ok, err := resolvePath(tx, regionID, row)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			regions[regionID] = true
+		}
+	}
+	return regions, nil
+}

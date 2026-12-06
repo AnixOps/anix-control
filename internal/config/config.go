@@ -71,10 +71,20 @@ type Config struct {
 	Identity      IdentityConfig      `yaml:"identity"`
 	AgentControl  AgentControlConfig  `yaml:"agent_control"`
 	AgentInstall  AgentInstallConfig  `yaml:"agent_install"`
+	Mesh          MeshConfig          `yaml:"mesh"`
 	Alerts        AlertsConfig        `yaml:"alerts"`
 	// Deprecated records the deprecated keys the configuration sets
 	// (deprecated_keys.yaml): Load logs one warning per key.
 	Deprecated DeprecatedConfig `yaml:"-"`
+}
+
+// MeshConfig holds the operator switches of the intranet mesh.
+type MeshConfig struct {
+	// LegacyForwarding lets Control negotiate mesh_legacy_forwarding_v1 with
+	// Agents and deliver legacy-network migration forwarding grants. Off by
+	// default: with it off, the capability is not answered and no grant is
+	// compiled into the configuration sent to Agents. It is read at start.
+	LegacyForwarding bool `yaml:"legacy_forwarding"`
 }
 
 // ForwardConfig holds the switches of the v4.2 forwarding engines

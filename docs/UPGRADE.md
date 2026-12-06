@@ -11,6 +11,24 @@ Use this together with:
 - [`features.md`](features.md)
 - [`reference/sqlite-to-postgres-migration.md`](reference/sqlite-to-postgres-migration.md)
 
+## Upgrading To The Next Release: Migration Forwarding Grants And Schema Steps
+
+- **Migrations 0068, 0069 and 0070 cannot be undone in place.** There are no
+  down scripts: 0069 adds triggers and a function on the mesh and node tables,
+  0070 adds two columns to `v4_kernel_node_desired_config`. To roll back,
+  restore the backup taken before the upgrade and start the previous release.
+  Data written after the upgrade is lost.
+- **Migration routes are no longer in ordinary configuration.** After the
+  upgrade the ordinary mesh configuration no longer advertises routes between
+  a legacy network and a region network, in either direction. Those routes
+  come only from legacy-network forwarding grants, and grants stay off until
+  an administrator sets `mesh.legacy_forwarding: true` (default `false`, read
+  at start; [`reference/configuration.md`](reference/configuration.md)) and
+  the Agent also negotiates `mesh_legacy_forwarding_v1`. Until then there is no
+  route between a legacy network and its region network. This is expected,
+  not a regression. Keep the switch off until the forwarding path has passed
+  its two-way traffic and withdrawal acceptance.
+
 ## Upgrading To The Release After 5.0.11: Package Hosts Use No Sockets
 
 Since 5.0.11 the kernel and the built-in package hosts, all inside Control,

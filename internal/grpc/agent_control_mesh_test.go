@@ -64,8 +64,39 @@ func meshLegacyForwardingHello() []*agentv1pb.Capability {
 	})
 }
 
+// enableMeshLegacyForwarding turns the administrator's switch
+// mesh.legacy_forwarding on for the test; it is off by default.
+func enableMeshLegacyForwarding(t *testing.T) {
+	t.Helper()
+	previous := meshLegacyForwardingEnabled
+	meshLegacyForwardingEnabled = func() bool { return true }
+	t.Cleanup(func() { meshLegacyForwardingEnabled = previous })
+}
+
+// With the switch off (the default) the capability is not answered, whatever
+// the Agent offers, and no grant reaches the session.
+func TestAgentControlMeshLegacyForwardingSwitchOff(t *testing.T) {
+	enableMesh(t)
+	require.False(t, meshLegacyForwardingEnabled())
+	server := newTestAgentControlServer(NewAgentControlManager())
+	for _, kind := range []string{agentcontrol.NodeKindProxy, agentcontrol.NodeKindForward} {
+		principal := agentPrincipal{Node: agentcontrol.AgentNode{Kind: kind, ID: 1}}
+		offered := server.sessionCapabilities(principal, meshLegacyForwardingHello())
+		require.False(t, agentcontrol.HasCapabilityVersion(offered, agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1), kind)
+	}
+
+	env := newConfigTestEnvironment(t)
+	streams := NewAgentStreams(env.manager, nil)
+	session := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	snapshot := session.next().GetConfig()
+	require.NotNil(t, snapshot)
+	require.NotContains(t, string(snapshot.GetConfigJson()), `"legacy_forwarding"`)
+	require.False(t, streams.MeshLegacyForwardingNegotiated(env.agentNode(), session.helloAck.GetSessionId()))
+}
+
 func TestAgentControlMeshLegacyForwardingNegotiation(t *testing.T) {
 	enableMesh(t)
+	enableMeshLegacyForwarding(t)
 	server := newTestAgentControlServer(NewAgentControlManager())
 	for _, kind := range []string{agentcontrol.NodeKindProxy, agentcontrol.NodeKindForward} {
 		principal := agentPrincipal{Node: agentcontrol.AgentNode{Kind: kind, ID: 1}}
@@ -90,6 +121,7 @@ func TestAgentControlMeshLegacyForwardingNegotiation(t *testing.T) {
 
 func TestAgentControlMeshLegacyForwardingSessionSupersession(t *testing.T) {
 	enableMesh(t)
+	enableMeshLegacyForwarding(t)
 	env := newConfigTestEnvironment(t)
 	streams := NewAgentStreams(env.manager, nil)
 	node := env.agentNode()

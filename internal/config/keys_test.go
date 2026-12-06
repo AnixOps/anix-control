@@ -26,7 +26,7 @@ func TestOperatorKeysAreTheDesignTable(t *testing.T) {
 	}
 	assert.Equal(t, []string{"domain", "tls.mode", "tls.cert_file", "tls.key_file", "listen", "grpc.port", "grpc.public_name", "grpc.edge_proxies", "grpc.relay_sources", "subscribe_path", "source_url", "data_dir",
 		"database.driver", "database.host", "database.port", "database.username", "database.password", "database.database", "database.dsn",
-		"database.sslmode", "database.timezone", "database.log_level", "database.max_idle_conns", "database.max_open_conns", "database.conn_max_lifetime"}, paths)
+		"database.sslmode", "database.timezone", "database.log_level", "database.max_idle_conns", "database.max_open_conns", "database.conn_max_lifetime", "mesh.legacy_forwarding"}, paths)
 }
 
 // Every key an earlier release or template knew is an operator key or in
