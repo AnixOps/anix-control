@@ -76,6 +76,10 @@ message DeviceCapabilities {
   // (inclusive). Zero means the default range 20000–20999.
   uint32 routing_first = 3;
   uint32 routing_last = 4;
+  // The device applies KernelForwards itself with nftables, with or without
+  // a kernel core. A device that does not set it applies them only
+  // alongside a core.
+  bool kernel_forwards = 5;
 }
 
 // NetworkPlan is one managed device's whole network: what it listens on,
@@ -527,6 +531,42 @@ message NetworkStatus {
   int64 observed_at_unix_ms = 7;
   repeated PortForwardStatus port_forwards = 8;
   repeated ReverseProxyStatus reverse_proxies = 9;
+  // What the Agent sees of the host's own nftables; unset when it does not
+  // report it.
+  HostFirewall host_firewall = 10;
+}
+
+// HostFirewall is the Agent's read-only view of the host's nftables, besides
+// the table the Agent owns.
+message HostFirewall {
+  // DNAT rules in nft tables the Agent does not own. At most 256.
+  repeated ForeignDnat foreign_dnats = 1;
+  // The boot nftables configuration contains "flush ruleset", which clears
+  // the Agent's table when it is reloaded.
+  bool flush_ruleset_at_boot = 2;
+  // The boot configuration file that was examined; empty when none.
+  string boot_config_path = 3;
+  // When the Agent last restored its table after an outside change; 0 when
+  // it never did.
+  int64 table_restored_at_unix_ms = 4;
+  // A short lower-case cloud provider id from the cloud metadata service
+  // (aliyun, tencent, huawei, baidu, volcengine, ucloud, jd, ksyun), or
+  // empty.
+  string cloud_provider = 5;
+}
+
+// ForeignDnat is one DNAT rule of an nft table the Agent does not own, one
+// entry per protocol.
+message ForeignDnat {
+  string table = 1;
+  // The table's family: "ip", "ip6" or "inet".
+  string family = 2;
+  // "tcp" or "udp".
+  string protocol = 3;
+  uint32 port = 4;
+  string to_host = 5;
+  // Equal to port when the rule keeps the port.
+  uint32 to_port = 6;
 }
 
 // ReverseProxyStatus is a reverse proxy listener's state and bytes,
