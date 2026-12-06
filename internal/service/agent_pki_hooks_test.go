@@ -7,6 +7,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
 	"github.com/AnixOps/anix-control/v5/internal/cache"
+	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -158,4 +159,57 @@ func TestAgentPKITablesAreProtected(t *testing.T) {
 		assert.True(t, protectedKernelTable(table), table)
 		assert.Error(t, validateManifestCapabilities([]string{CapabilityStorage, "kernel.storage.adopt:" + table}), table)
 	}
+}
+
+func TestSwitchToBigCloudRevokesUnusedInstallTokens(t *testing.T) {
+	features.SetVersion("5.0.0-rc.1.dev.1")
+	t.Cleanup(func() { features.SetVersion("5.0.0") })
+	db := agentPKIHookDB(t)
+	nodes := &NodeService{db: db}
+	node := model.Node{Name: "proxy", Status: model.NodeStatusOnline}
+	require.NoError(t, db.Create(&node).Error)
+	other := model.Node{Name: "other", Status: model.NodeStatusOnline}
+	require.NoError(t, db.Create(&other).Error)
+
+	now := time.Now()
+	seed := func(id string, nodeID uint, kind string, used bool) {
+		row := model.AgentEnrollment{
+			ID: id, NodeKind: kind, NodeID: nodeID, Cluster: "default",
+			Method: model.AgentEnrollmentMethodCredential, CreatedAt: now,
+		}
+		if used {
+			row.UsedAt = &now
+		}
+		require.NoError(t, db.Create(&row).Error)
+	}
+	seed("unused", node.ID, agentcontrol.NodeKindProxy, false)
+	seed("used", node.ID, agentcontrol.NodeKindProxy, true)
+	seed("forward", node.ID, agentcontrol.NodeKindForward, false)
+	seed("other-node", other.ID, agentcontrol.NodeKindProxy, false)
+	reason := func(id string) (bool, string) {
+		var row model.AgentEnrollment
+		require.NoError(t, db.First(&row, "id = ?", id).Error)
+		return row.RevokedAt != nil, row.RevokeReason
+	}
+
+	// A change that is not the switch leaves the token alone.
+	require.NoError(t, nodes.UpdateNode(node.ID, map[string]any{"name": "renamed"}))
+	revoked, _ := reason("unused")
+	assert.False(t, revoked)
+
+	require.NoError(t, nodes.UpdateNode(node.ID, map[string]any{"hosting_type": "big_cloud"}))
+	revoked, why := reason("unused")
+	assert.True(t, revoked)
+	assert.Equal(t, agentpki.RevokeReasonBigCloudHosting, why)
+	for _, id := range []string{"used", "forward", "other-node"} {
+		revoked, _ = reason(id)
+		assert.False(t, revoked, id)
+	}
+
+	// A token issued for the big-cloud node (with a relay) survives a save
+	// that keeps it big_cloud.
+	seed("again", node.ID, agentcontrol.NodeKindProxy, false)
+	require.NoError(t, nodes.UpdateNode(node.ID, map[string]any{"hosting_type": "big_cloud"}))
+	revoked, _ = reason("again")
+	assert.False(t, revoked)
 }

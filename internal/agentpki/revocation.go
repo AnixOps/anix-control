@@ -23,6 +23,10 @@ const (
 	// RevokeReasonNodeRejected: an administrator rejected a node that
 	// joined a group requiring approval (internal/nodegroup).
 	RevokeReasonNodeRejected = "node_rejected"
+	// RevokeReasonBigCloudHosting: the node became a big-cloud node, which
+	// is installed only through a relay; a token issued before may name a
+	// direct command.
+	RevokeReasonBigCloudHosting = "big_cloud_hosting"
 )
 
 // revocationEpoch changes whenever this process revokes agent
@@ -85,6 +89,21 @@ func RevokeNode(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, r
 	// writes is dropped again.
 	revocationEpoch.Add(1)
 	return nil
+}
+
+// RevokeUnusedEnrollmentCredentials revokes the one-time enrollment
+// credentials of node that are neither used nor revoked, in db, which may be
+// a transaction. Its certificates and used enrollments stay: an Agent that
+// is installed keeps running. A database without the enrollment table has
+// nothing to revoke.
+func RevokeUnusedEnrollmentCredentials(db *gorm.DB, node agentcontrol.AgentNode, reason string) error {
+	if db == nil || !node.Valid() || !db.Migrator().HasTable(&model.AgentEnrollment{}) {
+		return nil
+	}
+	return db.Model(&model.AgentEnrollment{}).
+		Where("node_kind = ? AND node_id = ? AND method = ? AND used_at IS NULL AND revoked_at IS NULL",
+			node.Kind, node.ID, model.AgentEnrollmentMethodCredential).
+		Updates(map[string]any{"revoked_at": time.Now().UTC(), "revoke_reason": reason}).Error
 }
 
 // ForgetRevocations drops every cached revocation answer of this process.

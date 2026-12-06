@@ -224,7 +224,8 @@ export default {
       warnings: {
         no_relay: 'No mainland relay is set for this big-cloud node',
         upgrade_agent: 'The Agent needs an upgrade',
-        flush_ruleset_at_boot: "The machine's boot configuration contains flush ruleset: a reload clears the panel's rules. The Agent restores them automatically."
+        flush_ruleset_at_boot: "The machine's boot configuration contains flush ruleset: a reload clears the panel's rules. The Agent restores them automatically.",
+        reinstall_through_relay: 'The Agent was installed before this node was last changed and may connect to the panel directly. Reinstall it with --no-kernel through a relay.'
       },
       lastRestored: 'Last automatic restore: {time}'
     },

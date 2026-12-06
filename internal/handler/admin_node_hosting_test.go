@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	networkv1 "github.com/AnixOps/anix-control/sdk/api/network/v1"
 	"github.com/AnixOps/anix-control/v5/internal/features"
@@ -104,4 +105,39 @@ func TestNodeHostingViewSuggestsBigCloud(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, view.FeatureEnabled)
 	require.False(t, view.SuggestBigCloud)
+}
+
+func TestNodeHostingViewWarnsOfAnAgentInstalledBeforeTheLastChange(t *testing.T) {
+	db := hostingDB(t)
+	require.NoError(t, db.AutoMigrate(&model.AgentEnrollment{}))
+	group := model.NodeGroup{Name: "cn", JoinTokenHash: "h", JoinTokenSealed: "s", ResetDay: 1, Rate: 1, Relays: `["relay.example.com:7443"]`}
+	require.NoError(t, db.Create(&group).Error)
+	node := model.Node{ID: 8, Name: "cloud", Host: "c.example.com", HostingType: model.HostingBigCloud, NodeGroupID: &group.ID}
+	require.NoError(t, db.Create(&node).Error)
+	hostingRecord(t, db, "proxy-8", &networkv1.DeviceCapabilities{KernelForwards: true}, &networkv1.NetworkStatus{})
+
+	view, err := nodeHostingView(db, 8)
+	require.NoError(t, err)
+	require.Empty(t, view.Warnings, "no Agent enrolled")
+
+	// An Agent enrolled before the node's last update (the switch).
+	used := node.UpdatedAt.Add(-time.Hour)
+	enrollment := model.AgentEnrollment{
+		ID: "e1", NodeKind: "proxy", NodeID: 8, Cluster: "c", Method: model.AgentEnrollmentMethodCredential, UsedAt: &used, CreatedAt: used,
+	}
+	require.NoError(t, db.Create(&enrollment).Error)
+	view, err = nodeHostingView(db, 8)
+	require.NoError(t, err)
+	require.Equal(t, []string{HostingWarningReinstallViaRelay}, hostingCodes(view))
+
+	// A reinstall after the switch, or a revoked enrollment, clears it.
+	later := node.UpdatedAt.Add(time.Hour)
+	require.NoError(t, db.Model(&enrollment).Update("used_at", later).Error)
+	view, err = nodeHostingView(db, 8)
+	require.NoError(t, err)
+	require.Empty(t, view.Warnings)
+	require.NoError(t, db.Model(&enrollment).Updates(map[string]any{"used_at": used, "revoked_at": later}).Error)
+	view, err = nodeHostingView(db, 8)
+	require.NoError(t, err)
+	require.Empty(t, view.Warnings)
 }

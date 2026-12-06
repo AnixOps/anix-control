@@ -218,10 +218,17 @@ func (s *NodeService) UpdateNode(id uint, updates map[string]any) error {
 				return err
 			}
 		}
+		becomesBigCloud, err := becomesBigCloudTx(tx, id, updates)
+		if err != nil {
+			return err
+		}
 		if err := updateNodeColumnsTx(tx, id, updates); err != nil {
 			return err
 		}
 		if err := revokeProxyNodeAgentsIfDisabled(tx, id, updates); err != nil {
+			return err
+		}
+		if err := revokeInstallTokensIfBigCloud(tx, id, becomesBigCloud); err != nil {
 			return err
 		}
 		if !groupChanges {

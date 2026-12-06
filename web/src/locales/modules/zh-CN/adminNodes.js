@@ -224,7 +224,8 @@ export default {
       warnings: {
         no_relay: '大厂云节点未配置大陆中继',
         upgrade_agent: '需升级 Agent',
-        flush_ruleset_at_boot: '机器开机配置含 flush ruleset，重载会清掉面板规则；Agent 会自动恢复'
+        flush_ruleset_at_boot: '机器开机配置含 flush ruleset，重载会清掉面板规则；Agent 会自动恢复',
+        reinstall_through_relay: 'Agent 在节点最近一次变更前安装，可能直连面板；请通过中继以 --no-kernel 重新安装'
       },
       lastRestored: '最近一次自动恢复：{time}'
     },

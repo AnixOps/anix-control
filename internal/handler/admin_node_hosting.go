@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	networkv1 "github.com/AnixOps/anix-control/sdk/api/network/v1"
@@ -21,6 +22,9 @@ const (
 	HostingWarningNoRelay      = "no_relay"
 	HostingWarningUpgradeAgent = "upgrade_agent"
 	HostingWarningFlushRuleset = "flush_ruleset_at_boot"
+	// HostingWarningReinstallViaRelay: the node's Agent was enrolled before
+	// the node's last change, so it may have been installed directly.
+	HostingWarningReinstallViaRelay = "reinstall_through_relay"
 )
 
 // AdminNodeHostingHandler answers a node's hosting view: its hosting type
@@ -92,7 +96,7 @@ func (h *AdminNodeHostingHandler) Get(c *gin.Context) {
 
 func nodeHostingView(db *gorm.DB, id uint32) (NodeHostingView, error) {
 	var nodes []model.Node
-	if err := db.Select("id", "hosting_type").Where("id = ?", id).Limit(1).Find(&nodes).Error; err != nil {
+	if err := db.Select("id", "hosting_type", "updated_at").Where("id = ?", id).Limit(1).Find(&nodes).Error; err != nil {
 		return NodeHostingView{}, err
 	}
 	if len(nodes) == 0 {
@@ -150,5 +154,31 @@ func nodeHostingView(db *gorm.DB, id uint32) (NodeHostingView, error) {
 			Code: HostingWarningFlushRuleset, Message: "机器开机配置含 flush ruleset，重载会清掉面板规则；Agent 会自动恢复",
 		})
 	}
+	direct, err := agentEnrolledBefore(db, node, nodes[0].UpdatedAt)
+	if err != nil {
+		return view, err
+	}
+	if direct {
+		view.Warnings = append(view.Warnings, HostingWarning{
+			Code: HostingWarningReinstallViaRelay, Message: "Agent 在节点最近一次变更前安装，可能直连面板；请通过中继以 --no-kernel 重新安装",
+		})
+	}
 	return view, nil
+}
+
+// agentEnrolledBefore tells whether node has a live Agent enrollment that was
+// used before changedAt. Control does not record the path an Agent connects
+// by (a relay's PROXY v2 header replaces the peer address), so this is the
+// signal that is knowable: the install predates the node's last update,
+// which includes switching it to big_cloud, and so predates the relay
+// requirement that update may have brought.
+func agentEnrolledBefore(db *gorm.DB, node agentcontrol.AgentNode, changedAt time.Time) (bool, error) {
+	if changedAt.IsZero() || !db.Migrator().HasTable(&model.AgentEnrollment{}) {
+		return false, nil
+	}
+	var count int64
+	err := db.Model(&model.AgentEnrollment{}).
+		Where("node_kind = ? AND node_id = ? AND used_at IS NOT NULL AND used_at < ? AND revoked_at IS NULL", node.Kind, node.ID, changedAt).
+		Count(&count).Error
+	return count > 0, err
 }
