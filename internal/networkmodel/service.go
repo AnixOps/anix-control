@@ -19,6 +19,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	networkv1 "github.com/AnixOps/anix-control/sdk/api/network/v1"
 	"github.com/AnixOps/anix-control/sdk/network"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/modulepki"
@@ -698,6 +699,19 @@ func loadDevices(db *gorm.DB) (map[string]Device, []model.NetworkDevice, error) 
 		}
 		devices[row.NodeRef] = Device{PublicKeys: keys}
 	}
+	big, err := bigcloud.Refs(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	reported := map[string]model.NetworkDevice{}
+	for _, row := range rows {
+		reported[row.NodeRef] = row
+	}
+	for ref := range big {
+		device := devices[ref]
+		device.HoldKernelForwards = !kernelForwardsOf(reported[ref])
+		devices[ref] = device
+	}
 	return devices, rows, nil
 }
 
@@ -743,6 +757,11 @@ func requireNodes(tx *gorm.DB, doc *Document) error {
 		}
 		if count == 0 {
 			return fmt.Errorf("%w: %s", ErrUnknownNode, line.Node)
+		}
+		// A big-cloud node only forwards with nftables: it has no line, so
+		// no ingress, egress or exit.
+		if err := bigcloud.Refuse(tx, line.Node, "have a line, ingress or egress in the network model"); err != nil {
+			return err
 		}
 	}
 	return nil

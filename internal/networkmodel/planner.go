@@ -17,7 +17,16 @@ import (
 // public keys its Agent reported (NetworkStatus.public_keys, by kind).
 type Device struct {
 	PublicKeys map[string]string
+	// HoldKernelForwards keeps the device's kernel forwards out of its plan:
+	// it is a big-cloud node (internal/bigcloud) whose Agent has not said it
+	// applies kernel forwards without a kernel core
+	// (DeviceCapabilities.kernel_forwards).
+	HoldKernelForwards bool
 }
+
+// UpgradeAgentReason starts the reason of a kernel forward held for a
+// big-cloud node whose Agent is too old to apply it.
+const UpgradeAgentReason = "需升级 Agent"
 
 // Pending is a path the planner left out of the plans for now, and why:
 // an ANX-Line transport whose accepting device has not reported its

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/netline"
 	"github.com/AnixOps/anix-control/v5/internal/networkmodel"
@@ -42,7 +43,7 @@ func (h *NetworkModelHandler) modelError(c *gin.Context, err error) {
 		kernelError(c, http.StatusConflict, "revision_conflict", err.Error())
 	case errors.Is(err, networkmodel.ErrNotFound):
 		kernelError(c, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, networkmodel.ErrUnknownNode):
+	case errors.Is(err, networkmodel.ErrUnknownNode), errors.Is(err, bigcloud.ErrBigCloudNode):
 		kernelError(c, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, networkmodel.ErrNoKEK):
 		kernelError(c, http.StatusConflict, "kek_required", err.Error())

@@ -55,6 +55,11 @@ var registry = []Feature{
 	// every build since the kernel runs the mesh. The entry and its checks
 	// stay for one more release.
 	{Name: "mesh", Description: "Intranet mesh: regions, fixed addresses and the nodes' mesh configuration", Stage: StageStable},
+	// Big-cloud machines that forward with the Agent's nftables
+	// (internal/bigcloud): a node's hosting type, the checks that keep such a
+	// node to nftables forwarding, and the adoption of the rules it already
+	// holds.
+	{Name: "big-cloud-nft", Description: "Big-cloud nodes: Agent-only machines that forward with nftables, host firewall report and adopted rules", Stage: StageDev},
 }
 
 var devBuild atomic.Bool

@@ -10,6 +10,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/agentinstall"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/branding"
 	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/database"
@@ -197,11 +198,17 @@ func (h *AgentInstallHandler) CreateInstallToken(c *gin.Context) {
 		kernelDBError(c, err)
 		return
 	}
+	// A big-cloud node runs only the Agent.
+	noKernel, err := bigcloud.Is(database.GetDB().WithContext(c.Request.Context()), node.String())
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
 	_, signatureErr := agentinstall.LoadSignature(cfg.AgentInstall.SignatureFile, cfg.Plugins.OfficialPublicKey)
 	c.Header("Cache-Control", "no-store")
 	kernelData(c, http.StatusCreated, installTokenResponse{
 		Enrollment: row, Credential: credential, Node: node.String(), ExpiresAt: expires,
-		AgentVersion: settings.AgentVersion, Commands: settings.RoutedCommands(credential, route.Relays, route.ReleaseCaches),
+		AgentVersion: settings.AgentVersion, Commands: settings.NodeCommands(credential, route.Relays, route.ReleaseCaches, noKernel),
 		Script: installScriptInfo{
 			URL: settings.ControlURL + "/install.sh", SignatureURL: settings.ControlURL + "/install.sh.sig", Signed: signatureErr == nil,
 		},

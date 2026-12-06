@@ -209,7 +209,24 @@ export default {
       status: 'Status',
       parent: 'Parent node',
       monthlyLimit: 'Monthly quota',
-      monthlyResetDay: 'Monthly reset day'
+      monthlyResetDay: 'Monthly reset day',
+      hostingType: 'Hosting type'
+    },
+    hosting: {
+      standard: 'Standard',
+      bigCloud: 'Big cloud',
+      help: 'Big cloud is a mainland big-cloud machine: it runs only the Agent, reaches the panel through a mainland relay and forwards with nftables only.',
+      suggest: '{provider} detected: it can be set to big cloud',
+      providers: {
+        aliyun: 'Alibaba Cloud', tencent: 'Tencent Cloud', huawei: 'Huawei Cloud', baidu: 'Baidu AI Cloud',
+        volcengine: 'Volcano Engine', ucloud: 'UCloud', jd: 'JD Cloud', ksyun: 'Kingsoft Cloud'
+      },
+      warnings: {
+        no_relay: 'No mainland relay is set for this big-cloud node',
+        upgrade_agent: 'The Agent needs an upgrade',
+        flush_ruleset_at_boot: "The machine's boot configuration contains flush ruleset: a reload clears the panel's rules. The Agent restores them automatically."
+      },
+      lastRestored: 'Last automatic restore: {time}'
     },
     placeholders: {
       name: 'hk-01',

@@ -897,6 +897,9 @@ func saveBridge(tx *gorm.DB, id uint, input BridgeInput, now time.Time) (model.M
 		if err != nil {
 			return row, invalid("node: proxy-<id> or forward-<id>")
 		}
+		if err := refuseBigCloud(tx, node.String()); err != nil {
+			return row, err
+		}
 		row = model.MeshExternalBridge{NodeRef: node.String(), CreatedAt: now}
 		var count int64
 		if err := tx.Model(&model.MeshExternalBridge{}).Where("node_ref = ?", row.NodeRef).Count(&count).Error; err != nil {

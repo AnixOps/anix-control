@@ -115,6 +115,11 @@ func (s *AgentControlGRPCServer) handleNetworkStatus(connection *AgentControlCon
 			slog.Warn("failed to meter agent port forwards", "component", "agent-control", "node", node.String(), "error", err)
 		}
 	}
+	if len(status.GetHostFirewall().GetForeignDnats()) > 0 {
+		if _, err := kernelforward.New(databaseForAgentChecks()).AdoptForeignDnats(ctx, node, status); err != nil {
+			slog.Warn("failed to adopt the host's forwarding rules", "component", "agent-control", "node", node.String(), "error", err)
+		}
+	}
 	agentPackageReportMetrics.result(packageReportAccepted)
 }
 

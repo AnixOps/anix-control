@@ -37,6 +37,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -653,6 +654,9 @@ func addNode(ctx context.Context, db *gorm.DB, regionID uint, node agentcontrol.
 		if _, err := lookupNode(tx, node.String()); err != nil {
 			return err
 		}
+		if err := refuseBigCloud(tx, node.String()); err != nil {
+			return err
+		}
 		var region model.MeshRegion
 		if err := findRegion(tx, regionID, &region); err != nil {
 			return err
@@ -948,6 +952,19 @@ type nodeInfo struct{ name, host string }
 
 // lookupNode answers a node's name and host; ErrNotFound when it does not
 // exist.
+// refuseBigCloud refuses a big-cloud node (internal/bigcloud) as a member,
+// bridge or boundary of the mesh: it runs only the Agent and forwards with
+// nftables.
+func refuseBigCloud(tx *gorm.DB, ref string) error {
+	if err := bigcloud.Refuse(tx, ref, "join the mesh"); err != nil {
+		if errors.Is(err, bigcloud.ErrBigCloudNode) {
+			return conflict("%v", err)
+		}
+		return err
+	}
+	return nil
+}
+
 func lookupNode(tx *gorm.DB, ref string) (nodeInfo, error) {
 	node, err := agentcontrol.ParseAgentNode(ref)
 	if err != nil {

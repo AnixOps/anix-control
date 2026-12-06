@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/sdk/v2compat"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/cache"
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/model"
@@ -129,6 +131,11 @@ func (s *NodeService) CreateNode(node *model.Node) error {
 	node.Protocols = nil
 
 	node.Status = model.NodeStatusPending
+	hosting, err := bigcloud.Normalize(node.HostingType)
+	if err != nil {
+		return err
+	}
+	node.HostingType = hosting
 
 	// 创建节点 + 默认协议 (事务)
 	return s.db.Transaction(func(tx *gorm.DB) error {
@@ -139,6 +146,10 @@ func (s *NodeService) CreateNode(node *model.Node) error {
 			return err
 		}
 
+		// A big-cloud node runs no core, so it serves no protocol.
+		if node.HostingType == model.HostingBigCloud {
+			return nodesecrets.Sync(tx, nodesecrets.TableNode, node.ID)
+		}
 		// 创建默认 VMess 协议
 		defaultPort := node.Port
 		if defaultPort == 0 {
@@ -183,6 +194,13 @@ func (s *NodeService) UpdateNode(id uint, updates map[string]any) error {
 			return err
 		}
 	}
+	if raw, ok := updates["hosting_type"]; ok {
+		hosting, err := s.hostingTypeUpdate(id, raw)
+		if err != nil {
+			return err
+		}
+		updates["hosting_type"] = hosting
+	}
 	if err := s.keepNodeRawConfigUpdate(id, updates); err != nil {
 		return err
 	}
@@ -215,6 +233,39 @@ func (s *NodeService) UpdateNode(id uint, updates map[string]any) error {
 		}
 		return subscriber.RecordNodeGroupChangeTx(tx, previousGroup, nextGroup, time.Now())
 	})
+}
+
+// hostingTypeUpdate checks a new hosting type of node id. A node in a mesh
+// region cannot become a big-cloud node.
+func (s *NodeService) hostingTypeUpdate(id uint, raw any) (string, error) {
+	text, ok := raw.(string)
+	if !ok {
+		return "", bigcloud.ErrInvalidHostingType
+	}
+	hosting, err := bigcloud.Normalize(text)
+	if err != nil {
+		return "", err
+	}
+	if hosting == model.HostingBigCloud && s.db.Migrator().HasTable(&model.MeshMember{}) {
+		var members int64
+		ref := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(id)}.String()
+		if err := s.db.Model(&model.MeshMember{}).Where("node_ref = ?", ref).Count(&members).Error; err != nil {
+			return "", err
+		}
+		if members > 0 {
+			return "", fmt.Errorf("%w: the node is in a mesh region", bigcloud.ErrBigCloudNode)
+		}
+	}
+	if hosting == model.HostingBigCloud {
+		var protocols int64
+		if err := s.db.Model(&model.NodeProtocol{}).Where("node_id = ?", id).Count(&protocols).Error; err != nil {
+			return "", err
+		}
+		if protocols > 0 {
+			return "", fmt.Errorf("%w: delete the node's protocols first, it serves none", bigcloud.ErrBigCloudNode)
+		}
+	}
+	return hosting, nil
 }
 
 // lockNodeGroupTx reads the node's group under its row lock, so that
@@ -642,6 +693,11 @@ func (s *NodeService) CreateProtocol(protocol *model.NodeProtocol) error {
 	var node model.Node
 	if err := s.db.First(&node, protocol.NodeID).Error; err != nil {
 		return errors.New("节点不存在")
+	}
+	if big, err := bigcloud.Is(s.db, agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: uint32(node.ID)}.String()); err != nil {
+		return err
+	} else if big {
+		return fmt.Errorf("%w: it serves no protocol", bigcloud.ErrBigCloudNode)
 	}
 	keepNodeProtocolSecrets(protocol)
 	if _, err := ensureRealityKeyPair(protocol); err != nil {

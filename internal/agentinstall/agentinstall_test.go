@@ -171,6 +171,39 @@ func TestRenderCommand(t *testing.T) {
 	assert.True(t, strings.HasPrefix(sameHost, "curl -fsSL --connect-to ctl.example.com:443:relay-a.example.cn:443 https://ctl.example.com/install.sh | sudo bash"), sameHost)
 }
 
+// A big-cloud node's command carries --no-kernel after the region route, and
+// the script accepts it with --relay and --offline.
+func TestRenderCommandNoKernel(t *testing.T) {
+	command := RenderCommand(CommandInput{
+		ControlURL: "https://ctl.example.com", ScriptURL: "https://ctl.example.com/install.sh",
+		Token: "anixagt_TOKEN", Mirror: MirrorControl, Relays: []string{"relay-a.example.cn:50051"},
+		ReleaseCaches: []string{"https://relay-a.example.cn:8443"}, NoKernel: true,
+	})
+	assert.True(t, strings.HasSuffix(command, " --relay relay-a.example.cn:50051 --release-cache https://relay-a.example.cn:8443 --no-kernel"), command)
+	plain := RenderCommand(CommandInput{ControlURL: "https://ctl.example.com", ScriptURL: "https://ctl.example.com/install.sh", Token: "anixagt_TOKEN"})
+	assert.NotContains(t, plain, "--no-kernel")
+
+	settings := Settings{ControlURL: "https://ctl.example.com", GRPCTarget: "ctl.example.com:50051", AgentVersion: "v4.2.0", ControlVersion: "v4.2.0"}
+	for _, c := range settings.NodeCommands("anixagt_TOKEN", nil, nil, true) {
+		assert.True(t, strings.HasSuffix(c.Command, " --no-kernel"), c.Command)
+	}
+	for _, c := range settings.RoutedCommands("anixagt_TOKEN", nil, nil) {
+		assert.NotContains(t, c.Command, "--no-kernel")
+	}
+}
+
+func TestScriptNoKernel(t *testing.T) {
+	script := string(Script)
+	assert.Contains(t, script, "--no-kernel) NO_KERNEL=1 ;;")
+	assert.Contains(t, script, `"NetworkOnly": true,`)
+	assert.Contains(t, script, `if ((NO_KERNEL)); then
+    KERNEL_STATE="not installed (--no-kernel`)
+	// nftables.service and the host's rule file are never touched.
+	for _, forbidden := range []string{"systemctl enable nftables", "systemctl start nftables", "systemctl reload nftables", "systemctl restart nftables", "nft -f", "> /etc/nftables.conf", ">/etc/nftables.conf"} {
+		assert.NotContains(t, script, forbidden)
+	}
+}
+
 func TestSettingsCommands(t *testing.T) {
 	settings := Settings{
 		ControlURL: "https://ctl.example.com:8443", GRPCTarget: "ctl.example.com:50051",

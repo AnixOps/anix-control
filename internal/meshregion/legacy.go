@@ -667,6 +667,9 @@ func AddLegacyBridge(ctx context.Context, db *gorm.DB, id uint, input LegacyBrid
 			(prefix.Bits() < 31 && (address == prefix.Addr() || address == broadcastOf(prefix))) {
 			return invalid("address: a host address inside %s", prefix)
 		}
+		if err := refuseBigCloud(tx, node.String()); err != nil {
+			return err
+		}
 		// Locked, as removing a node locks it: a node leaving at the same
 		// time is not made a bridge.
 		if _, err := homeOf(forUpdate(tx), node.String()); err != nil {

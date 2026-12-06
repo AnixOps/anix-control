@@ -314,6 +314,13 @@ describe('node data', () => {
     })
   })
 
+  it('sends the hosting type only for a node that has one', () => {
+    const form = nodeFormFrom({ id: 3, name: 'cloud', host: 'a.example', status: 1, hosting_type: 'big_cloud' })
+    expect(form.hosting_type).toBe('big_cloud')
+    expect(buildNodePayload(form).hosting_type).toBe('big_cloud')
+    expect(buildNodePayload(nodeFormFrom({ id: 4, name: 'x', host: 'b.example', status: 1 }))).not.toHaveProperty('hosting_type')
+  })
+
   it('leaves the node and its descendants out of the parent candidates', () => {
     const nodes = [{ id: 1 }, { id: 2, parent_id: 1 }, { id: 3, parent_id: 2 }, { id: 4 }]
     expect(parentCandidatesFor(nodes, { id: 1 }).map(n => n.id)).toEqual([4])

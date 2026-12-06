@@ -165,6 +165,13 @@ export function getNodeLogs(id, params) {
   })
 }
 
+export function getNodeHosting(id) {
+  return request({
+    url: `/admin/nodes/${id}/hosting`,
+    method: 'get'
+  })
+}
+
 export function updateNode(id, data) {
   return request({
     url: `/admin/nodes/${id}`,
@@ -945,6 +952,7 @@ export default {
   getNode,
   getNodeStats,
   getNodeLogs,
+  getNodeHosting,
   updateNode,
   deleteNode,
   syncNodeProtocol,

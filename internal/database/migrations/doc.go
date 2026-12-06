@@ -273,4 +273,6 @@
 //     authority for mesh migration forwarding, advanced by source row writes.
 //   - 0070_mesh_forwarding_delivery_binding: generation and Agent stream
 //     accepting the migration authorization of a desired configuration.
+//   - 0071_node_hosting_type: how a node's machine is hosted
+//     (v5_node.hosting_type: standard or big_cloud, internal/bigcloud).
 package migrations

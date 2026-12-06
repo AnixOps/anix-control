@@ -36,6 +36,9 @@ func AddAutoNode(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode, 
 		if _, err := lookupNode(tx, row.NodeRef); err != nil {
 			return err
 		}
+		if err := refuseBigCloud(tx, row.NodeRef); err != nil {
+			return err
+		}
 		var members, waiting int64
 		if err := tx.Model(&model.MeshMember{}).Where("node_ref = ?", row.NodeRef).Count(&members).Error; err != nil {
 			return err
@@ -182,6 +185,9 @@ func placeAutoNode(ctx context.Context, db *gorm.DB, node agentcontrol.AgentNode
 		}
 		if members == 0 {
 			if _, err := lookupNode(tx, node.String()); err != nil {
+				return err
+			}
+			if err := refuseBigCloud(tx, node.String()); err != nil {
 				return err
 			}
 			row, err := join(tx, region, node.String(), true, false, now)

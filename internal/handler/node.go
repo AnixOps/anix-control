@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/quota"
 	"github.com/AnixOps/anix-control/v5/internal/service"
@@ -34,7 +35,7 @@ func NewNodeHandler() *NodeHandler {
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body model.Node true "节点信息"
+// @Param request body model.Node true "节点信息 (hosting_type: standard 或 big_cloud)"
 // @Success 200 {object} map[string]any
 // @Failure 400 {object} map[string]any
 // @Failure 500 {object} map[string]any
@@ -49,6 +50,10 @@ func (h *NodeHandler) CreateNode(c *gin.Context) {
 	if err := h.nodeService.CreateNode(&node); err != nil {
 		if errors.Is(err, quota.ErrExceeded) {
 			c.JSON(http.StatusForbidden, gin.H{"message": "已达到授权的节点数上限", "error": err.Error()})
+			return
+		}
+		if hostingTypeRefused(err) {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "托管类型无效或不可用", "error": err.Error()})
 			return
 		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "创建失败", "error": err.Error()})
@@ -87,9 +92,18 @@ func (h *NodeHandler) UpdateNode(c *gin.Context) {
 	// The service never updates the node's id or credentials (id, api_key,
 	// api_key_hash, secret), in any spelling.
 	if err := h.nodeService.UpdateNode(uint(id), updates); err != nil {
+		if hostingTypeRefused(err) {
+			c.JSON(http.StatusBadRequest, gin.H{"message": "托管类型无效或不可用", "error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"message": "更新失败"})
 		return
 	}
 
 	panelSuccess(c, gin.H{"message": "更新成功"})
+}
+
+// hostingTypeRefused tells whether err refuses a node's hosting type.
+func hostingTypeRefused(err error) bool {
+	return errors.Is(err, bigcloud.ErrInvalidHostingType) || errors.Is(err, bigcloud.ErrFeatureDisabled) || errors.Is(err, bigcloud.ErrBigCloudNode)
 }

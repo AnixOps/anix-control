@@ -402,6 +402,11 @@ func (p *planned) planKernel(forward *Forward) []Pending {
 	var pending []Pending
 	for j, hop := range forward.Kernel {
 		for _, node := range hop.Nodes {
+			if p.devices[node].HoldKernelForwards {
+				pending = append(pending, Pending{Forward: forward.ID, Reason: fmt.Sprintf(
+					"%s: %s 的 Agent 不支持无内核核心的 nftables 转发，请升级 Agent", UpgradeAgentReason, node)})
+				continue
+			}
 			out := &networkv1.KernelForward{
 				Id: forward.ID, Listen: &networkv1.Endpoint{Address: hop.Listen.Address, Port: hop.Listen.Port},
 				Protocols: forward.Protocols, Policy: hop.Policy,

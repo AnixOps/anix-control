@@ -12,6 +12,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	networkv1 "github.com/AnixOps/anix-control/sdk/api/network/v1"
 	"github.com/AnixOps/anix-control/sdk/network"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"google.golang.org/protobuf/encoding/protojson"
 	"gorm.io/gorm"
@@ -98,7 +99,8 @@ func (s *Service) RecordHello(ctx context.Context, node agentcontrol.AgentNode, 
 		}
 		encoded = string(raw)
 	}
-	return db.Transaction(func(tx *gorm.DB) error {
+	var changed []string
+	err := db.Transaction(func(tx *gorm.DB) error {
 		var rows []model.NetworkDevice
 		if err := tx.Where("node_ref = ?", node.String()).Limit(1).Find(&rows).Error; err != nil {
 			return err
@@ -113,9 +115,52 @@ func (s *Service) RecordHello(ctx context.Context, node agentcontrol.AgentNode, 
 		if row.Negotiated == (caps != nil) && row.CapabilitiesJSON == encoded && len(rows) > 0 {
 			return nil
 		}
+		// A big-cloud node holds its kernel forwards until its Agent says it
+		// applies them: a change of that answer replans.
+		replan := false
+		if kernelForwardsOf(row) != caps.GetKernelForwards() {
+			if big, err := bigcloud.Is(tx, node.String()); err != nil {
+				return err
+			} else if big {
+				replan = true
+			}
+		}
+		var doc *Document
+		if replan {
+			var err error
+			if _, doc, err = lockModel(tx, s.now()); err != nil {
+				return err
+			}
+		}
 		row.Negotiated, row.CapabilitiesJSON, row.UpdatedAt = caps != nil, encoded, s.now()
-		return tx.Save(&row).Error
+		if err := tx.Save(&row).Error; err != nil {
+			return err
+		}
+		if !replan {
+			return nil
+		}
+		var err error
+		changed, err = s.replan(tx, doc)
+		return err
 	})
+	if err == nil {
+		notify(changed)
+	}
+	return err
+}
+
+// kernelForwardsOf tells whether the device's recorded capabilities say it
+// applies KernelForwards itself; a device that did not negotiate network.v1,
+// or has none recorded, does not.
+func kernelForwardsOf(row model.NetworkDevice) bool {
+	if !row.Negotiated || row.CapabilitiesJSON == "" {
+		return false
+	}
+	caps := &networkv1.DeviceCapabilities{}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal([]byte(row.CapabilitiesJSON), caps); err != nil {
+		return false
+	}
+	return caps.GetKernelForwards()
 }
 
 // RecordStatus records node's NetworkStatus (checked by the caller with

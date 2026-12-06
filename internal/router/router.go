@@ -524,6 +524,9 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		// The console's node list: GET /api/v2/admin/nodes with each node's
 		// approval and node group (its /api/v2 shape is a contract).
 		v4.GET("/admin/nodes", handler.NewAdminNodesHandler().List)
+		// A node's hosting type and what is wrong with its setup
+		// (internal/bigcloud).
+		v4.GET("/admin/nodes/:id/hosting", handler.NewAdminNodeHostingHandler().Get)
 		groupMembers := handler.NewAdminGroupMembersHandler()
 		v4.GET("/admin/subscription-groups/:id/members", groupMembers.List)
 		// A group's node protocols as subscribers see them: their order and
