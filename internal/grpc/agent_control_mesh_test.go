@@ -13,6 +13,7 @@ import (
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/kernelnodeops"
 	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
@@ -64,17 +65,55 @@ func meshLegacyForwardingHello() []*agentv1pb.Capability {
 	})
 }
 
-// enableMeshLegacyForwarding turns the administrator's switch
-// mesh.legacy_forwarding on for the test; it is off by default.
-func enableMeshLegacyForwarding(t *testing.T) {
+// setMeshLegacyForwarding sets the administrator's switch
+// mesh.legacy_forwarding for the test (it is off by default) and restores
+// the previous reading when the test ends.
+func setMeshLegacyForwarding(t *testing.T, on bool) {
 	t.Helper()
 	previous := meshLegacyForwardingEnabled
-	meshLegacyForwardingEnabled = func() bool { return true }
+	meshLegacyForwardingEnabled = func() bool { return on }
 	t.Cleanup(func() { meshLegacyForwardingEnabled = previous })
 }
 
+func enableMeshLegacyForwarding(t *testing.T) {
+	t.Helper()
+	setMeshLegacyForwarding(t, true)
+}
+
+// bridgeLegacyNetwork puts the environment's node in a region and bridges a
+// legacy network through it, so that a session which negotiated
+// mesh_legacy_forwarding_v1 is sent a forwarding grant. The source
+// generation row and the member's static key mirror the kernelnodeops
+// fixture meshKeys.
+func bridgeLegacyNetwork(t *testing.T, env *agentControlTestEnvironment) {
+	t.Helper()
+	requireAutoMigrate(t, model.MeshModels()...)
+	requireAutoMigrate(t, &model.MeshForwardingSourceGeneration{})
+	db := database.GetDB()
+	require.NoError(t, db.Create(&model.MeshForwardingSourceGeneration{ID: 1, Generation: 1}).Error)
+	ctx := context.Background()
+	now := time.Now()
+	node := env.agentNode()
+	region, err := meshregion.CreateRegion(ctx, db, meshregion.RegionInput{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16", Enabled: true}, now)
+	require.NoError(t, err)
+	_, err = meshregion.AddNode(ctx, db, region.ID, node, false, now)
+	require.NoError(t, err)
+	legacy, err := meshregion.CreateLegacyNetwork(ctx, db, meshregion.LegacyInput{
+		Code: "old", Name: "Old", Secret: "legacy-network-key-0123456789", Cipher: "aes-gcm", CIDR: "10.126.0.0/16", ListenPort: 11011,
+	}, now)
+	require.NoError(t, err)
+	// A bridge needs a known platform.
+	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", env.node.ID).Update("server_os", "linux/amd64").Error)
+	_, err = meshregion.AddLegacyBridge(ctx, db, legacy.ID, meshregion.LegacyBridgeInput{Node: node.String(), Address: "10.126.0.5"}, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&model.MeshMember{}).
+		Where("node_ref = ? AND home = ?", node.String(), true).
+		Update("static_key", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=").Error)
+}
+
 // With the switch off (the default) the capability is not answered, whatever
-// the Agent offers, and no grant reaches the session.
+// the Agent offers, and no grant reaches the session, though the node bridges
+// a legacy network and so would be granted forwarding with the switch on.
 func TestAgentControlMeshLegacyForwardingSwitchOff(t *testing.T) {
 	enableMesh(t)
 	require.False(t, meshLegacyForwardingEnabled())
@@ -86,12 +125,67 @@ func TestAgentControlMeshLegacyForwardingSwitchOff(t *testing.T) {
 	}
 
 	env := newConfigTestEnvironment(t)
+	bridgeLegacyNetwork(t, env)
 	streams := NewAgentStreams(env.manager, nil)
 	session := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	require.False(t, agentcontrol.HasCapabilityVersion(session.helloAck.GetServerCapabilities(),
+		agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1))
 	snapshot := session.next().GetConfig()
 	require.NotNil(t, snapshot)
-	require.NotContains(t, string(snapshot.GetConfigJson()), `"legacy_forwarding"`)
 	require.False(t, streams.MeshLegacyForwardingNegotiated(env.agentNode(), session.helloAck.GetSessionId()))
+	require.NotContains(t, string(snapshot.GetConfigJson()), `"legacy_forwarding"`)
+	stored, found, err := kernelnodeops.LoadDesiredConfig(context.Background(), database.GetDB(), env.agentNode())
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotContains(t, stored.ConfigJSON, `"legacy_forwarding"`)
+	require.Empty(t, stored.MeshForwardingSession)
+	require.Zero(t, stored.MeshForwardingGeneration)
+
+	// The same data does produce a grant for a negotiated stream, so the
+	// assertions above are not vacuous.
+	granted, _, err := kernelnodeops.RefreshDesiredConfigForStream(context.Background(), database.GetDB(), env.agentNode(), time.Now(), "probe-session")
+	require.NoError(t, err)
+	require.Contains(t, granted.ConfigJSON, `"legacy_forwarding"`)
+}
+
+// Turning the switch on and then off, and restarting Control (every stream
+// reconnects and reads the switch again), withdraws the grant: the new
+// session does not negotiate the capability and receives a newer revision
+// without a grant, and the stored row no longer carries one.
+func TestAgentControlMeshLegacyForwardingSwitchOnThenOffWithdrawsGrant(t *testing.T) {
+	enableMesh(t)
+	env := newConfigTestEnvironment(t)
+	bridgeLegacyNetwork(t, env)
+	streams := NewAgentStreams(env.manager, nil)
+	node := env.agentNode()
+
+	setMeshLegacyForwarding(t, true)
+	granted := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	grantedConfig := granted.next().GetConfig()
+	require.NotNil(t, grantedConfig)
+	require.True(t, streams.MeshLegacyForwardingNegotiated(node, granted.helloAck.GetSessionId()))
+	require.Contains(t, string(grantedConfig.GetConfigJson()), `"legacy_forwarding"`)
+	stored, found, err := kernelnodeops.LoadDesiredConfig(context.Background(), database.GetDB(), node)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, granted.helloAck.GetSessionId(), stored.MeshForwardingSession)
+	require.NotZero(t, stored.MeshForwardingGeneration)
+
+	setMeshLegacyForwarding(t, false)
+	withdrawn := openConfigSession(t, env, 0, meshLegacyForwardingHello()...)
+	require.False(t, agentcontrol.HasCapabilityVersion(withdrawn.helloAck.GetServerCapabilities(),
+		agentcontrol.CapabilityMeshLegacyForwarding, agentcontrol.CapabilityVersionV1))
+	withdrawnConfig := withdrawn.next().GetConfig()
+	require.NotNil(t, withdrawnConfig)
+	require.False(t, streams.MeshLegacyForwardingNegotiated(node, withdrawn.helloAck.GetSessionId()))
+	require.NotContains(t, string(withdrawnConfig.GetConfigJson()), `"legacy_forwarding"`)
+	require.Equal(t, grantedConfig.GetConfigRevision()+1, withdrawnConfig.GetConfigRevision(), "the withdrawal is a new revision")
+	stored, found, err = kernelnodeops.LoadDesiredConfig(context.Background(), database.GetDB(), node)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NotContains(t, stored.ConfigJSON, `"legacy_forwarding"`)
+	require.Empty(t, stored.MeshForwardingSession)
+	require.Zero(t, stored.MeshForwardingGeneration)
 }
 
 func TestAgentControlMeshLegacyForwardingNegotiation(t *testing.T) {
