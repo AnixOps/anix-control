@@ -94,7 +94,7 @@
         <template #cell-status="{ row }">
           <span class="mesh-badges">
             <UiBadge :tone="STATE_TONES[summary(row).state]" :label="t(`mesh.page.status.${summary(row).state}`)" />
-            <UiBadge v-for="code in summary(row).alerts" :key="code" tone="danger" :label="alertLabel(code)" />
+            <UiBadge v-for="alert in summary(row).alerts" :key="`${alert.code}|${alert.detail}`" tone="danger" :label="alertLabel(t, te, alert)" />
             <UiBadge v-for="code in row.keyWarnings || []" :key="`warning-${code}`" :tone="DANGER_WARNINGS.has(code) ? 'danger' : 'warning'" :label="warningLabel(row, code)" :title="warningHint(row, code)" />
             <UiBadge v-for="code in securityBadges(row)" :key="`security-${code}`" tone="warning" :label="t(`mesh.page.security.${code}`)" />
             <UiBadge v-if="localLegacy(row).length" tone="warning" :label="t('mesh.page.localLegacy.badge')" data-testid="mesh-local-legacy" />
@@ -108,7 +108,7 @@
             {{ t('mesh.page.heldForLocalLegacy', { name: heldForLocalLegacy(row).join(', ') }) }}
             <template v-if="lacksRegionProbe(row)"> {{ t('mesh.page.regionProbeHint') }}</template>
           </span>
-          <span v-if="summary(row).alerts.includes('takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
+          <span v-if="summary(row).alerts.some(alert => alert.code === 'takeover_pending')" class="fwd-muted" data-testid="mesh-takeover-help">
             {{ t('mesh.page.takeoverHelp') }}
           </span>
         </template>
@@ -155,7 +155,7 @@ import MeshPaths from '@/components/forward/mesh/MeshPaths.vue'
 import MeshHostGroups from '@/components/forward/mesh/MeshHostGroups.vue'
 import MeshNames from '@/components/forward/mesh/MeshNames.vue'
 import MeshSettings from '@/components/forward/mesh/MeshSettings.vue'
-import { boundaryCount, heldForLocalLegacy, isFeatureDisabled, lacksRegionProbe, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { alertLabel, boundaryCount, heldForLocalLegacy, isFeatureDisabled, lacksRegionProbe, localLegacy, memberRows, meshErrorMessage, portConflictDetail, securityBadges, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import { usePolling } from '@/components/forward/usePolling'
 import { readNodePage } from '@/views/admin/nodes/nodeData'
 import '@/components/forward/forward.css'
@@ -233,11 +233,10 @@ const warningHint = (row, code) => {
   if (code === 'address_unmanaged') return [...row.unmanagedPeerAddresses].join(t('meshAddr.common.listSeparator'))
   return HINTED_WARNINGS.has(code) ? unmanagedDetail(row) : ''
 }
-const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
 const warningLabel = (row, code) => {
   if (code === 'address_unmanaged') return t('meshAddr.devices.warnings.address_unmanaged')
   if (code === 'local_legacy_port_conflict') return t('mesh.page.alerts.local_legacy_port_conflict', { port: portConflictDetail(row) || '-' })
-  return alertLabel(code)
+  return alertLabel(t, te, { code })
 }
 
 const regionColumns = computed(() => [

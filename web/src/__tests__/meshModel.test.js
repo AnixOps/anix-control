@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boundaryCount, deviceStatus, enrollmentState, hostGroupAdvertiser, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isWindowsMember, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
+import { alertLabel, boundaryCount, deviceStatus, enrollmentState, hostGroupAdvertiser, inSharedAddressSpace, isFeatureDisabled, isKeptLocalNetwork, isWindowsMember, isLegacyLocalId, localLegacy, memberRows, parseLegacyMemberLines, portConflictDetail, securityBadges, STATUS_STALE_MS, statusSummary, unmanagedDetail } from '@/components/forward/meshModel'
 import zhMesh from '@/locales/modules/zh-CN/mesh'
 import enMesh from '@/locales/modules/en/mesh'
 
@@ -55,18 +55,18 @@ describe('mesh model', () => {
     expect(statusSummary({
       status: { networks: [{ running: true }, { running: false, alerts: [{ code: 'address_conflict' }, { code: 'address_conflict' }] }] },
       status_received_at: fresh
-    }, now)).toEqual({ state: 'stopped', alerts: ['address_conflict'] })
+    }, now)).toEqual({ state: 'stopped', alerts: [{ code: 'address_conflict', detail: '' }] })
     // A network's failure shows with its alerts, such as a refused peer.
     expect(statusSummary({
       status: { networks: [{ running: true, failure: { code: 'peer_not_native', detail: 'n-1' }, alerts: [{ code: 'peer_not_native' }] }] },
       status_received_at: fresh
-    }, now)).toEqual({ state: 'running', alerts: ['peer_not_native'] })
+    }, now)).toEqual({ state: 'running', alerts: [{ code: 'peer_not_native', detail: 'n-1' }] })
     // A network held until the admission list names its key is pending,
     // not stopped.
     expect(statusSummary({
       status: { networks: [{ running: true }, { running: false, failure: { code: 'native_keys_pending', detail: 'empty' } }] },
       status_received_at: fresh
-    }, now)).toEqual({ state: 'pending', alerts: ['native_keys_pending'] })
+    }, now)).toEqual({ state: 'pending', alerts: [{ code: 'native_keys_pending', detail: 'empty' }] })
     expect(statusSummary({
       status: { networks: [{ running: false, failure: { code: 'native_keys_pending' } }, { running: false }] },
       status_received_at: fresh
@@ -131,7 +131,39 @@ describe('mesh model', () => {
     expect(localLegacy({})).toEqual([])
     // The same alert on a network the panel delivered is the member warning, not an alert badge.
     expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'legacy_network_unmanaged', detail: 'the local legacy configuration is invalid; the legacy network is not kept', reason: 'config_invalid' }] }] } }).alerts).toEqual([])
-    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'address_conflict' }] }] } }).alerts).toEqual(['address_conflict'])
+    expect(statusSummary({ status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'address_conflict' }] }] } }).alerts).toEqual([{ code: 'address_conflict', detail: '' }])
+  })
+
+  it('keeps the peer address of the refusal codes and labels it', () => {
+    const net = alerts => ({ status: { networks: [{ id: 'cn', running: true, alerts }] } })
+    expect(statusSummary(net([
+      { code: 'unencrypted_refused', detail: '203.0.113.7' },
+      { code: 'unencrypted_refused', detail: '203.0.113.7' },
+      { code: 'unencrypted_refused', detail: '203.0.113.8' },
+      { code: 'secret_mismatch', detail: '203.0.113.9' }
+    ])).alerts).toEqual([
+      { code: 'unencrypted_refused', detail: '203.0.113.7' },
+      { code: 'unencrypted_refused', detail: '203.0.113.8' },
+      { code: 'secret_mismatch', detail: '203.0.113.9' }
+    ])
+    // With no neighbours the code is the network's failure, and a no-detail alert of the same code is not repeated.
+    expect(statusSummary({ status: { networks: [{ id: 'cn', running: false, failure: { code: 'handshake_refused', detail: '198.51.100.2' }, alerts: [{ code: 'handshake_refused' }] }] } }).alerts)
+      .toEqual([{ code: 'handshake_refused', detail: '198.51.100.2' }])
+    expect(statusSummary(net([{ code: 'security_mismatch' }])).alerts).toEqual([{ code: 'security_mismatch', detail: '' }])
+    for (const [lang, mod] of [['en', enMesh], ['zh', zhMesh]]) {
+      const messages = mod.mesh.page.alerts
+      const t = (key, params) => String(messages[key.replace('mesh.page.alerts.', '')]).replace('{peer}', params?.peer)
+      const te = key => key.replace('mesh.page.alerts.', '') in messages
+      for (const code of ['unencrypted_refused', 'handshake_refused', 'secret_mismatch', 'security_mismatch']) {
+        expect(messages[code], `${lang} ${code}`).toBeTruthy()
+        expect(messages[`${code}_peer`], `${lang} ${code}_peer`).toContain('{peer}')
+        expect(alertLabel(t, te, { code, detail: '203.0.113.7' })).toContain('203.0.113.7')
+        expect(alertLabel(t, te, { code, detail: '' })).toBe(messages[code])
+      }
+      expect(alertLabel(t, te, { code: 'brand_new_code', detail: 'x' })).toBe('brand_new_code')
+    }
+    expect(zhMesh.mesh.page.alerts.unencrypted_refused_peer).toBe('已丢弃 {peer} 的未加密流量')
+    expect(zhMesh.mesh.page.alerts.handshake_refused_peer).toBe('已拒绝 {peer} 的握手')
   })
 
   it('uses the ids the panel delivers: a kept network is outside them and has the legacy-local form', () => {

@@ -87,6 +87,20 @@ describe('mesh addresses', () => {
     wrapper.unmount()
   })
 
+  it('labels the refusal codes of a device with the peer address, and without it', async () => {
+    api.listKernelMeshDevices.mockResolvedValue([
+      { id: 3, region_id: 1, hostname: 'laptop', fqdn: 'laptop.cn.mesh.internal', address: '10.150.128.1', warnings: [], enrolled: true,
+        status: { networks: [{ id: 'cn', running: true, alerts: [{ code: 'unencrypted_refused', detail: '203.0.113.7' }, { code: 'handshake_refused' }] }] }, status_received_at: new Date().toISOString() }
+    ])
+    const wrapper = mount(MeshDevices, { props: { regions: REGIONS, pools: [] }, attachTo: document.body })
+    await flushPromises()
+    const text = wrapper.get('[data-testid="mesh-devices"]').text()
+    expect(text).toContain('已丢弃 203.0.113.7 的未加密流量')
+    expect(text).toContain('已拒绝握手')
+    expect(text).not.toContain('unencrypted_refused')
+    wrapper.unmount()
+  })
+
   it('marks a full node and the subnets it advertises', async () => {
     api.listKernelMeshDevices.mockResolvedValue([
       { id: 4, region_id: 1, hostname: 'router', fqdn: 'router.cn.mesh.internal', address: '10.150.0.9', warnings: [], role: 'full', subnets: ['192.168.1.0/24'],
