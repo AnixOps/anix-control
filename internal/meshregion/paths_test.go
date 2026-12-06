@@ -407,7 +407,8 @@ func TestWaypointRelay(t *testing.T) {
 
 	// A path that is not delivered (a waypoint left the region) does not
 	// open the switch of its other waypoints, nor of the node that left.
-	_, err = UpdateMember(ctx, db, mesh.members[2].ID, mesh.eu.ID, false, nil, now)
+	// A move gives the node a new member row in the other region.
+	moved, err := UpdateMember(ctx, db, mesh.members[2].ID, mesh.eu.ID, false, nil, now)
 	require.NoError(t, err)
 	require.Nil(t, deviceRelay(mesh.router, withPaths))
 	doc, err := NodeMember(db, proxy(2))
@@ -415,7 +416,7 @@ func TestWaypointRelay(t *testing.T) {
 	for _, network := range doc["networks"].([]map[string]any) {
 		require.NotContains(t, network, "waypoint_relay")
 	}
-	_, err = UpdateMember(ctx, db, mesh.members[2].ID, mesh.cn.ID, false, nil, now)
+	_, err = UpdateMember(ctx, db, moved.ID, mesh.cn.ID, false, nil, now)
 	require.NoError(t, err)
 	require.Equal(t, true, deviceRelay(mesh.router, withPaths))
 
