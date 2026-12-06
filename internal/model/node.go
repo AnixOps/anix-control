@@ -14,6 +14,12 @@ const (
 	NodeStatusDisabled NodeStatus = 3 // 已禁用
 )
 
+// Hosting types of a node (Node.HostingType).
+const (
+	HostingStandard = "standard"
+	HostingBigCloud = "big_cloud"
+)
+
 // Node 节点模型 (物理服务器)
 type Node struct {
 	ID           uint       `gorm:"primaryKey" json:"id"`
@@ -47,6 +53,11 @@ type Node struct {
 	// administrator chose for this node (agentpki.SetCertificateDays); 0 is the
 	// default. It stays out of the /api/v2 answers.
 	AgentCertLifetimeDays int `gorm:"not null;default:0" json:"-"`
+
+	// HostingType is how the node's machine is hosted (internal/bigcloud):
+	// HostingStandard, or HostingBigCloud for a mainland big-cloud machine
+	// that runs only the Agent and forwards with its nftables.
+	HostingType string `gorm:"size:16;not null;default:'standard'" json:"-"`
 
 	// 月流量限额 (仅本节点自身, 不含子节点单独限额; 子节点流量会同时累加到父节点)
 	MonthlyLimit    *int64 `json:"monthly_limit"`                      // 月流量限额(字节), nil=不限

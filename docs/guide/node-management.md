@@ -266,3 +266,15 @@ PUT /api/v4/kernel/nodes/proxy-60/entries
 1. 协议是否已启用 (`enable = 1`)
 2. 配置 JSON 格式是否正确
 3. 节点是否已重新拉取配置
+
+## 托管类型：大厂云
+
+节点的托管类型有两种：`standard`（普通，默认）和 `big_cloud`（大厂云，如阿里云、腾讯云的国内云主机）。该功能目前只在开发版运行（功能名 `big-cloud-nft`）。
+
+大厂云节点只运行 Agent，不安装 ANX 内核，也不提供任何协议入站；它通过节点组配置的大陆中继连接面板，只用 Agent 的 nftables 做转发（转发路由的跳必须使用 `ENGINE_NFTABLES`，否则以 `big_cloud_requires_nftables` 拒绝）。它不能加入网格，也不能成为网络模型中的线路、入口、出口或出口节点。
+
+- 在节点编辑页选择“托管类型”。节点已有协议时不能改为大厂云，需先删除协议。
+- 面板为大厂云节点生成的安装命令自动带 `--no-kernel`：安装脚本不安装内核，在配置中写入 `"NetworkOnly": true`，只在缺少 `nft` 时安装 nftables 软件包，不启动、不重载 `nftables.service`，也不修改 `/etc/nftables.conf`。可与 `--relay`、`--offline` 同用。
+- 节点组未配置大陆中继时，节点页提示“大厂云节点未配置大陆中继”。Agent 版本不支持无内核 nftables 转发（设备能力 `kernel_forwards`）时，面板不下发转发规则，状态为“需升级 Agent”。
+- Agent 上报主机防火墙信息：云厂商提示（普通节点检测到云厂商时提示“可设为大厂云”）、开机配置是否含 `flush ruleset`（重载会清掉面板规则，Agent 会自动恢复）、最近一次恢复时间，以及不属于 Agent 的 nftables 表中的 DNAT 规则。
+- 大厂云节点上报的 DNAT 规则，只要该节点上没有路由占用同一监听端口，就自动收为转发路由（单跳 `ENGINE_NFTABLES`，同端口同目标的 tcp 与 udp 合并为一条，标签 `origin=adopted`）。端口已被路由占用时不收；规则消失时不会自动删除路由。

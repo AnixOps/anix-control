@@ -209,7 +209,25 @@ export default {
       status: 'Status',
       parent: 'Parent node',
       monthlyLimit: 'Monthly quota',
-      monthlyResetDay: 'Monthly reset day'
+      monthlyResetDay: 'Monthly reset day',
+      hostingType: 'Hosting type'
+    },
+    hosting: {
+      standard: 'Standard',
+      bigCloud: 'Big cloud',
+      help: 'Big cloud is a mainland big-cloud machine: it runs only the Agent, reaches the panel through a mainland relay and forwards with nftables only.',
+      suggest: '{provider} detected: it can be set to big cloud',
+      providers: {
+        aliyun: 'Alibaba Cloud', tencent: 'Tencent Cloud', huawei: 'Huawei Cloud', baidu: 'Baidu AI Cloud',
+        volcengine: 'Volcano Engine', ucloud: 'UCloud', jd: 'JD Cloud', ksyun: 'Kingsoft Cloud'
+      },
+      warnings: {
+        no_relay: 'No mainland relay is set for this big-cloud node',
+        upgrade_agent: 'The Agent needs an upgrade',
+        flush_ruleset_at_boot: "The machine's boot configuration contains flush ruleset: a reload clears the panel's rules. The Agent restores them automatically.",
+        reinstall_through_relay: 'The Agent was installed before this node was last changed and may connect to the panel directly. Reinstall it with --no-kernel through a relay.'
+      },
+      lastRestored: 'Last automatic restore: {time}'
     },
     placeholders: {
       name: 'hk-01',
@@ -253,7 +271,8 @@ export default {
     signed: 'The install script is signed. Verify it with /install.sh.sig and the official release key.',
     unsigned: 'No install script signature on this Control. To verify, use agent-install.sh and its .sig from GitHub releases.',
     legacy: 'The install removes the legacy forward runtime (nftables tables inet v2b_forward, ip v2b_forward and ip anixops_forward, and the v2forward-agent service) and lists what was removed.',
-    failed: 'Could not generate the install command'
+    failed: 'Could not generate the install command',
+    bigCloudRelayRequired: 'This big-cloud node has no mainland relay in its node group, so no install command is issued: it must not connect to the panel directly. Set a relay on the node group first.'
   },
 
   deploySection: {

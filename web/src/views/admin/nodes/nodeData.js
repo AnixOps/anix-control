@@ -98,7 +98,10 @@ export function buildNodePayload(form) {
     parent_id: form.parent_id || null,
     monthly_limit: form.monthly_limit_gb ? Math.round(Number(form.monthly_limit_gb) * BYTES_PER_GB) : null,
     monthly_reset_day: Number(form.monthly_reset_day) || 1,
-    status: Number(form.status)
+    status: Number(form.status),
+    // Sent only once the form has one: the node's JSON never shows it, the
+    // form takes it from the node's hosting view.
+    ...(form.hosting_type ? { hosting_type: form.hosting_type } : {})
   }
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -255,6 +256,30 @@ func (s *NodeExtendedTestSuite) TestCreateNode() {
 	s.router.ServeHTTP(w, req)
 
 	assert.Equal(s.T(), http.StatusOK, w.Code)
+}
+
+// A node body may carry hosting_type, which is stored; no node JSON answer
+// shows it (it is read from the hosting view).
+func (s *NodeExtendedTestSuite) TestCreateNodeStoresHostingType() {
+	features.SetVersion("5.0.0-rc.1.dev.1")
+	s.T().Cleanup(func() { features.SetVersion("5.0.0") })
+	handler := NewNodeHandler()
+	s.router.POST("/admin/nodes", handler.CreateNode)
+
+	jsonBody, _ := json.Marshal(map[string]any{"name": "Cloud Node", "host": "192.0.2.7", "port": 443, "hosting_type": "big_cloud"})
+	req, _ := http.NewRequest("POST", "/admin/nodes", bytes.NewReader(jsonBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.router.ServeHTTP(w, req)
+	assert.Equal(s.T(), http.StatusOK, w.Code, w.Body.String())
+
+	var stored model.Node
+	assert.NoError(s.T(), s.db.Where("name = ?", "Cloud Node").First(&stored).Error)
+	assert.Equal(s.T(), model.HostingBigCloud, stored.HostingType)
+
+	shown, err := json.Marshal(stored)
+	assert.NoError(s.T(), err)
+	assert.NotContains(s.T(), string(shown), "hosting_type")
 }
 
 func (s *NodeExtendedTestSuite) TestCreateNode_InvalidBody() {

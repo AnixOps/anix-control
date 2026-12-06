@@ -17,6 +17,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/moduletls"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
 	"github.com/AnixOps/anix-control/v5/internal/config"
+	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/modulepki"
 	"github.com/stretchr/testify/assert"
@@ -498,4 +499,28 @@ func requireRecordedRenewAfter(t *testing.T, f *fixture, issued agentpki.Issued)
 	require.NoError(t, f.db.Where("serial = ?", issued.Serial).First(&record).Error)
 	assert.True(t, modulepki.RenewAfter(record.CreatedAt, record.NotAfter).Equal(issued.RenewAfter),
 		"record %s %s, told %s", record.CreatedAt, record.NotAfter, issued.RenewAfter)
+}
+
+// A credential issued while the node was standard is refused once the node
+// is a big-cloud node whose group has no relay; with a relay it enrolls.
+func TestEnrollRefusesBigCloudNodeWithoutRelay(t *testing.T) {
+	features.SetVersion("5.0.0-rc.1.dev.1")
+	t.Cleanup(func() { features.SetVersion("5.0.0") })
+	forEachDatabase(t, func(t *testing.T, f *fixture) {
+		require.NoError(t, f.db.AutoMigrate(&model.NodeGroup{}))
+		credential := f.token(t, f.proxyNode(), time.Hour)
+		require.NoError(t, f.db.Model(&model.Node{}).Where("id = ?", f.proxy.ID).Update("hosting_type", model.HostingBigCloud).Error)
+
+		_, err := f.enroll(t, agentpki.Bootstrap{Secret: credential})
+		require.ErrorIs(t, err, agentpki.ErrBigCloudRelayRequired)
+		var row model.AgentEnrollment
+		require.NoError(t, f.db.First(&row, "credential_hash IS NOT NULL").Error)
+		assert.Nil(t, row.UsedAt, "the refused credential stays unused")
+
+		group := model.NodeGroup{Name: "cn", JoinTokenHash: "h", JoinTokenSealed: "s", ResetDay: 1, Rate: 1, Relays: `["relay.example.com:7443"]`}
+		require.NoError(t, f.db.Create(&group).Error)
+		require.NoError(t, f.db.Model(&model.Node{}).Where("id = ?", f.proxy.ID).Update("node_group_id", group.ID).Error)
+		_, err = f.enroll(t, agentpki.Bootstrap{Secret: credential})
+		require.NoError(t, err)
+	})
 }

@@ -288,6 +288,8 @@ func agentPKIStatus(err error) error {
 		return refuseAgent(agentcontrol.ErrorCodeEnrollmentRejected, codes.Unauthenticated, agentpki.ErrEnrollmentRejected.Error())
 	case errors.Is(err, agentpki.ErrCertificateRevoked), errors.Is(err, agentpki.ErrInvalidCertificate):
 		return certificateRefusal(err)
+	case errors.Is(err, agentpki.ErrBigCloudRelayRequired):
+		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.Is(err, modulepki.ErrInvalidRequest):
 		return status.Error(codes.InvalidArgument, err.Error())
 	case errors.Is(err, modulepki.ErrNoAuthority):

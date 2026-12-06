@@ -209,7 +209,25 @@ export default {
       status: '状态',
       parent: '上级节点',
       monthlyLimit: '月流量限额',
-      monthlyResetDay: '每月重置日'
+      monthlyResetDay: '每月重置日',
+      hostingType: '托管类型'
+    },
+    hosting: {
+      standard: '普通',
+      bigCloud: '大厂云',
+      help: '大厂云指国内大厂云主机：只运行 Agent，通过大陆中继连接面板，仅用 nftables 转发。',
+      suggest: '检测到{provider}，可设为大厂云',
+      providers: {
+        aliyun: '阿里云', tencent: '腾讯云', huawei: '华为云', baidu: '百度智能云',
+        volcengine: '火山引擎', ucloud: 'UCloud', jd: '京东云', ksyun: '金山云'
+      },
+      warnings: {
+        no_relay: '大厂云节点未配置大陆中继',
+        upgrade_agent: '需升级 Agent',
+        flush_ruleset_at_boot: '机器开机配置含 flush ruleset，重载会清掉面板规则；Agent 会自动恢复',
+        reinstall_through_relay: 'Agent 在节点最近一次变更前安装，可能直连面板；请通过中继以 --no-kernel 重新安装'
+      },
+      lastRestored: '最近一次自动恢复：{time}'
     },
     placeholders: {
       name: 'hk-01',
@@ -253,7 +271,8 @@ export default {
     signed: '安装脚本已签名，可使用 /install.sh.sig 及官方发布公钥校验。',
     unsigned: '本控制面无安装脚本签名。如需校验，请使用 GitHub Releases 中的 agent-install.sh 及其 .sig。',
     legacy: '安装时将删除旧转发运行时（nftables 表 inet v2b_forward、ip v2b_forward、ip anixops_forward 及 v2forward-agent 服务），并列出删除内容。',
-    failed: '无法生成安装命令'
+    failed: '无法生成安装命令',
+    bigCloudRelayRequired: '该大厂云节点所在的节点组未配置大陆中继，不能生成安装命令：它不得直连面板。请先为节点组配置中继。'
   },
 
   deploySection: {

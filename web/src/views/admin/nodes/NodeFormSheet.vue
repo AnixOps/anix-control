@@ -65,6 +65,25 @@
           :label="t('admin.nodes.form.fields.monthlyResetDay')"
           :help="t('admin.nodes.form.help.monthlyResetDay')"
         />
+        <template v-if="hosting && hosting.feature_enabled">
+          <UiSelect
+            v-model="form.hosting_type"
+            class="form-grid__full"
+            size="md"
+            :label="t('admin.nodes.form.fields.hostingType')"
+            :help="t('admin.nodes.form.hosting.help')"
+            :options="hostingOptions"
+            data-testid="node-form-hosting"
+          />
+          <p v-if="hostingSuggestion" class="form-grid__full form-note" data-testid="node-form-hosting-suggest">{{ hostingSuggestion }}</p>
+          <p
+            v-for="warning in hosting.warnings"
+            :key="warning.code"
+            class="form-grid__full form-note form-note--warn"
+            role="status"
+          >{{ hostingWarning(warning) }}</p>
+          <p v-if="restoredAt" class="form-grid__full form-note">{{ restoredAt }}</p>
+        </template>
         <UiSelect
           v-model="form.status"
           class="form-grid__full"
@@ -91,7 +110,7 @@
 // machine joins a node group with its command (接入节点). The parent list
 // leaves out the node itself and its descendants.
 import { computed, reactive, ref, watch } from 'vue'
-import { updateNode } from '@/api/admin'
+import { getNodeHosting, updateNode } from '@/api/admin'
 import UiButton from '@/ui/UiButton.vue'
 import UiNumberField from '@/ui/UiNumberField.vue'
 import UiSelect from '@/ui/UiSelect.vue'
@@ -116,6 +135,39 @@ const form = reactive(nodeFormFrom(null))
 const errors = reactive({ name: '', address: '' })
 const formError = ref('')
 const saving = ref(false)
+// The node's hosting view (GET /api/v4/admin/nodes/:id/hosting): hidden when
+// this Control does not run big-cloud nodes or the request fails.
+const hosting = ref(null)
+
+const hostingOptions = computed(() => [
+  { value: 'standard', label: t('admin.nodes.form.hosting.standard') },
+  { value: 'big_cloud', label: t('admin.nodes.form.hosting.bigCloud') }
+])
+const hostingSuggestion = computed(() => {
+  const view = hosting.value
+  if (!view || !view.suggest_big_cloud || form.hosting_type === 'big_cloud') return ''
+  const id = view.host_firewall && view.host_firewall.cloud_provider
+  return t('admin.nodes.form.hosting.suggest', { provider: t(`admin.nodes.form.hosting.providers.${id}`) })
+})
+const restoredAt = computed(() => {
+  const at = hosting.value && hosting.value.host_firewall && hosting.value.host_firewall.table_restored_at_unix_ms
+  if (!at) return ''
+  return t('admin.nodes.form.hosting.lastRestored', { time: new Date(at).toLocaleString() })
+})
+function hostingWarning(warning) {
+  return t(`admin.nodes.form.hosting.warnings.${warning.code}`)
+}
+async function loadHosting() {
+  hosting.value = null
+  if (!props.node) return
+  try {
+    const view = await getNodeHosting(props.node.id)
+    hosting.value = view && view.data ? view.data : view
+    if (hosting.value && hosting.value.feature_enabled && hosting.value.hosting_type) form.hosting_type = hosting.value.hosting_type
+  } catch {
+    hosting.value = null
+  }
+}
 
 // "No parent" is 0 in the select (a select option cannot be empty).
 const NO_PARENT = 0
@@ -141,6 +193,7 @@ watch(() => props.open, (open) => {
   errors.name = ''
   errors.address = ''
   formError.value = ''
+  loadHosting()
 }, { immediate: true })
 
 function validate(field) {
@@ -176,6 +229,14 @@ async function save() {
 </script>
 
 <style scoped>
+.form-note {
+  margin: 0;
+  color: var(--color-text-muted, inherit);
+  font-size: var(--font-size-sm, 0.875rem);
+}
+.form-note--warn {
+  color: var(--color-warning, inherit);
+}
 .node-form {
   display: flex;
   flex-direction: column;

@@ -106,7 +106,7 @@ var preconditionCodes = map[validate.Code]bool{
 	validate.CodeUnknownNode: true, validate.CodeEngineNotAdvertised: true, validate.CodeEngineUnavailable: true,
 	validate.CodeCapabilityMissing: true, validate.CodePortOutOfRange: true, validate.CodePortReserved: true,
 	validate.CodePortInUse: true, validate.CodePortExhausted: true, validate.CodeNoPortRange: true,
-	validate.CodeMarkExhausted: true, validate.CodeNoAddress: true,
+	validate.CodeMarkExhausted: true, validate.CodeNoAddress: true, CodeBigCloudEngine: true,
 }
 
 // refused classifies violations against the route being written (routeID,

@@ -348,6 +348,9 @@ func payloadOf(tx *gorm.DB, ref string) (string, error) {
 // network's delivery set, and nothing else the panel knows listens on the
 // network's port there.
 func checkMemberJoin(tx *gorm.DB, network model.MeshLegacyNetwork, ref string) error {
+	if err := refuseBigCloud(tx, ref); err != nil {
+		return err
+	}
 	if _, err := homeOf(forUpdate(tx), ref); err != nil {
 		return err
 	}

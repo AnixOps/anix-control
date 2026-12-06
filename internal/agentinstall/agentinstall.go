@@ -182,6 +182,9 @@ type CommandInput struct {
 	// joins through the relays and writes both into the configuration.
 	Relays        []string
 	ReleaseCaches []string
+	// NoKernel adds --no-kernel: the machine runs only the Agent and forwards
+	// with its nftables (a big-cloud node, internal/bigcloud).
+	NoKernel bool
 }
 
 // RenderCommand returns the one-line install command:
@@ -228,6 +231,9 @@ func RenderCommand(input CommandInput) string {
 	}
 	for _, cache := range input.ReleaseCaches {
 		words = append(words, "--release-cache", ShellQuote(cache))
+	}
+	if input.NoKernel {
+		words = append(words, "--no-kernel")
 	}
 	return strings.Join(words, " ")
 }
@@ -307,6 +313,12 @@ func (s Settings) Commands(token string) []Command {
 // RoutedCommands is Commands for a node group with region relays and
 // release caches: every command carries them.
 func (s Settings) RoutedCommands(token string, relays, caches []string) []Command {
+	return s.NodeCommands(token, relays, caches, false)
+}
+
+// NodeCommands is RoutedCommands for one node; noKernel adds --no-kernel to
+// every command (a big-cloud node).
+func (s Settings) NodeCommands(token string, relays, caches []string, noKernel bool) []Command {
 	metadata := s.Metadata()
 	commands := make([]Command, 0, len(Mirrors))
 	for _, mirror := range Mirrors {
@@ -327,7 +339,7 @@ func (s Settings) RoutedCommands(token string, relays, caches []string) []Comman
 		}
 		command.Command = RenderCommand(CommandInput{
 			ControlURL: s.ControlURL, ScriptURL: s.ScriptURL(mirror), Token: token, Mirror: mirror,
-			Relays: relays, ReleaseCaches: caches,
+			Relays: relays, ReleaseCaches: caches, NoKernel: noKernel,
 		})
 		commands = append(commands, command)
 	}

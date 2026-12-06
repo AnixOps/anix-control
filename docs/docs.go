@@ -165,7 +165,7 @@ const docTemplate = `{
                 "summary": "创建节点",
                 "parameters": [
                     {
-                        "description": "节点信息",
+                        "description": "节点信息 (hosting_type: standard 或 big_cloud)",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -625,6 +625,54 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/admin/nodes/{id}/hosting": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "节点的托管类型 (standard 或 big_cloud)、告警 (大厂云节点未配置大陆中继、Agent 需升级、开机配置含 flush ruleset) 和 Agent 上报的主机防火墙信息 (云厂商提示、最近一次恢复时间、非面板 nftables 表中的 DNAT 规则数量; 不含规则目标)。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "管理端-节点"
+                ],
+                "summary": "节点托管视图",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "节点ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.NodeHostingView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
@@ -11150,6 +11198,37 @@ const docTemplate = `{
                 }
             }
         },
+        "handler.HostFirewallView": {
+            "type": "object",
+            "properties": {
+                "boot_config_path": {
+                    "type": "string"
+                },
+                "cloud_provider": {
+                    "type": "string"
+                },
+                "flush_ruleset_at_boot": {
+                    "type": "boolean"
+                },
+                "foreign_dnat_count": {
+                    "type": "integer"
+                },
+                "table_restored_at_unix_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.HostingWarning": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                }
+            }
+        },
         "handler.LegacyDecommissionRequest": {
             "type": "object",
             "properties": {
@@ -11168,6 +11247,31 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "type": "string"
+                    }
+                }
+            }
+        },
+        "handler.NodeHostingView": {
+            "type": "object",
+            "properties": {
+                "feature_enabled": {
+                    "description": "FeatureEnabled is false when this build does not run big-cloud nodes;\nthe hosting type then cannot be set to big_cloud.",
+                    "type": "boolean"
+                },
+                "host_firewall": {
+                    "$ref": "#/definitions/handler.HostFirewallView"
+                },
+                "hosting_type": {
+                    "type": "string"
+                },
+                "suggest_big_cloud": {
+                    "description": "SuggestBigCloud is true for a standard node whose Agent detected a\nmainland big-cloud provider.",
+                    "type": "boolean"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/handler.HostingWarning"
                     }
                 }
             }

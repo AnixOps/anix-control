@@ -86,6 +86,17 @@ describe('Agent install sheet', () => {
     expect(inBody('[data-testid="agent-install-result"]').exists()).toBe(false)
   })
 
+  it('explains a big-cloud node that has no relay and shows no command', async () => {
+    kernelApi.createKernelAgentInstallToken.mockRejectedValue({
+      response: { data: { error: { code: 'big_cloud_relay_required', message: 'raw server text' } } }
+    })
+    await mountSheet()
+    await inBody('[data-testid="agent-install-generate"]').trigger('click')
+    await flushPromises()
+    expect(inBody('[data-testid="agent-install-error"]').text()).toContain('no mainland relay')
+    expect(inBody('[data-testid="agent-install-result"]').exists()).toBe(false)
+  })
+
   it('drops the token when the sheet closes', async () => {
     kernelApi.createKernelAgentInstallToken.mockResolvedValue(issued({ script: { signed: false } }))
     const wrapper = await mountSheet()

@@ -10,6 +10,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/agentinstall"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/branding"
 	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/database"
@@ -166,6 +167,26 @@ func (h *AgentInstallHandler) CreateInstallToken(c *gin.Context) {
 		kernelError(c, http.StatusConflict, "agent_install_unconfigured", err.Error())
 		return
 	}
+	// The node's group's region relays (internal/relayroute): a node that
+	// reaches Control only through them is installed again the same way.
+	route, err := relayroute.ForNode(db.WithContext(c.Request.Context()), node)
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
+	// A big-cloud node runs only the Agent, and a mainland machine reaches
+	// Control only through a relay: without one no token or command is
+	// issued, so no command that dials Control directly exists.
+	noKernel, err := bigcloud.Is(db.WithContext(c.Request.Context()), node.String())
+	if err != nil {
+		kernelDBError(c, err)
+		return
+	}
+	if noKernel && len(route.Relays) == 0 {
+		kernelError(c, http.StatusConflict, "big_cloud_relay_required",
+			"a big-cloud node reaches the panel only through a mainland relay: set relays on its node group before generating an install command")
+		return
+	}
 	pki, err := h.pki()
 	switch {
 	case errors.Is(err, agentpki.ErrDisabled):
@@ -190,18 +211,11 @@ func (h *AgentInstallHandler) CreateInstallToken(c *gin.Context) {
 	if row.ExpiresAt != nil {
 		expires = *row.ExpiresAt
 	}
-	// The node's group's region relays (internal/relayroute): a node that
-	// reaches Control only through them is installed again the same way.
-	route, err := relayroute.ForNode(database.GetDB().WithContext(c.Request.Context()), node)
-	if err != nil {
-		kernelDBError(c, err)
-		return
-	}
 	_, signatureErr := agentinstall.LoadSignature(cfg.AgentInstall.SignatureFile, cfg.Plugins.OfficialPublicKey)
 	c.Header("Cache-Control", "no-store")
 	kernelData(c, http.StatusCreated, installTokenResponse{
 		Enrollment: row, Credential: credential, Node: node.String(), ExpiresAt: expires,
-		AgentVersion: settings.AgentVersion, Commands: settings.RoutedCommands(credential, route.Relays, route.ReleaseCaches),
+		AgentVersion: settings.AgentVersion, Commands: settings.NodeCommands(credential, route.Relays, route.ReleaseCaches, noKernel),
 		Script: installScriptInfo{
 			URL: settings.ControlURL + "/install.sh", SignatureURL: settings.ControlURL + "/install.sh.sig", Signed: signatureErr == nil,
 		},

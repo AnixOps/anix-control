@@ -111,6 +111,8 @@ func TestBootstrapDatabaseMigratesTheSchema(t *testing.T) {
 		// 0067_agent_cert_lifetime added the node certificate lifetime columns.
 		require.NoError(t, db.Exec("ALTER TABLE v5_node DROP COLUMN agent_cert_lifetime_days").Error)
 		require.NoError(t, db.Exec("ALTER TABLE v5_forward_node DROP COLUMN agent_cert_lifetime_days").Error)
+		// 0071_node_hosting_type added v5_node.hosting_type.
+		require.NoError(t, db.Exec("ALTER TABLE v5_node DROP COLUMN hosting_type").Error)
 		formerTableNames(t, db)
 		droppedTables(t, db)
 		require.NoError(t, bootstrapDatabase(ctx, cfg))

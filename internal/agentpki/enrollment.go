@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/modulepki"
+	"github.com/AnixOps/anix-control/v5/internal/relayroute"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -155,6 +157,9 @@ func (s *Service) Enroll(ctx context.Context, request EnrollRequest) (Issued, er
 		if err := lockEnabledNode(tx, node); err != nil {
 			return ErrEnrollmentRejected
 		}
+		if err := requireRelayForBigCloud(tx, node); err != nil {
+			return err
+		}
 		enrollment.AgentVersion = truncate(request.AgentVersion, 64)
 		enrollment.InstanceID = truncate(request.InstanceID, 128)
 		if err := tx.Model(&model.AgentEnrollment{}).Where("id = ?", enrollment.ID).Updates(map[string]any{
@@ -177,6 +182,28 @@ func (s *Service) Enroll(ctx context.Context, request EnrollRequest) (Issued, er
 		})
 	})
 	return issued, err
+}
+
+// requireRelayForBigCloud is the redemption-time twin of the install-token
+// check (handler.CreateInstallToken): a big-cloud node whose group has no
+// relay now is not enrolled, whatever the credential was issued for. The
+// failed enrollment rolls back, so the credential stays unused.
+func requireRelayForBigCloud(tx *gorm.DB, node agentcontrol.AgentNode) error {
+	if node.Kind != agentcontrol.NodeKindProxy {
+		return nil
+	}
+	big, err := bigcloud.Is(tx, node.String())
+	if err != nil || !big {
+		return err
+	}
+	route, err := relayroute.ForNode(tx, node)
+	if err != nil {
+		return err
+	}
+	if len(route.Relays) == 0 {
+		return ErrBigCloudRelayRequired
+	}
+	return nil
 }
 
 // consumeCredential marks a one-time credential used. The conditional update

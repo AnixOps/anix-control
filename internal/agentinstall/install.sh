@@ -5,7 +5,7 @@
 #     -u https://<control> -t anixjoin_... \
 #     [--name hk-01] [--host 203.0.113.5] [--mirror control|cn|github] \
 #     [--reset] [--forward] [--timeout 180] [--offline bundle.tar.gz] \
-#     [--port-range 20000-30000] [--no-accept-ra] [--skip-preflight] \
+#     [--port-range 20000-30000] [--no-accept-ra] [--skip-preflight] [--no-kernel] \
 #     [--relay relay.example.cn:50051 ...] [--release-cache https://relay.example.cn:8443 ...]
 #   sudo bash install.sh uninstall [--purge]
 #
@@ -141,6 +141,7 @@ CONNECT_HOST=""
 MIRROR="control"
 RESET=0
 FORWARD=0
+NO_KERNEL=0
 TIMEOUT=180
 TMP_DIR=""
 ACTION="install"
@@ -217,7 +218,7 @@ version_ge() {
 # forward_node tells whether this host forwards: a forward node, or a proxy
 # node installed with --forward. Before a fresh join the node is not known
 # yet: then only --forward says so.
-forward_node() { [[ "${NODE}" == forward-* ]] || ((FORWARD)); }
+forward_node() { [[ "${NODE}" == forward-* ]] || ((FORWARD)) || ((NO_KERNEL)); }
 
 usage() {
   cat <<'EOF'
@@ -245,6 +246,12 @@ Usage: install.sh -u <https://control> -t <anixjoin_...|anixagt_...> [options]
   --no-accept-ra        do not write net.ipv6.conf.<if>.accept_ra = 2 for SLAAC
                         interfaces when forwarding is on (by default it is written, so
                         the IPv6 default route from router advertisements keeps working)
+  --no-kernel           a machine that runs only the Agent (a big-cloud node): install no
+                        anx-node or anx-server, start no core and forward only with the
+                        Agent's nftables ("NetworkOnly": true in the configuration);
+                        installs the nftables package only when nft is missing and never
+                        starts, enables or reloads nftables.service or edits
+                        /etc/nftables.conf
   --port-range FROM-TO  the node's forward port range: preflight lists ports in use there
   --skip-preflight      install although a preflight check fails (not recommended)
   --timeout SECONDS     how long the join may take (default 180)
@@ -284,7 +291,7 @@ parse_args() {
         usage
         exit 0
         ;;
-      --reset | --forward | --accept-ra | --no-accept-ra | --skip-preflight)
+      --reset | --forward | --accept-ra | --no-accept-ra | --skip-preflight | --no-kernel)
         case "${flag}" in
           --reset) RESET=1 ;;
           --forward) FORWARD=1 ;;
@@ -292,6 +299,7 @@ parse_args() {
           --accept-ra) ACCEPT_RA=1 ;;
           --no-accept-ra) ACCEPT_RA=0 ;;
           --skip-preflight) SKIP_PREFLIGHT=1 ;;
+          --no-kernel) NO_KERNEL=1 ;;
         esac
         shift
         continue
@@ -1319,7 +1327,11 @@ install_kernel() {
 # (--forward) gets the forward component on its own stream ("Forward"); a
 # forward node's Agent runs it without a core.
 render_config() {
-  local node_id="${NODE#*-}" forward="" route=""
+  local node_id="${NODE#*-}" forward="" route="" network_only=""
+  if ((NO_KERNEL)); then
+    network_only='
+      "NetworkOnly": true,'
+  fi
   if ((${#RELAYS[@]} > 0)); then
     route='
       "GRPCRelays": '"$(json_strings "${RELAYS[@]}")"','
@@ -1343,7 +1355,7 @@ render_config() {
       "GRPCHost": "${META_GRPC}",
       "GRPCUseTLS": true,${route}
       "AgentControlEnabled": true,
-      "AgentControlAllowInsecure": false,
+      "AgentControlAllowInsecure": false,${network_only}
       "AgentNode": "${NODE}",
       "NodeID": ${node_id},
       "AgentIdentity": {
@@ -1381,6 +1393,9 @@ route_kept() {
   if ((${#CACHES[@]} > 0)); then
     grep -qF "\"ReleaseCaches\": $(json_strings "${CACHES[@]}")," "${config}" || return 1
   fi
+  if ((NO_KERNEL)); then
+    grep -qE '^[[:space:]]*"NetworkOnly": true,[[:space:]]*$' "${config}" || return 1
+  fi
   return 0
 }
 
@@ -1398,11 +1413,13 @@ merge_route() {
   done
   ((${#RELAYS[@]} == 0)) || relays="$(json_strings "${RELAYS[@]}")"
   ((${#CACHES[@]} == 0)) || caches="$(json_strings "${CACHES[@]}")"
-  awk -v node="\"AgentNode\": \"${NODE}\"," -v relays="${relays}" -v caches="${caches}" '
+  awk -v node="\"AgentNode\": \"${NODE}\"," -v relays="${relays}" -v caches="${caches}" -v netonly="${NO_KERNEL}" '
     /^[[:space:]]*"(GRPCRelays|ReleaseCaches)": \[[^]]*\],[[:space:]]*$/ { next }
+    netonly == "1" && /^[[:space:]]*"NetworkOnly": true,[[:space:]]*$/ { next }
     index($0, node) {
       match($0, /^[[:space:]]*/)
       indent = substr($0, 1, RLENGTH)
+      if (netonly == "1") print indent "\"NetworkOnly\": true,"
       if (relays != "") print indent "\"GRPCRelays\": " relays ","
       if (caches != "") print indent "\"ReleaseCaches\": " caches ","
     }
@@ -2143,8 +2160,18 @@ main() {
   ensure_users
   stop_running_agent
   install_files
-  install_kernel
-  cleanup_legacy
+  if ((NO_KERNEL)); then
+    KERNEL_STATE="not installed (--no-kernel: the Agent forwards with nftables only)"
+  else
+    install_kernel
+  fi
+  if ((NO_KERNEL)); then
+    # The machine's own forwarding (legacy nftables tables, gost) keeps
+    # working until the panel has adopted it: nothing is deleted or stopped.
+    note "--no-kernel: the legacy forward runtime is left in place; remove it yourself once the panel has taken the forwarding over"
+  else
+    cleanup_legacy
+  fi
   install_units
   join_control
   write_config

@@ -79,6 +79,10 @@ var (
 	// ErrEnrollmentRejected is the single answer to any unusable bootstrap
 	// credential, so credentials cannot be probed.
 	ErrEnrollmentRejected = errors.New("agent enrollment rejected")
+	// ErrBigCloudRelayRequired: the credential's node is a big-cloud node
+	// whose node group has no relay, so an enrollment could only be a
+	// direct one.
+	ErrBigCloudRelayRequired = errors.New("big_cloud_relay_required: a big-cloud node reaches the panel only through a mainland relay")
 	// ErrCertificateRevoked means the certificate, its enrollment or its
 	// node's credentials were revoked, or the node is gone or disabled.
 	ErrCertificateRevoked = errors.New("agent certificate revoked")

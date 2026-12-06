@@ -168,6 +168,9 @@ func (s *Service) CreateRoute(ctx context.Context, requestID string, route *forw
 		if len(violations) > 0 {
 			return "", false, refused(routeViolations(candidate.GetId(), violations), candidate.GetId())
 		}
+		if err := checkBigCloud(tx, candidate); err != nil {
+			return "", false, err
+		}
 		encoded, err := encodeRoute(candidate)
 		if err != nil {
 			return "", false, err
@@ -230,6 +233,9 @@ func (s *Service) UpdateRoute(ctx context.Context, requestID string, route *forw
 		}
 		if violations := validate.Proto(route, validate.Options{Now: now}); len(violations) > 0 {
 			return "", false, refused(routeViolations(route.GetId(), violations), route.GetId())
+		}
+		if err := checkBigCloud(tx, route); err != nil {
+			return "", false, err
 		}
 		candidate := proto.Clone(route).(*forwardv1.Route)
 		candidate.Revision = rows[0].Revision + 1
