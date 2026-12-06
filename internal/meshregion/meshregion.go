@@ -1174,6 +1174,12 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 	if err != nil {
 		return nil, err
 	}
+	// The regions in which the node is a waypoint of a delivered custom
+	// path (paths.go): their networks carry waypoint_relay.
+	waypoints, err := waypointRegions(db, AllowNode+":"+node.String())
+	if err != nil {
+		return nil, err
+	}
 	networks := []map[string]any{}
 	var evidenceNetworks []addressEvidenceNetwork
 	var home *model.MeshRegion
@@ -1267,6 +1273,11 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 				return nil, err
 			}
 			network["routing"] = map[string]any{"policy": policy, "paths": pathsValue(paths)}
+		}
+		// The node layer's waypoint_relay, only true and only on the network
+		// of a region where the node is a waypoint; left out otherwise.
+		if waypoints[region.ID] {
+			network["waypoint_relay"] = true
 		}
 		// An external network bridge bridges in its home region only
 		// (spec section 15.12).

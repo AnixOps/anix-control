@@ -363,3 +363,63 @@ func TestPathStatusAndSupport(t *testing.T) {
 	save(`["mesh","mesh_native_keys","mesh_paths"]`)
 	require.Empty(t, pathViews(t, db)[2].Warnings)
 }
+
+// A waypoint of a delivered path is given waypoint_relay on its network of
+// the path's region; the source, the target and every other node get no
+// key, and deleting the path takes it away.
+func TestWaypointRelay(t *testing.T) {
+	mesh := newPathMesh(t)
+	db, ctx := mesh.db, context.Background()
+	relayOf := func(document map[string]any) any {
+		var found any
+		for _, network := range document["networks"].([]map[string]any) {
+			if value, ok := network["waypoint_relay"]; ok {
+				require.Equal(t, mesh.cn.Code, network["id"], "waypoint_relay on a network outside the path's region")
+				found = value
+			}
+		}
+		return found
+	}
+	nodeRelay := func(node uint32) any {
+		doc, err := NodeMember(db, proxy(node))
+		require.NoError(t, err)
+		return relayOf(doc)
+	}
+	deviceRelay := func(device model.MeshDevice, features []string) any {
+		config, err := DeviceConfig(ctx, db, device, features, now)
+		require.NoError(t, err)
+		require.NotContains(t, config, "node")
+		return relayOf(config)
+	}
+	withPaths := append(append([]string{}, meshFeatures...), FeaturePaths)
+	require.Nil(t, nodeRelay(2))
+
+	path, err := CreatePath(ctx, db, PathInput{Source: "node:proxy-1", Target: "node:proxy-3", Via: []string{"node:proxy-2", deviceID(mesh.router)}}, now)
+	require.NoError(t, err)
+	require.Equal(t, true, nodeRelay(2))
+	require.Equal(t, true, deviceRelay(mesh.router, withPaths))
+	// The source, the target and a node outside the path get no key.
+	for _, node := range []uint32{1, 3, 5} {
+		require.Nil(t, nodeRelay(node), "proxy-%d", node)
+	}
+	// A device whose kernel does not list mesh_paths is given none.
+	require.Nil(t, deviceRelay(mesh.router, meshFeatures))
+
+	// A path that is not delivered (a waypoint left the region) does not
+	// open the switch of its other waypoints, nor of the node that left.
+	_, err = UpdateMember(ctx, db, mesh.members[2].ID, mesh.eu.ID, false, nil, now)
+	require.NoError(t, err)
+	require.Nil(t, deviceRelay(mesh.router, withPaths))
+	doc, err := NodeMember(db, proxy(2))
+	require.NoError(t, err)
+	for _, network := range doc["networks"].([]map[string]any) {
+		require.NotContains(t, network, "waypoint_relay")
+	}
+	_, err = UpdateMember(ctx, db, mesh.members[2].ID, mesh.cn.ID, false, nil, now)
+	require.NoError(t, err)
+	require.Equal(t, true, deviceRelay(mesh.router, withPaths))
+
+	require.NoError(t, DeletePath(ctx, db, path.ID))
+	require.Nil(t, nodeRelay(2))
+	require.Nil(t, deviceRelay(mesh.router, withPaths))
+}
