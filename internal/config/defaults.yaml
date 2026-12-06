@@ -114,6 +114,10 @@ grpc:
   # Region relays that forward nodes' connections with a PROXY v2 header;
   # empty: none (docs/design/region-relay).
   relay_sources: []
+mesh:
+  # Legacy-network migration forwarding grants; off until an administrator
+  # enables them (docs/reference/configuration.md).
+  legacy_forwarding: false
 agent_control:
   # Client certificates on the AnixOps Agent channels: off, optional,
   # preferred or required. Empty means required, the default from 4.2: the

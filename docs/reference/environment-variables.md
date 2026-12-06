@@ -56,4 +56,5 @@ This table is generated from the code and checked by
 | `ANIX_CONTROL_DATABASE_MAX_IDLE_CONNS` | `database.max_idle_conns` | int | `10` |
 | `ANIX_CONTROL_DATABASE_MAX_OPEN_CONNS` | `database.max_open_conns` | int | `50` |
 | `ANIX_CONTROL_DATABASE_CONN_MAX_LIFETIME` | `database.conn_max_lifetime` | int | `3600` |
+| `ANIX_CONTROL_MESH_LEGACY_FORWARDING` | `mesh.legacy_forwarding` | bool | `false` |
 <!-- END GENERATED -->

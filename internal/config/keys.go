@@ -93,6 +93,7 @@ var operatorKeys = []Key{
 	{Path: "database.max_idle_conns", Description: "PostgreSQL: idle connections kept in the pool."},
 	{Path: "database.max_open_conns", Description: "PostgreSQL: the most open connections."},
 	{Path: "database.conn_max_lifetime", Description: "PostgreSQL: a connection's lifetime in seconds."},
+	{Path: "mesh.legacy_forwarding", Description: "true: Control negotiates mesh_legacy_forwarding_v1 with Agents and delivers legacy-network migration forwarding grants. Default false: the capability is not answered and no grant is sent. Read at start."},
 }
 
 //go:embed deprecated_keys.yaml
