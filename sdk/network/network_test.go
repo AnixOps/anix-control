@@ -374,6 +374,31 @@ func TestPortForwardStatus(t *testing.T) {
 	}
 }
 
+func TestHostFirewallStatus(t *testing.T) {
+	status := &networkv1.NetworkStatus{DeviceRef: "proxy-1", HostFirewall: &networkv1.HostFirewall{
+		CloudProvider: CloudAliyun, FlushRulesetAtBoot: true, BootConfigPath: "/etc/nftables.conf",
+		ForeignDnats: []*networkv1.ForeignDnat{
+			{Table: "nat", Family: "ip", Protocol: "tcp", Port: 10000, ToHost: "192.0.2.10", ToPort: 10000},
+		},
+	}}
+	require.NoError(t, CheckStatus(status, "proxy-1"))
+	for _, broken := range []func(*networkv1.HostFirewall){
+		func(f *networkv1.HostFirewall) { f.CloudProvider = "other" },
+		func(f *networkv1.HostFirewall) { f.TableRestoredAtUnixMs = -1 },
+		func(f *networkv1.HostFirewall) { f.ForeignDnats[0].Protocol = "icmp" },
+		func(f *networkv1.HostFirewall) { f.ForeignDnats[0].Port = 0 },
+		func(f *networkv1.HostFirewall) { f.ForeignDnats[0].ToHost = "" },
+		func(f *networkv1.HostFirewall) { f.ForeignDnats[0].Table = string(make([]byte, 256)) },
+		func(f *networkv1.HostFirewall) {
+			f.ForeignDnats = make([]*networkv1.ForeignDnat, MaxForeignDnats+1)
+		},
+	} {
+		bad := proto.Clone(status).(*networkv1.NetworkStatus)
+		broken(bad.HostFirewall)
+		require.ErrorIs(t, CheckStatus(bad, "proxy-1"), ErrInvalid)
+	}
+}
+
 func TestUnsupportedRoutingRange(t *testing.T) {
 	plan := readPlan(t, "plan-anx-line-egress.json")
 	caps := &networkv1.DeviceCapabilities{RoutingFirst: 30000, RoutingLast: 30999, Kinds: []*networkv1.KindSupport{

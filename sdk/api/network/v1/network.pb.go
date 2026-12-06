@@ -486,10 +486,14 @@ type DeviceCapabilities struct {
 	Kinds     []*KindSupport         `protobuf:"bytes,2,rep,name=kinds,proto3" json:"kinds,omitempty"`
 	// The policy-routing table and rule-priority range the Agent owns
 	// (inclusive). Zero means the default range 20000–20999.
-	RoutingFirst  uint32 `protobuf:"varint,3,opt,name=routing_first,json=routingFirst,proto3" json:"routing_first,omitempty"`
-	RoutingLast   uint32 `protobuf:"varint,4,opt,name=routing_last,json=routingLast,proto3" json:"routing_last,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	RoutingFirst uint32 `protobuf:"varint,3,opt,name=routing_first,json=routingFirst,proto3" json:"routing_first,omitempty"`
+	RoutingLast  uint32 `protobuf:"varint,4,opt,name=routing_last,json=routingLast,proto3" json:"routing_last,omitempty"`
+	// The device applies KernelForwards itself with nftables, with or without
+	// a kernel core. A device that does not set it applies them only
+	// alongside a core.
+	KernelForwards bool `protobuf:"varint,5,opt,name=kernel_forwards,json=kernelForwards,proto3" json:"kernel_forwards,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeviceCapabilities) Reset() {
@@ -548,6 +552,13 @@ func (x *DeviceCapabilities) GetRoutingLast() uint32 {
 		return x.RoutingLast
 	}
 	return 0
+}
+
+func (x *DeviceCapabilities) GetKernelForwards() bool {
+	if x != nil {
+		return x.KernelForwards
+	}
+	return false
 }
 
 // NetworkPlan is one managed device's whole network: what it listens on,
@@ -3083,8 +3094,11 @@ type NetworkStatus struct {
 	ObservedAtUnixMs int64                 `protobuf:"varint,7,opt,name=observed_at_unix_ms,json=observedAtUnixMs,proto3" json:"observed_at_unix_ms,omitempty"`
 	PortForwards     []*PortForwardStatus  `protobuf:"bytes,8,rep,name=port_forwards,json=portForwards,proto3" json:"port_forwards,omitempty"`
 	ReverseProxies   []*ReverseProxyStatus `protobuf:"bytes,9,rep,name=reverse_proxies,json=reverseProxies,proto3" json:"reverse_proxies,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// What the Agent sees of the host's own nftables; unset when it does not
+	// report it.
+	HostFirewall  *HostFirewall `protobuf:"bytes,10,opt,name=host_firewall,json=hostFirewall,proto3" json:"host_firewall,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NetworkStatus) Reset() {
@@ -3180,6 +3194,189 @@ func (x *NetworkStatus) GetReverseProxies() []*ReverseProxyStatus {
 	return nil
 }
 
+func (x *NetworkStatus) GetHostFirewall() *HostFirewall {
+	if x != nil {
+		return x.HostFirewall
+	}
+	return nil
+}
+
+// HostFirewall is the Agent's read-only view of the host's nftables, besides
+// the table the Agent owns.
+type HostFirewall struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// DNAT rules in nft tables the Agent does not own. At most 256.
+	ForeignDnats []*ForeignDnat `protobuf:"bytes,1,rep,name=foreign_dnats,json=foreignDnats,proto3" json:"foreign_dnats,omitempty"`
+	// The boot nftables configuration contains "flush ruleset", which clears
+	// the Agent's table when it is reloaded.
+	FlushRulesetAtBoot bool `protobuf:"varint,2,opt,name=flush_ruleset_at_boot,json=flushRulesetAtBoot,proto3" json:"flush_ruleset_at_boot,omitempty"`
+	// The boot configuration file that was examined; empty when none.
+	BootConfigPath string `protobuf:"bytes,3,opt,name=boot_config_path,json=bootConfigPath,proto3" json:"boot_config_path,omitempty"`
+	// When the Agent last restored its table after an outside change; 0 when
+	// it never did.
+	TableRestoredAtUnixMs int64 `protobuf:"varint,4,opt,name=table_restored_at_unix_ms,json=tableRestoredAtUnixMs,proto3" json:"table_restored_at_unix_ms,omitempty"`
+	// A short lower-case cloud provider id from the cloud metadata service
+	// (aliyun, tencent, huawei, baidu, volcengine, ucloud, jd, ksyun), or
+	// empty.
+	CloudProvider string `protobuf:"bytes,5,opt,name=cloud_provider,json=cloudProvider,proto3" json:"cloud_provider,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HostFirewall) Reset() {
+	*x = HostFirewall{}
+	mi := &file_api_network_v1_network_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HostFirewall) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HostFirewall) ProtoMessage() {}
+
+func (x *HostFirewall) ProtoReflect() protoreflect.Message {
+	mi := &file_api_network_v1_network_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HostFirewall.ProtoReflect.Descriptor instead.
+func (*HostFirewall) Descriptor() ([]byte, []int) {
+	return file_api_network_v1_network_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *HostFirewall) GetForeignDnats() []*ForeignDnat {
+	if x != nil {
+		return x.ForeignDnats
+	}
+	return nil
+}
+
+func (x *HostFirewall) GetFlushRulesetAtBoot() bool {
+	if x != nil {
+		return x.FlushRulesetAtBoot
+	}
+	return false
+}
+
+func (x *HostFirewall) GetBootConfigPath() string {
+	if x != nil {
+		return x.BootConfigPath
+	}
+	return ""
+}
+
+func (x *HostFirewall) GetTableRestoredAtUnixMs() int64 {
+	if x != nil {
+		return x.TableRestoredAtUnixMs
+	}
+	return 0
+}
+
+func (x *HostFirewall) GetCloudProvider() string {
+	if x != nil {
+		return x.CloudProvider
+	}
+	return ""
+}
+
+// ForeignDnat is one DNAT rule of an nft table the Agent does not own, one
+// entry per protocol.
+type ForeignDnat struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Table string                 `protobuf:"bytes,1,opt,name=table,proto3" json:"table,omitempty"`
+	// The table's family: "ip", "ip6" or "inet".
+	Family string `protobuf:"bytes,2,opt,name=family,proto3" json:"family,omitempty"`
+	// "tcp" or "udp".
+	Protocol string `protobuf:"bytes,3,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Port     uint32 `protobuf:"varint,4,opt,name=port,proto3" json:"port,omitempty"`
+	ToHost   string `protobuf:"bytes,5,opt,name=to_host,json=toHost,proto3" json:"to_host,omitempty"`
+	// Equal to port when the rule keeps the port.
+	ToPort        uint32 `protobuf:"varint,6,opt,name=to_port,json=toPort,proto3" json:"to_port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForeignDnat) Reset() {
+	*x = ForeignDnat{}
+	mi := &file_api_network_v1_network_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForeignDnat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForeignDnat) ProtoMessage() {}
+
+func (x *ForeignDnat) ProtoReflect() protoreflect.Message {
+	mi := &file_api_network_v1_network_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForeignDnat.ProtoReflect.Descriptor instead.
+func (*ForeignDnat) Descriptor() ([]byte, []int) {
+	return file_api_network_v1_network_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *ForeignDnat) GetTable() string {
+	if x != nil {
+		return x.Table
+	}
+	return ""
+}
+
+func (x *ForeignDnat) GetFamily() string {
+	if x != nil {
+		return x.Family
+	}
+	return ""
+}
+
+func (x *ForeignDnat) GetProtocol() string {
+	if x != nil {
+		return x.Protocol
+	}
+	return ""
+}
+
+func (x *ForeignDnat) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+func (x *ForeignDnat) GetToHost() string {
+	if x != nil {
+		return x.ToHost
+	}
+	return ""
+}
+
+func (x *ForeignDnat) GetToPort() uint32 {
+	if x != nil {
+		return x.ToPort
+	}
+	return 0
+}
+
 // ReverseProxyStatus is a reverse proxy listener's state and bytes,
 // counted as PortForwardStatus counts.
 type ReverseProxyStatus struct {
@@ -3197,7 +3394,7 @@ type ReverseProxyStatus struct {
 
 func (x *ReverseProxyStatus) Reset() {
 	*x = ReverseProxyStatus{}
-	mi := &file_api_network_v1_network_proto_msgTypes[30]
+	mi := &file_api_network_v1_network_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3209,7 +3406,7 @@ func (x *ReverseProxyStatus) String() string {
 func (*ReverseProxyStatus) ProtoMessage() {}
 
 func (x *ReverseProxyStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_api_network_v1_network_proto_msgTypes[30]
+	mi := &file_api_network_v1_network_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3222,7 +3419,7 @@ func (x *ReverseProxyStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReverseProxyStatus.ProtoReflect.Descriptor instead.
 func (*ReverseProxyStatus) Descriptor() ([]byte, []int) {
-	return file_api_network_v1_network_proto_rawDescGZIP(), []int{30}
+	return file_api_network_v1_network_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ReverseProxyStatus) GetId() string {
@@ -3289,7 +3486,7 @@ type PortForwardStatus struct {
 
 func (x *PortForwardStatus) Reset() {
 	*x = PortForwardStatus{}
-	mi := &file_api_network_v1_network_proto_msgTypes[31]
+	mi := &file_api_network_v1_network_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3301,7 +3498,7 @@ func (x *PortForwardStatus) String() string {
 func (*PortForwardStatus) ProtoMessage() {}
 
 func (x *PortForwardStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_api_network_v1_network_proto_msgTypes[31]
+	mi := &file_api_network_v1_network_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3314,7 +3511,7 @@ func (x *PortForwardStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PortForwardStatus.ProtoReflect.Descriptor instead.
 func (*PortForwardStatus) Descriptor() ([]byte, []int) {
-	return file_api_network_v1_network_proto_rawDescGZIP(), []int{31}
+	return file_api_network_v1_network_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PortForwardStatus) GetId() string {
@@ -3378,7 +3575,7 @@ type ForwardTargetHealth struct {
 
 func (x *ForwardTargetHealth) Reset() {
 	*x = ForwardTargetHealth{}
-	mi := &file_api_network_v1_network_proto_msgTypes[32]
+	mi := &file_api_network_v1_network_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3390,7 +3587,7 @@ func (x *ForwardTargetHealth) String() string {
 func (*ForwardTargetHealth) ProtoMessage() {}
 
 func (x *ForwardTargetHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_api_network_v1_network_proto_msgTypes[32]
+	mi := &file_api_network_v1_network_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3403,7 +3600,7 @@ func (x *ForwardTargetHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForwardTargetHealth.ProtoReflect.Descriptor instead.
 func (*ForwardTargetHealth) Descriptor() ([]byte, []int) {
-	return file_api_network_v1_network_proto_rawDescGZIP(), []int{32}
+	return file_api_network_v1_network_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ForwardTargetHealth) GetHost() string {
@@ -3464,13 +3661,14 @@ const file_api_network_v1_network_proto_rawDesc = "" +
 	"\tcomponent\x18\x01 \x01(\x0e2\x1d.anixops.network.v1.ComponentR\tcomponent\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
 	"\bversions\x18\x03 \x03(\rR\bversions\x12\x1a\n" +
-	"\bexecutor\x18\x04 \x01(\tR\bexecutor\"\xb2\x01\n" +
+	"\bexecutor\x18\x04 \x01(\tR\bexecutor\"\xdb\x01\n" +
 	"\x12DeviceCapabilities\x12\x1d\n" +
 	"\n" +
 	"device_ref\x18\x01 \x01(\tR\tdeviceRef\x125\n" +
 	"\x05kinds\x18\x02 \x03(\v2\x1f.anixops.network.v1.KindSupportR\x05kinds\x12#\n" +
 	"\rrouting_first\x18\x03 \x01(\rR\froutingFirst\x12!\n" +
-	"\frouting_last\x18\x04 \x01(\rR\vroutingLast\"\x8f\x05\n" +
+	"\frouting_last\x18\x04 \x01(\rR\vroutingLast\x12'\n" +
+	"\x0fkernel_forwards\x18\x05 \x01(\bR\x0ekernelForwards\"\x8f\x05\n" +
 	"\vNetworkPlan\x12\x1d\n" +
 	"\n" +
 	"device_ref\x18\x01 \x01(\tR\tdeviceRef\x12\x1e\n" +
@@ -3690,7 +3888,7 @@ const file_api_network_v1_network_proto_rawDesc = "" +
 	"gateway_v6\x18\x04 \x01(\tR\tgatewayV6\"1\n" +
 	"\tPublicKey\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x10\n" +
-	"\x03key\x18\x02 \x01(\tR\x03key\"\xff\x03\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\xc6\x04\n" +
 	"\rNetworkStatus\x12\x1d\n" +
 	"\n" +
 	"device_ref\x18\x01 \x01(\tR\tdeviceRef\x12\x1e\n" +
@@ -3708,7 +3906,22 @@ const file_api_network_v1_network_proto_rawDesc = "" +
 	"publicKeys\x12-\n" +
 	"\x13observed_at_unix_ms\x18\a \x01(\x03R\x10observedAtUnixMs\x12J\n" +
 	"\rport_forwards\x18\b \x03(\v2%.anixops.network.v1.PortForwardStatusR\fportForwards\x12O\n" +
-	"\x0freverse_proxies\x18\t \x03(\v2&.anixops.network.v1.ReverseProxyStatusR\x0ereverseProxies\"\xf7\x01\n" +
+	"\x0freverse_proxies\x18\t \x03(\v2&.anixops.network.v1.ReverseProxyStatusR\x0ereverseProxies\x12E\n" +
+	"\rhost_firewall\x18\n" +
+	" \x01(\v2 .anixops.network.v1.HostFirewallR\fhostFirewall\"\x92\x02\n" +
+	"\fHostFirewall\x12D\n" +
+	"\rforeign_dnats\x18\x01 \x03(\v2\x1f.anixops.network.v1.ForeignDnatR\fforeignDnats\x121\n" +
+	"\x15flush_ruleset_at_boot\x18\x02 \x01(\bR\x12flushRulesetAtBoot\x12(\n" +
+	"\x10boot_config_path\x18\x03 \x01(\tR\x0ebootConfigPath\x128\n" +
+	"\x19table_restored_at_unix_ms\x18\x04 \x01(\x03R\x15tableRestoredAtUnixMs\x12%\n" +
+	"\x0ecloud_provider\x18\x05 \x01(\tR\rcloudProvider\"\x9d\x01\n" +
+	"\vForeignDnat\x12\x14\n" +
+	"\x05table\x18\x01 \x01(\tR\x05table\x12\x16\n" +
+	"\x06family\x18\x02 \x01(\tR\x06family\x12\x1a\n" +
+	"\bprotocol\x18\x03 \x01(\tR\bprotocol\x12\x12\n" +
+	"\x04port\x18\x04 \x01(\rR\x04port\x12\x17\n" +
+	"\ato_host\x18\x05 \x01(\tR\x06toHost\x12\x17\n" +
+	"\ato_port\x18\x06 \x01(\rR\x06toPort\"\xf7\x01\n" +
 	"\x12ReverseProxyStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\x05state\x18\x02 \x01(\x0e2\".anixops.network.v1.ComponentStateR\x05state\x12\x16\n" +
@@ -3785,7 +3998,7 @@ func file_api_network_v1_network_proto_rawDescGZIP() []byte {
 }
 
 var file_api_network_v1_network_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_api_network_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_api_network_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 36)
 var file_api_network_v1_network_proto_goTypes = []any{
 	(Component)(0),              // 0: anixops.network.v1.Component
 	(Family)(0),                 // 1: anixops.network.v1.Family
@@ -3824,10 +4037,12 @@ var file_api_network_v1_network_proto_goTypes = []any{
 	(*InterfaceFact)(nil),       // 34: anixops.network.v1.InterfaceFact
 	(*PublicKey)(nil),           // 35: anixops.network.v1.PublicKey
 	(*NetworkStatus)(nil),       // 36: anixops.network.v1.NetworkStatus
-	(*ReverseProxyStatus)(nil),  // 37: anixops.network.v1.ReverseProxyStatus
-	(*PortForwardStatus)(nil),   // 38: anixops.network.v1.PortForwardStatus
-	(*ForwardTargetHealth)(nil), // 39: anixops.network.v1.ForwardTargetHealth
-	nil,                         // 40: anixops.network.v1.ReverseProxyRoute.HeadersEntry
+	(*HostFirewall)(nil),        // 37: anixops.network.v1.HostFirewall
+	(*ForeignDnat)(nil),         // 38: anixops.network.v1.ForeignDnat
+	(*ReverseProxyStatus)(nil),  // 39: anixops.network.v1.ReverseProxyStatus
+	(*PortForwardStatus)(nil),   // 40: anixops.network.v1.PortForwardStatus
+	(*ForwardTargetHealth)(nil), // 41: anixops.network.v1.ForwardTargetHealth
+	nil,                         // 42: anixops.network.v1.ReverseProxyRoute.HeadersEntry
 }
 var file_api_network_v1_network_proto_depIdxs = []int32{
 	0,  // 0: anixops.network.v1.KindSupport.component:type_name -> anixops.network.v1.Component
@@ -3852,7 +4067,7 @@ var file_api_network_v1_network_proto_depIdxs = []int32{
 	20, // 19: anixops.network.v1.ReverseProxy.listen:type_name -> anixops.network.v1.Endpoint
 	17, // 20: anixops.network.v1.ReverseProxy.sites:type_name -> anixops.network.v1.ReverseProxySite
 	18, // 21: anixops.network.v1.ReverseProxySite.routes:type_name -> anixops.network.v1.ReverseProxyRoute
-	40, // 22: anixops.network.v1.ReverseProxyRoute.headers:type_name -> anixops.network.v1.ReverseProxyRoute.HeadersEntry
+	42, // 22: anixops.network.v1.ReverseProxyRoute.headers:type_name -> anixops.network.v1.ReverseProxyRoute.HeadersEntry
 	12, // 23: anixops.network.v1.ReverseProxyRoute.upstreams:type_name -> anixops.network.v1.ForwardTarget
 	13, // 24: anixops.network.v1.ReverseProxyRoute.policy:type_name -> anixops.network.v1.ForwardPolicy
 	1,  // 25: anixops.network.v1.Line.families:type_name -> anixops.network.v1.Family
@@ -3877,18 +4092,20 @@ var file_api_network_v1_network_proto_depIdxs = []int32{
 	33, // 44: anixops.network.v1.NetworkStatus.components:type_name -> anixops.network.v1.ComponentStatus
 	34, // 45: anixops.network.v1.NetworkStatus.interfaces:type_name -> anixops.network.v1.InterfaceFact
 	35, // 46: anixops.network.v1.NetworkStatus.public_keys:type_name -> anixops.network.v1.PublicKey
-	38, // 47: anixops.network.v1.NetworkStatus.port_forwards:type_name -> anixops.network.v1.PortForwardStatus
-	37, // 48: anixops.network.v1.NetworkStatus.reverse_proxies:type_name -> anixops.network.v1.ReverseProxyStatus
-	5,  // 49: anixops.network.v1.ReverseProxyStatus.state:type_name -> anixops.network.v1.ComponentState
-	39, // 50: anixops.network.v1.ReverseProxyStatus.upstreams:type_name -> anixops.network.v1.ForwardTargetHealth
-	5,  // 51: anixops.network.v1.PortForwardStatus.state:type_name -> anixops.network.v1.ComponentState
-	39, // 52: anixops.network.v1.PortForwardStatus.targets:type_name -> anixops.network.v1.ForwardTargetHealth
-	6,  // 53: anixops.network.v1.ForwardTargetHealth.state:type_name -> anixops.network.v1.TargetHealthState
-	54, // [54:54] is the sub-list for method output_type
-	54, // [54:54] is the sub-list for method input_type
-	54, // [54:54] is the sub-list for extension type_name
-	54, // [54:54] is the sub-list for extension extendee
-	0,  // [0:54] is the sub-list for field type_name
+	40, // 47: anixops.network.v1.NetworkStatus.port_forwards:type_name -> anixops.network.v1.PortForwardStatus
+	39, // 48: anixops.network.v1.NetworkStatus.reverse_proxies:type_name -> anixops.network.v1.ReverseProxyStatus
+	37, // 49: anixops.network.v1.NetworkStatus.host_firewall:type_name -> anixops.network.v1.HostFirewall
+	38, // 50: anixops.network.v1.HostFirewall.foreign_dnats:type_name -> anixops.network.v1.ForeignDnat
+	5,  // 51: anixops.network.v1.ReverseProxyStatus.state:type_name -> anixops.network.v1.ComponentState
+	41, // 52: anixops.network.v1.ReverseProxyStatus.upstreams:type_name -> anixops.network.v1.ForwardTargetHealth
+	5,  // 53: anixops.network.v1.PortForwardStatus.state:type_name -> anixops.network.v1.ComponentState
+	41, // 54: anixops.network.v1.PortForwardStatus.targets:type_name -> anixops.network.v1.ForwardTargetHealth
+	6,  // 55: anixops.network.v1.ForwardTargetHealth.state:type_name -> anixops.network.v1.TargetHealthState
+	56, // [56:56] is the sub-list for method output_type
+	56, // [56:56] is the sub-list for method input_type
+	56, // [56:56] is the sub-list for extension type_name
+	56, // [56:56] is the sub-list for extension extendee
+	0,  // [0:56] is the sub-list for field type_name
 }
 
 func init() { file_api_network_v1_network_proto_init() }
@@ -3921,7 +4138,7 @@ func file_api_network_v1_network_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_network_v1_network_proto_rawDesc), len(file_api_network_v1_network_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   34,
+			NumMessages:   36,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
