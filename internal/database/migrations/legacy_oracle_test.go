@@ -537,6 +537,8 @@ func legacyPrepare(t *testing.T, db *gorm.DB, production bool) {
 	for _, table := range []string{"v2_node", "v2_forward_node"} {
 		require.NoError(t, db.Exec("ALTER TABLE "+table+" DROP COLUMN agent_cert_lifetime_days").Error)
 	}
+	// 0071_node_hosting_type added v2_node.hosting_type.
+	require.NoError(t, db.Exec("ALTER TABLE v2_node DROP COLUMN hosting_type").Error)
 	// 0043_lease_generation added v4_kernel_lease.generation.
 	require.NoError(t, db.Exec("ALTER TABLE v4_kernel_lease DROP COLUMN generation").Error)
 	// 0062_mesh_secret_aad widened v4_kernel_node_config_status.reported_hash
