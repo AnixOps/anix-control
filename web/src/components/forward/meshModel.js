@@ -94,18 +94,30 @@ export function lacksRegionProbe(member) {
   return Array.isArray(features) && !features.includes('mesh_region_probe')
 }
 
+// Codes whose label names the peer (detail is its underlay address).
+const PEER_ALERTS = new Set(['unencrypted_refused', 'handshake_refused', 'secret_mismatch', 'security_mismatch'])
+
 // statusSummary answers { state, alerts } of a member: state is none,
 // lost, running, pending (a network the kernel holds until the admission
 // list names its key, failure native_keys_pending) or stopped; alerts the
-// codes of every network's alerts and of its failure (such as
-// peer_not_native).
+// { code, detail } pairs of every network's alerts and of its failure (such
+// as peer_not_native). Codes whose label names the peer (PEER_ALERTS) keep
+// the kernel's detail, the peer's underlay address, and are deduplicated by
+// code and detail; an entry of such a code without detail is dropped when the
+// same code also has one. Every other code is shown once, with detail ''.
 export function statusSummary(member, now = Date.now()) {
   if (!member?.status) return { state: 'none', alerts: [] }
   const networks = panelNetworks(member)
-  const codes = network => [...(Array.isArray(network?.alerts) ? network.alerts : []).map(alert => alert?.code), network?.failure?.code]
+  const entries = network => [...(Array.isArray(network?.alerts) ? network.alerts : []), network?.failure]
+    .map(entry => ({ code: entry?.code, detail: PEER_ALERTS.has(entry?.code) && typeof entry?.detail === 'string' ? entry.detail : '' }))
   // legacy_network_unmanaged on a delivered network is the member warning
   // local_legacy_config_unreadable, shown by the page.
-  const alerts = [...new Set(networks.flatMap(codes).filter(code => typeof code === 'string' && code && code !== 'legacy_network_unmanaged'))]
+  const seen = new Map()
+  for (const entry of networks.flatMap(entries)) {
+    if (typeof entry.code !== 'string' || !entry.code || entry.code === 'legacy_network_unmanaged') continue
+    seen.set(`${entry.code}\u0000${entry.detail}`, entry)
+  }
+  const alerts = [...seen.values()].filter(entry => entry.detail || ![...seen.values()].some(other => other.code === entry.code && other.detail))
   const received = Date.parse(member.status_received_at || '')
   if (Number.isFinite(received) && now - received > STATUS_STALE_MS) return { state: 'lost', alerts }
   const running = networks.length > 0 && networks.every(network => network?.running)
@@ -114,6 +126,16 @@ export function statusSummary(member, now = Date.now()) {
     (Array.isArray(network?.alerts) && network.alerts.some(alert => alert?.code === 'native_keys_pending'))
   const pending = networks.length > 0 && networks.every(network => network?.running || held(network))
   return { state: pending ? 'pending' : 'stopped', alerts }
+}
+
+
+// alertLabel answers the label of a statusSummary alert: the key
+// mesh.page.alerts.<code>_peer with {peer} when the alert has a detail and
+// the code names a peer, else mesh.page.alerts.<code>, else the raw code.
+export function alertLabel(t, te, alert) {
+  const code = alert?.code || ''
+  if (alert?.detail && PEER_ALERTS.has(code) && te(`mesh.page.alerts.${code}_peer`)) return t(`mesh.page.alerts.${code}_peer`, { peer: alert.detail })
+  return te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code
 }
 
 // securityBadges answers the codes that mark the networks of a member's last

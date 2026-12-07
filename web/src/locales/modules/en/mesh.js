@@ -97,7 +97,15 @@ export default {
         ipv6_forwarding_off: 'IPv6 forwarding off on this host',
         subnet_router_lock_held: 'Another process on this host holds the subnet routing; no advertised range is carried',
         reverse_zones_truncated: 'Reverse zones were truncated',
-        subnets_left_out: 'Some advertised ranges do not fit in the route information (at most 256) and are not sent'
+        subnets_left_out: 'Some advertised ranges do not fit in the route information (at most 256) and are not sent',
+        unencrypted_refused: 'Unencrypted traffic dropped',
+        unencrypted_refused_peer: 'Dropped unencrypted traffic from {peer}',
+        handshake_refused: 'Handshake did not complete',
+        handshake_refused_peer: 'Handshake with {peer} did not complete',
+        secret_mismatch: 'Network name or secret does not match',
+        secret_mismatch_peer: 'Network name or secret does not match {peer}',
+        security_mismatch: 'Encryption mode does not match',
+        security_mismatch_peer: 'Encryption mode does not match {peer}'
       }
     },
     region: {

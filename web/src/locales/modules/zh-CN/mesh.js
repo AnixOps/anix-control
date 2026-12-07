@@ -96,7 +96,15 @@ export default {
         ipv6_forwarding_off: '本机未开启 IPv6 转发',
         subnet_router_lock_held: '本机另一进程占用子网路由，所有通告网段均未承载',
         reverse_zones_truncated: '反向解析区已被截断',
-        subnets_left_out: '部分通告网段超出路由信息容量（最多 256 条），未发送'
+        subnets_left_out: '部分通告网段超出路由信息容量（最多 256 条），未发送',
+        unencrypted_refused: '已丢弃未加密流量',
+        unencrypted_refused_peer: '已丢弃 {peer} 的未加密流量',
+        handshake_refused: '握手未完成',
+        handshake_refused_peer: '与 {peer} 的握手未完成',
+        secret_mismatch: '网络名称或密钥不一致',
+        secret_mismatch_peer: '与 {peer} 的网络名称或密钥不一致',
+        security_mismatch: '加密模式不一致',
+        security_mismatch_peer: '与 {peer} 的加密模式不一致'
       }
     },
     region: {

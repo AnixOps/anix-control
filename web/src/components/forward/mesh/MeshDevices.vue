@@ -43,7 +43,7 @@
       <template #cell-warnings="{ row }">
         <span class="mesh-badges">
           <UiBadge v-if="row.enrolled" :tone="STATE_TONES[deviceStatus(row).state]" :label="t(`mesh.page.status.${deviceStatus(row).state}`)" />
-          <UiBadge v-for="code in row.enrolled ? deviceStatus(row).alerts : []" :key="code" tone="danger" :label="alertLabel(code)" />
+          <UiBadge v-for="alert in row.enrolled ? deviceStatus(row).alerts : []" :key="`${alert.code}|${alert.detail}`" tone="danger" :label="alertLabel(t, te, alert)" />
           <UiBadge v-if="row.subnet_request" tone="warning" :label="t('meshAddr.devices.requestPending')" />
           <UiBadge v-for="code in row.warnings" :key="code" tone="warning" :label="t(`meshAddr.devices.warnings.${code}`)"
             :title="code === 'address_unmanaged' ? row.unmanaged_peer_addresses?.join(t('meshAddr.common.listSeparator')) : undefined" />
@@ -80,7 +80,7 @@ import { Ban, Check, MapPinPlus, MoveRight, Network, Pencil, Plus, Trash2, X } f
 import { UiBadge, UiButton, UiDataTable, UiSection, UiSelect, UiSheet, UiTextarea, UiTextField, useConfirm, useFormat, useToast } from '@/ui'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { approveKernelMeshDeviceSubnets, assignKernelMeshDeviceAddress, createKernelMeshDevice, deleteKernelMeshDevice, listKernelMeshDevices, moveKernelMeshDevice, rejectKernelMeshDeviceSubnets, revokeKernelMeshDevice, setKernelMeshDeviceSubnets, updateKernelMeshDevice } from '@/api/kernel'
-import { deviceStatus, inSharedAddressSpace, meshErrorMessage } from '../meshModel'
+import { alertLabel, deviceStatus, inSharedAddressSpace, meshErrorMessage } from '../meshModel'
 
 const props = defineProps({
   regions: { type: Array, default: () => [] },
@@ -99,7 +99,6 @@ const saving = ref(false)
 const saveError = ref('')
 
 const STATE_TONES = { none: 'neutral', running: 'success', pending: 'warning', stopped: 'warning', lost: 'danger' }
-const alertLabel = code => (te(`mesh.page.alerts.${code}`) ? t(`mesh.page.alerts.${code}`) : code)
 const regionName = id => props.regions.find(region => region.id === id)?.name || '—'
 const regionOptions = computed(() => props.regions.map(region => ({ value: String(region.id), label: `${region.name} (${region.code})` })))
 const columns = computed(() => [
