@@ -172,6 +172,10 @@ type Transport struct {
 	MTU         uint32   `json:"mtu,omitempty"`
 	AnxLine     *AnxLine `json:"anx_line,omitempty"`
 	KindVersion uint32   `json:"kind_version,omitempty"`
+
+	// reservedFor is the forward route a transport of Control's is
+	// reserved for (complete); empty otherwise. It is never stored.
+	reservedFor string
 }
 
 // KindAnx is the jacketed transport kind (ANX-A) of the document; plans

@@ -168,7 +168,7 @@ func seedV2KnowledgePackage(t *testing.T, cfg *config.Config) (ed25519.PublicKey
 func seedV2IdentityPackage(t *testing.T, publicKey ed25519.PublicKey, privateKey ed25519.PrivateKey) {
 	t.Helper()
 	migrations := []byte(`{"format":"anixops.migrations/v1","migrations":[],"package_id":"identity-platform","version":"4.0.0"}`)
-	routes := []byte(`{"api_version":"v2","package_id":"identity-platform","routes":[{"method":"POST","legacy_path":"/api/v2/login","package_route":"identity.auth.login","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/register","package_route":"identity.auth.register","envelope":"panel"},{"method":"GET","legacy_path":"/api/v2/admin/invite/codes","package_route":"identity.admin.invite.codes.get","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/admin/invite/codes","package_route":"identity.admin.invite.codes.post","envelope":"panel"},{"method":"DELETE","legacy_path":"/api/v2/admin/invite/codes/:id","package_route":"identity.admin.invite.codes.id.delete","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/user/subscription/reset","package_route":"identity.user.subscription.reset.post","envelope":"panel"}]}`)
+	routes := []byte(`{"api_version":"v2","package_id":"identity-platform","routes":[{"method":"POST","legacy_path":"/api/v2/login","package_route":"identity.auth.login","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/register","package_route":"identity.auth.register","envelope":"panel"},{"method":"GET","legacy_path":"/api/v2/admin/invite/codes","package_route":"identity.admin.invite.codes.get","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/admin/invite/codes","package_route":"identity.admin.invite.codes.post","envelope":"panel"},{"method":"DELETE","legacy_path":"/api/v2/admin/invite/codes/:id","package_route":"identity.admin.invite.codes.id.delete","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/user/subscription/reset","package_route":"identity.user.subscription.reset.post","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/user/node-credentials/reset","package_route":"identity.user.node_credentials.reset.post","envelope":"panel"},{"method":"POST","legacy_path":"/api/v2/admin/users/:id/reset-node-credentials","package_route":"identity.admin.users.id.reset_node_credentials.post","envelope":"panel"}]}`)
 	artifact := v2TestPackage(t, map[string][]byte{
 		"compat/v2-routes.json": routes, "migrations/index.json": migrations,
 	})
@@ -452,7 +452,7 @@ func TestAllCataloguedV2RoutesResolveThroughTheirPackageBridge(t *testing.T) {
 			require.NotNil(t, operation)
 		})
 	}
-	require.Equal(t, 26, identityRoutes)
+	require.Equal(t, 28, identityRoutes)
 	require.Equal(t, len(loadV2PackageRouteCatalog(t)), identityRoutes+bridgedRoutes)
 }
 

@@ -100,6 +100,13 @@ package and generation.
   handlers derive the same ids, so a retry applies once whichever side
   serves it. `ResetCredentials` and `AdjustEntitlement` answer `NotFound`
   for a subscriber that does not exist and record nothing.
+- **Node credential resets.** `ResetCredentials` with `node_credentials`
+  replaces the proxy uuid, the stored Shadowsocks 2022 key (if there is one)
+  and the subscriber's WireGuard peer keys in one transaction with the change
+  log row, once per request id
+  (`identity.reset_node_credentials:<user_id>:<digest>` for the
+  administrator, `identity.user_reset_node_credentials:...` for the user).
+  The subscription token changes only with `subscription_token`.
 - **Forward traffic reset.** The Flux-style `POST /api/v2/user/reset`
   (type 1) resets a subscriber's traffic with `ResetTraffic`,
   `request_id = "forward.reset_traffic:<user_id>:<digest>"` (the request's

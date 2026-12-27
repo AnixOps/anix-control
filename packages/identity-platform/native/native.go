@@ -18,9 +18,12 @@
 //   - the administrator's traffic and subscription resets touch only the
 //     subscriber, through KernelSubscriber (ResetTraffic, ResetCredentials),
 //     and switch independently of the authority.
-//   - the user's reset of their own subscription link re-authenticates
-//     against identity's credentials (password or second factor) before
-//     the same KernelSubscriber.ResetCredentials, so it is part of group A.
+//   - the node credential resets (proxy uuid, stored Shadowsocks 2022 key,
+//     WireGuard peer keys) are KernelSubscriber.ResetCredentials too;
+//   - the user's resets of their own subscription link and node credentials
+//     re-authenticate against identity's credentials (password or second
+//     factor) before the same KernelSubscriber.ResetCredentials, so they are
+//     part of group A.
 //
 // The user's invite codes are affiliate data: their routes belong to the
 // affiliate package.
@@ -123,6 +126,8 @@ func (s *Service) Handlers() map[string]pluginhostsdk.NativeHandler {
 		handlers[ResetTrafficRouteID] = s.ResetTraffic
 		handlers[ResetSubscribeRouteID] = s.ResetSubscribe
 		handlers[UserSubscriptionResetRouteID] = s.ResetOwnSubscription
+		handlers[ResetNodeCredentialsRouteID] = s.ResetNodeCredentials
+		handlers[UserNodeCredentialsResetRouteID] = s.ResetOwnNodeCredentials
 	}
 	return handlers
 }

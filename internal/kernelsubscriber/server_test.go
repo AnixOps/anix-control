@@ -46,7 +46,8 @@ func fixture(t *testing.T, authorizer Authorizer) (*gorm.DB, kernelsubscriberv1.
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSubscriptionGroup{}, &model.SubscriberRequest{},
-		&model.SubscriberChange{}, &model.IdentityRevocation{}, &model.IdentitySessionRevocation{}))
+		&model.SubscriberChange{}, &model.IdentityRevocation{}, &model.IdentitySessionRevocation{},
+		&model.UserSS2022Key{}, &model.WireGuardPeer{}))
 	future := time.Now().Add(time.Hour).Unix()
 	require.NoError(t, db.Create(&[]model.User{
 		{ID: 1, Email: "a@x", Token: "token-a", UUID: "uuid-a", TransferEnable: 100, ExpiredAt: &future, GroupID: ptr(uint(4)), CommissionBalance: 50},
@@ -218,4 +219,60 @@ func TestWatchStreamsCurrentStateOfChanges(t *testing.T) {
 	first, err := resync.Recv()
 	require.NoError(t, err)
 	require.Equal(t, kernelsubscriberv1.ChangeKind_CHANGE_KIND_RESYNC, first.GetKind())
+}
+
+// node_credentials rotates the uuid, the stored key and the WireGuard peer
+// keys once per request id and keeps the subscription token; a subscription
+// token reset keeps them all.
+func TestResetCredentialsNodeCredentials(t *testing.T) {
+	db, server := fixture(t, allFamilies)
+	ctx := context.Background()
+	require.NoError(t, db.Create(&model.UserSS2022Key{UserID: 1, UserKey: "key-a", CreatedAt: time.Now()}).Error)
+	require.NoError(t, db.Create(&model.WireGuardPeer{NodeProtocolID: 10, UserID: 1, PeerIP: "10.77.0.2", PublicKey: "public-a"}).Error)
+	state := func() (model.User, string, string) {
+		var user model.User
+		require.NoError(t, db.Take(&user, 1).Error)
+		var key model.UserSS2022Key
+		require.NoError(t, db.Take(&key, "user_id = ?", 1).Error)
+		var peer model.WireGuardPeer
+		require.NoError(t, db.Take(&peer, "user_id = ?", 1).Error)
+		return user, key.UserKey, peer.PublicKey
+	}
+
+	_, err := server.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{RequestId: "link:1", UserId: 1, SubscriptionToken: true})
+	require.NoError(t, err)
+	linked, key, peer := state()
+	require.NotEqual(t, "token-a", linked.Token)
+	require.Equal(t, "uuid-a", linked.UUID)
+	require.Equal(t, "key-a", key)
+	require.Equal(t, "public-a", peer)
+
+	request := &kernelsubscriberv1.ResetCredentialsRequest{RequestId: "node:1", UserId: 1, NodeCredentials: true}
+	answer, err := server.ResetCredentials(ctx, request)
+	require.NoError(t, err)
+	require.True(t, answer.GetApplied())
+	rotated, newKey, newPeer := state()
+	require.Equal(t, linked.Token, rotated.Token)
+	require.NotEqual(t, "uuid-a", rotated.UUID)
+	require.NotEqual(t, "key-a", newKey)
+	require.NotEqual(t, "public-a", newPeer)
+
+	answer, err = server.ResetCredentials(ctx, request)
+	require.NoError(t, err)
+	require.False(t, answer.GetApplied())
+	again, againKey, againPeer := state()
+	require.Equal(t, rotated.UUID, again.UUID)
+	require.Equal(t, newKey, againKey)
+	require.Equal(t, newPeer, againPeer)
+
+	_, err = server.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{
+		RequestId: "both:1", UserId: 1, SubscriptionToken: true, NodeCredentials: true,
+	})
+	require.NoError(t, err)
+	both, _, _ := state()
+	require.NotEqual(t, rotated.Token, both.Token)
+	require.NotEqual(t, rotated.UUID, both.UUID)
+
+	_, err = server.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{RequestId: "node:99", UserId: 99, NodeCredentials: true})
+	require.Equal(t, codes.NotFound, status.Code(err))
 }

@@ -16,9 +16,13 @@ import (
 
 // The administrator's resets of one user, for ResetRequestID.
 const (
-	resetTraffic   = "reset_traffic"
-	resetSubscribe = "reset_subscribe"
+	resetTraffic    = "reset_traffic"
+	resetSubscribe  = "reset_subscribe"
+	resetNodeAccess = "reset_node_credentials"
 )
+
+// The answer of a node credential reset: no credential is shown.
+const nodeAccessReset = "节点凭据已重置"
 
 // ResetRequestID names an administrator's traffic or subscription reset of
 // a user in Control's subscriber request ledger, so a retried request is
@@ -103,6 +107,28 @@ func (s *Service) ResetSubscribe(ctx context.Context, request pluginhostsdk.Nati
 		return s.resetFailed("重置订阅失败", err)
 	}
 	return s.panel(map[string]any{"token": shown.Token})
+}
+
+// ResetNodeCredentials is POST
+// /api/v2/admin/users/:id/reset-node-credentials: Control replaces the
+// credentials the user connects to nodes with
+// (KernelSubscriber.ResetCredentials, node_credentials; the subscription
+// token is kept). The answer carries no credential.
+func (s *Service) ResetNodeCredentials(ctx context.Context, request pluginhostsdk.NativeRequest) (pluginhostsdk.NativeResponse, error) {
+	id, ok := parseUserID(request.Metadata.PathParams["id"])
+	if !ok {
+		return s.panelError("无效的用户ID")
+	}
+	if id == 0 {
+		return s.panelError("用户不存在")
+	}
+	_, err := s.Subscriber.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{
+		RequestId: ResetRequestID(resetNodeAccess, id, s.requestToken(request)), UserId: id, NodeCredentials: true,
+	})
+	if err != nil {
+		return s.resetFailed("重置节点凭据失败", err)
+	}
+	return s.panel(map[string]any{"message": nodeAccessReset})
 }
 
 // resetFailed answers a failed reset as v2 does: an unknown user by name,

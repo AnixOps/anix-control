@@ -111,6 +111,7 @@
           <UiGroupedListRow v-else :label="t('adminUsers.actions.unban')" @click="handleUnban(detailUser)" />
           <UiGroupedListRow :label="t('adminUsers.actions.resetTraffic')" @click="openResetUserDialog(detailUser)" />
           <UiGroupedListRow :label="t('adminUsers.actions.resetSubscribe')" @click="resetSubscribe(detailUser)" />
+          <UiGroupedListRow :label="t('adminUsers.actions.resetNodeCredentials')" @click="resetNodeCredentials(detailUser)" />
         </UiGroupedList>
       </template>
     </UiSheet>
@@ -244,7 +245,7 @@
 
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Ban, Copy, Gauge, KeyRound, Pencil, Plus, RotateCcw, RotateCw, ShieldCheck, Users as UsersIcon } from '@lucide/vue'
+import { Ban, Copy, Gauge, KeyRound, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, ShieldCheck, Users as UsersIcon } from '@lucide/vue'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useEdition } from '@/composables/useEdition'
 import { useListQuery } from '@/composables/useListQuery'
@@ -254,7 +255,7 @@ import {
   banUser, bulkUsers, createUser,
   getAdminUser, getTrafficHourly,
   getSubscriptionSettings,
-  getUserList, getUserStats, resetUserSubscribe, resetUserTraffic,
+  getUserList, getUserStats, resetUserNodeCredentials, resetUserSubscribe, resetUserTraffic,
   unbanUser, updateUser
 } from '@/api/admin'
 import { getSubscriptionGroups } from '@/api/admin'
@@ -418,7 +419,8 @@ const userActions = user => [
     ? { key: 'ban', label: t('adminUsers.actions.ban'), icon: Ban, separatorBefore: true, onSelect: () => handleBan(user) }
     : { key: 'unban', label: t('adminUsers.actions.unban'), icon: ShieldCheck, separatorBefore: true, onSelect: () => handleUnban(user) },
   { key: 'reset-traffic', label: t('adminUsers.actions.resetTraffic'), icon: RotateCcw, danger: true, onSelect: () => openResetUserDialog(user) },
-  { key: 'reset-subscribe', label: t('adminUsers.actions.resetSubscribe'), icon: KeyRound, danger: true, onSelect: () => resetSubscribe(user) }
+  { key: 'reset-subscribe', label: t('adminUsers.actions.resetSubscribe'), icon: KeyRound, danger: true, onSelect: () => resetSubscribe(user) },
+  { key: 'reset-node-credentials', label: t('adminUsers.actions.resetNodeCredentials'), icon: RefreshCw, danger: true, onSelect: () => resetNodeCredentials(user) }
 ]
 
 const openDetail = (user) => { detailUser.value = user }
@@ -798,6 +800,21 @@ const resetSubscribe = async (user) => {
   })
   if (!confirmed) return
   toast.success(t('adminUsers.messages.resetSubscribeSuccess'))
+  await fetchUsers()
+}
+
+const resetNodeCredentials = async (user) => {
+  const confirmed = await confirm({
+    title: t('adminUsers.confirm.resetNodeCredentialsTitle', { email: user.email }),
+    message: t('adminUsers.confirm.resetNodeCredentialsMessage'),
+    confirmLabel: t('adminUsers.confirm.resetNodeCredentialsAction'),
+    tone: 'danger',
+    onConfirm: async () => {
+      assertCompatSuccess(await resetUserNodeCredentials(user.id), t('adminUsers.messages.resetNodeCredentialsFailed'))
+    }
+  })
+  if (!confirmed) return
+  toast.success(t('adminUsers.messages.resetNodeCredentialsSuccess'))
   await fetchUsers()
 }
 

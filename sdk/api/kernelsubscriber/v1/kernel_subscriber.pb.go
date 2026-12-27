@@ -951,8 +951,14 @@ type ResetCredentialsRequest struct {
 	UserId            uint64                 `protobuf:"varint,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	SubscriptionToken bool                   `protobuf:"varint,3,opt,name=subscription_token,json=subscriptionToken,proto3" json:"subscription_token,omitempty"`
 	ProxyUuid         bool                   `protobuf:"varint,4,opt,name=proxy_uuid,json=proxyUuid,proto3" json:"proxy_uuid,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// node_credentials rotates the credentials the subscriber connects to
+	// nodes with, together: the proxy uuid (with every credential derived
+	// from it), the stored Shadowsocks 2022 key and the keys of the
+	// subscriber's WireGuard peers, whose addresses are kept. The
+	// subscription token is kept unless subscription_token is set too.
+	NodeCredentials bool `protobuf:"varint,5,opt,name=node_credentials,json=nodeCredentials,proto3" json:"node_credentials,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ResetCredentialsRequest) Reset() {
@@ -1009,6 +1015,13 @@ func (x *ResetCredentialsRequest) GetSubscriptionToken() bool {
 func (x *ResetCredentialsRequest) GetProxyUuid() bool {
 	if x != nil {
 		return x.ProxyUuid
+	}
+	return false
+}
+
+func (x *ResetCredentialsRequest) GetNodeCredentials() bool {
+	if x != nil {
+		return x.NodeCredentials
 	}
 	return false
 }
@@ -2428,14 +2441,15 @@ const file_api_kernelsubscriber_v1_kernel_subscriber_proto_rawDesc = "" +
 	"\x14ResetTrafficResponse\x12\x18\n" +
 	"\aapplied\x18\x01 \x01(\bR\aapplied\x12\x1f\n" +
 	"\vreset_users\x18\x02 \x01(\x04R\n" +
-	"resetUsers\"\x9f\x01\n" +
+	"resetUsers\"\xca\x01\n" +
 	"\x17ResetCredentialsRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\x04R\x06userId\x12-\n" +
 	"\x12subscription_token\x18\x03 \x01(\bR\x11subscriptionToken\x12\x1d\n" +
 	"\n" +
-	"proxy_uuid\x18\x04 \x01(\bR\tproxyUuid\"4\n" +
+	"proxy_uuid\x18\x04 \x01(\bR\tproxyUuid\x12)\n" +
+	"\x10node_credentials\x18\x05 \x01(\bR\x0fnodeCredentials\"4\n" +
 	"\x18ResetCredentialsResponse\x12\x18\n" +
 	"\aapplied\x18\x01 \x01(\bR\aapplied\"\xc7\x01\n" +
 	"\x14AdjustBalanceRequest\x12\x1d\n" +

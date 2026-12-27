@@ -291,10 +291,12 @@ func persistAuditLog(db *gorm.DB, userID *uint, email, method, path, module, act
 var backupDownloadPath = regexp.MustCompile(`^/api/v5/backups/[^/]+/download/?$`)
 
 // auditedUserWrites are the user API writes recorded in the audit log like
-// the administrator's: a user's reset of their own subscription link, the
-// self-service twin of POST /api/v2/admin/users/:id/reset-subscribe.
+// the administrator's: a user's reset of their own subscription link or node
+// credentials, the self-service twins of POST
+// /api/v2/admin/users/:id/reset-subscribe and .../reset-node-credentials.
 var auditedUserWrites = map[string]struct{ module, action string }{
-	http.MethodPost + " /api/v2/user/subscription/reset": {module: "user", action: "reset_subscribe"},
+	http.MethodPost + " /api/v2/user/subscription/reset":     {module: "user", action: "reset_subscribe"},
+	http.MethodPost + " /api/v2/user/node-credentials/reset": {module: "user", action: "reset_node_credentials"},
 }
 
 // auditedUserWrite reports whether a user API request is recorded in the

@@ -229,6 +229,7 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 			admin.POST("/users/:id/unban", v2PackageGateway.Serve)
 			admin.POST("/users/:id/reset-traffic", v2PackageGateway.Serve)
 			admin.POST("/users/:id/reset-subscribe", v2PackageGateway.Serve)
+			admin.POST("/users/:id/reset-node-credentials", v2PackageGateway.Serve)
 
 			// 订单管理
 
@@ -388,6 +389,8 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 
 			// 用户自助重置订阅链接（需重新验证身份，所有版本）
 			authUser.POST("/user/subscription/reset", middleware.AuditLog(), v2PackageGateway.Serve)
+			// 用户自助重置节点凭据（需重新验证身份）
+			authUser.POST("/user/node-credentials/reset", middleware.AuditLog(), v2PackageGateway.Serve)
 
 			// 用户通知
 			authUser.GET("/user/notifications", v2PackageGateway.Serve)

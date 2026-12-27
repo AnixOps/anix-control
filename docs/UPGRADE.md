@@ -28,6 +28,11 @@ Use this together with:
   route between a legacy network and its region network. This is expected,
   not a regression. Keep the switch off until the forwarding path has passed
   its two-way traffic and withdrawal acceptance.
+- **Upgrade Agents before Control** if a port forward allows private targets.
+  Such a route now runs on transports of its own over its whole chain
+  ([`design/network-model`](design/network-model/README.md)). Existing routes
+  move to them when Control starts, with new transport ids and link keys, so
+  their open connections are expected to reconnect.
 
 ## Upgrading To The Release After 5.0.11: Package Hosts Use No Sockets
 

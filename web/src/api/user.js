@@ -148,6 +148,17 @@ export function resetSubscription(credentials) {
   })
 }
 
+// The signed-in user resets the credentials their devices connect to nodes
+// with (POST /api/v2/user/node-credentials/reset); the subscription link is
+// kept. Same re-authentication as resetSubscription.
+export function resetNodeCredentials(credentials) {
+  return request({
+    url: '/user/node-credentials/reset',
+    method: 'post',
+    data: credentials
+  })
+}
+
 // The signed-in user's own traffic by destination and category, GET
 // /api/v4/user/traffic/destinations (docs/reference/destination-stats.md).
 export async function getMyTrafficDestinations({ hours = 24, transport = '', limit = 100 } = {}) {

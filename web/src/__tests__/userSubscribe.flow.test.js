@@ -10,6 +10,7 @@ import { toastMessages } from './helpers/feedback'
 const mockGetSubscription = vi.fn()
 const mockGetMfaStatus = vi.fn()
 const mockResetSubscription = vi.fn()
+const mockResetNodeCredentials = vi.fn()
 const mockCreateTicket = vi.fn()
 const mockFetch = vi.fn()
 
@@ -18,6 +19,7 @@ vi.mock('@/api/user', () => ({
   getSubscription: (...args) => mockGetSubscription(...args),
   getMfaStatus: (...args) => mockGetMfaStatus(...args),
   resetSubscription: (...args) => mockResetSubscription(...args),
+  resetNodeCredentials: (...args) => mockResetNodeCredentials(...args),
   createTicket: (...args) => mockCreateTicket(...args),
 }))
 
@@ -70,6 +72,7 @@ describe('User Subscribe flow', () => {
     mockGetMfaStatus.mockReset()
     mockGetMfaStatus.mockResolvedValue(ok({ enabled: false }))
     mockResetSubscription.mockReset()
+    mockResetNodeCredentials.mockReset()
     mockFetch.mockReset()
     vi.stubGlobal('fetch', mockFetch)
   })
@@ -338,6 +341,29 @@ describe('User Subscribe flow', () => {
     await user.type(await within(dialog).findByLabelText(/^Current password/), 'correct-horse{Enter}')
     expect(await within(dialog).findByText('The link was not reset: 重置订阅失败: database is locked')).toBeTruthy()
     expect(mockCreateTicket).not.toHaveBeenCalled()
+  })
+
+  it('resets the node credentials after the password and keeps the link', async () => {
+    mockGetSubscription.mockResolvedValue(ok(SUMMARY))
+    mockResetNodeCredentials
+      .mockResolvedValueOnce({ code: -1, msg: '重置节点凭据失败: database is locked', data: null })
+      .mockResolvedValueOnce(ok({ message: '节点凭据已重置' }))
+    const { user } = await renderPage()
+
+    await user.click(await screen.findByRole('button', { name: 'Reset node credentials…' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Reset your node credentials?' })
+    const password = await within(dialog).findByLabelText(/^Current password/)
+    await user.type(password, 'correct-horse{Enter}')
+    expect(await within(dialog).findByText('The node credentials were not reset: 重置节点凭据失败: database is locked')).toBeTruthy()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Reset credentials' }))
+    const done = await screen.findByRole('dialog', { name: 'Node credentials reset' })
+    expect(within(done).getByText(/The subscription link is unchanged/)).toBeTruthy()
+    expect(mockResetNodeCredentials).toHaveBeenLastCalledWith({ password: 'correct-horse' })
+    expect(mockResetSubscription).not.toHaveBeenCalled()
+    expect(toastMessages('success')).toEqual(['Node credentials reset. Update the subscription on all devices.'])
+    expect(useUserStore().userInfo.token).toBe('sub-token-1')
+    expect(screen.getByLabelText('Subscription link', { selector: '#subscribe-link' }).value).toContain('/s/sub-token-1')
   })
 
   it('shows a retryable error when the subscription cannot be loaded', async () => {

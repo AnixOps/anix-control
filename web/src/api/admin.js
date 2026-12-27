@@ -105,6 +105,13 @@ export function resetUserSubscribe(id) {
   })
 }
 
+export function resetUserNodeCredentials(id) {
+  return request({
+    url: `/admin/users/${id}/reset-node-credentials`,
+    method: 'post'
+  })
+}
+
 export function getOrderList(params) {
   return request({
     url: '/admin/orders',

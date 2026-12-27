@@ -56,6 +56,27 @@ type subscriptionResetRequest struct {
 // carries the new token, read for that one user. Attempts are limited per
 // user in identity's throttle table.
 func (s *Service) ResetOwnSubscription(ctx context.Context, request pluginhostsdk.NativeRequest) (pluginhostsdk.NativeResponse, error) {
+	userID := uint64(request.Principal.ActorID)
+	return s.afterStepUp(ctx, request, subscriptionResetKey(userID), subscriptionResetLimited, func() (pluginhostsdk.NativeResponse, error) {
+		_, err := s.Subscriber.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{
+			RequestId: ResetRequestID(userResetSubscribe, userID, s.requestToken(request)), UserId: userID, SubscriptionToken: true,
+		})
+		if err != nil {
+			return s.resetFailed("重置订阅失败", err)
+		}
+		_, shown, err := s.showSubscriber(ctx, userID)
+		if err != nil {
+			return s.resetFailed("重置订阅失败", err)
+		}
+		return s.panel(map[string]any{"token": shown.Token})
+	})
+}
+
+// afterStepUp runs reset for the signed-in user once they re-authenticated
+// (stepUp). Attempts are limited under throttleKey; a locked user is answered
+// limited.
+func (s *Service) afterStepUp(ctx context.Context, request pluginhostsdk.NativeRequest, throttleKey, limited string,
+	reset func() (pluginhostsdk.NativeResponse, error)) (pluginhostsdk.NativeResponse, error) {
 	var req subscriptionResetRequest
 	if err := binding.JSON.BindBody(request.Body, &req); err != nil {
 		return s.panelError("参数错误")
@@ -65,17 +86,16 @@ func (s *Service) ResetOwnSubscription(ctx context.Context, request pluginhostsd
 	if err != nil {
 		return s.panelError(err.Error())
 	}
-	key := subscriptionResetKey(userID)
 	// The attempt is counted before the credential check; one that checked
 	// no credential is given back.
-	if allowed, wait, err := stores.Throttle.Attempt(ctx, key, subscriptionResetLimit); err != nil {
+	if allowed, wait, err := stores.Throttle.Attempt(ctx, throttleKey, subscriptionResetLimit); err != nil {
 		return s.panelError(err.Error())
 	} else if !allowed {
-		return s.panelError(subscriptionResetLimited, retryAfter(wait))
+		return s.panelError(limited, retryAfter(wait))
 	}
 	checked, refusal, err := s.stepUp(ctx, stores, userID, req)
 	if !checked {
-		if releaseErr := stores.Throttle.Release(ctx, key, subscriptionResetLimit); releaseErr != nil {
+		if releaseErr := stores.Throttle.Release(ctx, throttleKey, subscriptionResetLimit); releaseErr != nil {
 			return s.panelError(releaseErr.Error())
 		}
 	}
@@ -85,17 +105,7 @@ func (s *Service) ResetOwnSubscription(ctx context.Context, request pluginhostsd
 	if refusal != "" {
 		return s.panelError(refusal)
 	}
-	_, err = s.Subscriber.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{
-		RequestId: ResetRequestID(userResetSubscribe, userID, s.requestToken(request)), UserId: userID, SubscriptionToken: true,
-	})
-	if err != nil {
-		return s.resetFailed("重置订阅失败", err)
-	}
-	_, shown, err := s.showSubscriber(ctx, userID)
-	if err != nil {
-		return s.resetFailed("重置订阅失败", err)
-	}
-	return s.panel(map[string]any{"token": shown.Token})
+	return reset()
 }
 
 // stepUp re-authenticates a signed-in user: with a second factor, a TOTP or

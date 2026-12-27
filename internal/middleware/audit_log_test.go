@@ -135,6 +135,29 @@ func TestAuditLogRecordsAUsersSubscriptionReset(t *testing.T) {
 	require.False(t, auditedUserWrite(http.MethodPost, "/api/v2/user/subscription"))
 }
 
+// A user's reset of their own node credentials is recorded as
+// user/reset_node_credentials, without its body.
+func TestAuditLogRecordsAUsersNodeCredentialReset(t *testing.T) {
+	previousMode := gin.Mode()
+	gin.SetMode(gin.ReleaseMode)
+	t.Cleanup(func() { gin.SetMode(previousMode) })
+	var logged bytes.Buffer
+	previousLogger := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previousLogger) })
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(7)); c.Set("email", "member@example.test") })
+	router.POST("/api/v2/user/node-credentials/reset", AuditLog(), func(c *gin.Context) { c.Status(http.StatusOK) })
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v2/user/node-credentials/reset", strings.NewReader(`{"password":"hunter2-secret"}`))
+	router.ServeHTTP(httptest.NewRecorder(), request)
+	require.Contains(t, logged.String(), `"module":"user"`)
+	require.Contains(t, logged.String(), `"action":"reset_node_credentials"`)
+	require.NotContains(t, logged.String(), "hunter2-secret")
+	require.NotContains(t, logged.String(), "request_body")
+}
+
 // The forward package's v4 administrator API is recorded like v2's
 // administrator writes, as module forward; its reads are not.
 func TestAuditLogRecordsForwardV4Writes(t *testing.T) {

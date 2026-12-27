@@ -246,6 +246,21 @@ export default {
           rateLimited: 'Too many attempts. Try again in an hour.',
           network: 'Cannot reach the server',
           failed: 'The link was not reset: {message}'
+        },
+        nodes: {
+          title: 'Reset node credentials',
+          description: 'Old configurations stop working immediately; update the subscription on every device. The subscription link is unchanged; if the link has leaked too, reset it as well.',
+          action: 'Reset node credentials…',
+          dialogTitle: 'Reset your node credentials?',
+          dialogPassword: 'Old configurations stop working immediately. Enter the current password to confirm.',
+          dialogCode: 'Old configurations stop working immediately. Enter the 6-digit code.',
+          dialogRecovery: 'Old configurations stop working immediately. Enter a recovery code; each code can be used once.',
+          confirm: 'Reset credentials',
+          done: 'Node credentials reset. Update the subscription on all devices.',
+          doneTitle: 'Node credentials reset',
+          doneDescription: 'Old configurations no longer work. Update the subscription on every device.',
+          doneNote: 'The subscription link is unchanged; if the link has leaked too, reset it as well.',
+          failed: 'The node credentials were not reset: {message}'
         }
       }
     },

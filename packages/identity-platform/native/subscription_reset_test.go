@@ -67,6 +67,9 @@ func (k *resetKernel) ResetCredentials(_ context.Context, in *kernelsubscriberv1
 			return &kernelsubscriberv1.ResetCredentialsResponse{}, nil
 		}
 	}
+	if !in.GetSubscriptionToken() {
+		return &kernelsubscriberv1.ResetCredentialsResponse{Applied: true}, nil
+	}
 	k.tokens[in.GetUserId()] = "issued-" + in.GetRequestId()[len(in.GetRequestId())-4:]
 	return &kernelsubscriberv1.ResetCredentialsResponse{Applied: true}, nil
 }

@@ -31,6 +31,10 @@ async function installFixtures(page, calls) {
       await json({ code: 0, data: { token: NEW_TOKEN } })
       return calls.releaseProfile?.()
     }
+    if (path === '/api/v2/user/node-credentials/reset') {
+      calls.push({ nodeReset: request.postDataJSON() })
+      return json({ code: 0, data: { message: '节点凭据已重置' } })
+    }
     if (path === '/api/v2/user/subscription') {
       return json({ code: 0, data: { plan_id: 3, plan_name: 'Standard', transfer_enable: 200 * GIB, used_traffic: 71.6 * GIB, expired_at: 1795996800, subscribe_path: '/s' } })
     }
@@ -103,4 +107,28 @@ test('resets the subscription link with a code and shows the new one', async ({ 
   // The held profile answers with the old token after the reset; the new one stays.
   await staleProfile
   await expect(page.locator('#subscribe-link')).toHaveValue(link)
+})
+
+// The second action of the danger zone resets the node credentials through the
+// same dialog; the subscription link stays.
+test('resets the node credentials with a code and keeps the link', async ({ page, baseURL }) => {
+  await page.addInitScript(([token]) => {
+    localStorage.setItem('app.locale', 'en')
+    localStorage.setItem('token', 'portal-e2e-token')
+    localStorage.setItem('userInfo', JSON.stringify({ id: 7, email: 'lin.xiao@example.test', token, is_admin: false }))
+  }, [TOKEN])
+  const calls = []
+  await installFixtures(page, calls)
+
+  await page.goto('/user/subscribe')
+  await page.getByRole('button', { name: 'Reset node credentials…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Reset your node credentials?' })
+  await expect(dialog.getByLabel('Digit 1 of 6')).toBeFocused()
+  await page.keyboard.type('123456')
+
+  const done = page.getByRole('dialog', { name: 'Node credentials reset' })
+  await expect(done.getByText('The subscription link is unchanged', { exact: false })).toBeVisible()
+  expect(calls.at(-1)).toEqual({ nodeReset: { code: '123456', method: 'totp' } })
+  await done.getByRole('button', { name: 'Done' }).click()
+  await expect(page.locator('#subscribe-link')).toHaveValue(`${new URL(baseURL).origin}/s/${TOKEN}`)
 })

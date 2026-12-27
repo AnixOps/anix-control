@@ -744,6 +744,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v2/admin/users/:id/reset-node-credentials",
+      "package_id": "identity-platform",
+      "route_id": "identity.admin.users.id.reset_node_credentials.post",
+      "mode": "native",
+      "legacy": "none"
+    },
+    {
+      "method": "POST",
       "path": "/api/v2/admin/users/:id/reset-subscribe",
       "package_id": "identity-platform",
       "route_id": "identity.admin.users.id.reset_subscribe.post",
@@ -884,6 +892,14 @@
       "path": "/api/v2/user/mfa/verify",
       "package_id": "identity-platform",
       "route_id": "identity.user.mfa.verify.post",
+      "mode": "native",
+      "legacy": "none"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v2/user/node-credentials/reset",
+      "package_id": "identity-platform",
+      "route_id": "identity.user.node_credentials.reset.post",
       "mode": "native",
       "legacy": "none"
     },

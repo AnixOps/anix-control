@@ -1368,6 +1368,7 @@ field anixops.kernelsubscriber.v1.RemoveSubscriptionGroupMembersRequest.reason =
 field anixops.kernelsubscriber.v1.RemoveSubscriptionGroupMembersRequest.request_id = 1 optional string
 field anixops.kernelsubscriber.v1.RemoveSubscriptionGroupMembersResponse.applied = 1 optional bool
 field anixops.kernelsubscriber.v1.RemoveSubscriptionGroupMembersResponse.removed = 2 optional uint64
+field anixops.kernelsubscriber.v1.ResetCredentialsRequest.node_credentials = 5 optional bool
 field anixops.kernelsubscriber.v1.ResetCredentialsRequest.proxy_uuid = 4 optional bool
 field anixops.kernelsubscriber.v1.ResetCredentialsRequest.request_id = 1 optional string
 field anixops.kernelsubscriber.v1.ResetCredentialsRequest.subscription_token = 3 optional bool

@@ -31,47 +31,19 @@ func RotateWireGuardPeerKeys(db *gorm.DB, protocolID uint) (*WireGuardPeerRotati
 
 	result := &WireGuardPeerRotationResult{}
 	err := db.Transaction(func(tx *gorm.DB) error {
-		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id ASC")
+		var conditions []any
 		if protocolID > 0 {
-			query = query.Where("node_protocol_id = ?", protocolID)
+			conditions = []any{"node_protocol_id = ?", protocolID}
 		}
-
-		var peers []model.WireGuardPeer
-		if err := query.Find(&peers).Error; err != nil {
+		peers, err := rotateWireGuardPeersTx(tx, conditions...)
+		if err != nil {
 			return err
 		}
 
 		protocols := make(map[uint]struct{})
-		rotatedAt := time.Now()
 		for i := range peers {
-			privateKey, publicKey, err := generateWireGuardKeypair()
-			if err != nil {
-				return err
-			}
-			presharedKey, err := generateWireGuardPresharedKey()
-			if err != nil {
-				return err
-			}
-			if err := tx.Model(&model.WireGuardPeer{}).
-				Where("id = ?", peers[i].ID).
-				Updates(map[string]any{
-					"private_key":   privateKey,
-					"public_key":    publicKey,
-					"preshared_key": presharedKey,
-					"updated_at":    rotatedAt,
-				}).Error; err != nil {
-				return err
-			}
 			protocols[peers[i].NodeProtocolID] = struct{}{}
 		}
-		peerIDs := make([]uint, 0, len(peers))
-		for i := range peers {
-			peerIDs = append(peerIDs, peers[i].ID)
-		}
-		if err := nodesecrets.Sync(tx, nodesecrets.TableWireGuardPeer, peerIDs...); err != nil {
-			return err
-		}
-
 		result.RotatedPeerCount = len(peers)
 		result.ProtocolIDs = make([]uint, 0, len(protocols))
 		for id := range protocols {
@@ -86,4 +58,44 @@ func RotateWireGuardPeerKeys(db *gorm.DB, protocolID uint) (*WireGuardPeerRotati
 		return nil, err
 	}
 	return result, nil
+}
+
+// rotateWireGuardPeersTx replaces the keys of the peers that match
+// conditions (a gorm Where; none matches every peer), and their keys' split
+// copies, in tx, and answers those peers as they were.
+func rotateWireGuardPeersTx(tx *gorm.DB, conditions ...any) ([]model.WireGuardPeer, error) {
+	query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id ASC")
+	if len(conditions) > 0 {
+		query = query.Where(conditions[0], conditions[1:]...)
+	}
+
+	var peers []model.WireGuardPeer
+	if err := query.Find(&peers).Error; err != nil {
+		return nil, err
+	}
+
+	rotatedAt := time.Now()
+	peerIDs := make([]uint, 0, len(peers))
+	for i := range peers {
+		privateKey, publicKey, err := generateWireGuardKeypair()
+		if err != nil {
+			return nil, err
+		}
+		presharedKey, err := generateWireGuardPresharedKey()
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Model(&model.WireGuardPeer{}).
+			Where("id = ?", peers[i].ID).
+			Updates(map[string]any{
+				"private_key":   privateKey,
+				"public_key":    publicKey,
+				"preshared_key": presharedKey,
+				"updated_at":    rotatedAt,
+			}).Error; err != nil {
+			return nil, err
+		}
+		peerIDs = append(peerIDs, peers[i].ID)
+	}
+	return peers, nodesecrets.Sync(tx, nodesecrets.TableWireGuardPeer, peerIDs...)
 }

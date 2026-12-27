@@ -235,7 +235,7 @@ func (s *UserService) ResetTraffic(id uint, requestID string) error {
 }
 
 // SubscriberReissueMethod is the subscriber request ledger's method for a
-// new subscription token or proxy uuid (KernelSubscriber.ResetCredentials
+// new subscription token, proxy uuid or node credentials (KernelSubscriber.ResetCredentials
 // and the administrator's subscription reset).
 const SubscriberReissueMethod = "reset_credentials"
 
@@ -263,6 +263,12 @@ func ForwardUserResetRequestID(userID uint, token string) string {
 // any, is for authn.Remember after the commit. An empty request id applies
 // every time.
 func UpdateUserOnceTx(tx *gorm.DB, requestID, method string, userID uint, updates map[string]any, now time.Time) (bool, *authn.Revocation, error) {
+	return updateUserOnceTx(tx, requestID, method, userID, updates, now, nil)
+}
+
+// updateUserOnceTx is UpdateUserOnceTx with before, when not nil, run ahead
+// of the update, once the request is known to be new and the user to exist.
+func updateUserOnceTx(tx *gorm.DB, requestID, method string, userID uint, updates map[string]any, now time.Time, before func() error) (bool, *authn.Revocation, error) {
 	var previous struct{}
 	seen, err := subscriber.Replay(tx, requestID, &previous)
 	if err != nil || seen {
@@ -274,6 +280,11 @@ func UpdateUserOnceTx(tx *gorm.DB, requestID, method string, userID uint, update
 	}
 	if len(found) == 0 {
 		return false, nil, ErrUserNotFound
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return false, nil, err
+		}
 	}
 	revocation, err := UpdateUserTx(tx, userID, updates)
 	if err != nil {

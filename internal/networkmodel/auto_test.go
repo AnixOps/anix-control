@@ -86,6 +86,51 @@ func TestServiceCompletesRoutes(t *testing.T) {
 	require.Empty(t, empty.GetLines())
 }
 
+// The transport reserved for a route that allows private targets gets a
+// link key, which goes away when the route no longer allows them or is
+// gone. EnsureLinkKeys keys one that no write has keyed.
+func TestServiceKeysReservedTransports(t *testing.T) {
+	s := newService(t)
+	seenAgents(t, s, 1, 2)
+	ctx := context.Background()
+	route := autoForward()
+	route.AllowPrivate = true
+	forwards := []Forward{route}
+	s.Forwards = func(*gorm.DB) ([]Forward, error) { return forwards, nil }
+	keyed := func() []string {
+		var ids []string
+		require.NoError(t, s.DB.Model(&model.NetworkTransportKey{}).Order("transport_id").Pluck("transport_id", &ids).Error)
+		return ids
+	}
+	require.NoError(t, s.SetPublicKeys(ctx, "proxy-2", map[string]string{"anx_line": "anx1-japan"}))
+	own := reservedID("auto-proxy-1-proxy-2", route.ID)
+
+	_, err := s.Replace(ctx, &Document{}, nil, Actor{})
+	require.NoError(t, err)
+	require.Equal(t, []string{own}, keyed())
+	entry, _, err := s.DevicePlan(ctx, "proxy-1")
+	require.NoError(t, err)
+	require.Equal(t, own, entry.GetPortForwards()[0].GetTransportId())
+
+	require.NoError(t, s.DB.Where("transport_id = ?", own).Delete(&model.NetworkTransportKey{}).Error)
+	require.NoError(t, s.EnsureLinkKeys(ctx))
+	require.Equal(t, []string{own}, keyed())
+
+	forwards = []Forward{autoForward()}
+	_, err = s.Replace(ctx, &Document{}, nil, Actor{})
+	require.NoError(t, err)
+	require.Equal(t, []string{"auto-proxy-1-proxy-2"}, keyed())
+
+	forwards = []Forward{route}
+	_, err = s.Replace(ctx, &Document{}, nil, Actor{})
+	require.NoError(t, err)
+	require.Equal(t, []string{own}, keyed())
+	forwards = nil
+	_, err = s.Replace(ctx, &Document{}, nil, Actor{})
+	require.NoError(t, err)
+	require.Empty(t, keyed())
+}
+
 // complete leaves declared parts alone and links extra entries.
 func TestCompleteUsesDeclaredParts(t *testing.T) {
 	hosts := map[string]string{"proxy-1": "a.example.com", "proxy-2": "2001:db8::2", "proxy-3": "c.example.com"}
