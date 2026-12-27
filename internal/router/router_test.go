@@ -452,7 +452,7 @@ func TestAllCataloguedV2RoutesResolveThroughTheirPackageBridge(t *testing.T) {
 			require.NotNil(t, operation)
 		})
 	}
-	require.Equal(t, 26, identityRoutes)
+	require.Equal(t, 28, identityRoutes)
 	require.Equal(t, len(loadV2PackageRouteCatalog(t)), identityRoutes+bridgedRoutes)
 }
 
