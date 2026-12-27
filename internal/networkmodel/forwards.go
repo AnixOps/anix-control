@@ -219,7 +219,7 @@ func privateGrant(target *networkv1.ForwardTarget) (*networkv1.Endpoint, bool) {
 			ip = ip.Unmap()
 			host = ip.String()
 		}
-		if !(ip.IsPrivate() || carrierNAT.Contains(ip)) || slices.Contains(metadataAddresses, ip) {
+		if !ip.IsPrivate() && !carrierNAT.Contains(ip) || slices.Contains(metadataAddresses, ip) {
 			return nil, false
 		}
 	}
