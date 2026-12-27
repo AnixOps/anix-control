@@ -68,8 +68,16 @@ const ReverseA2KeyKind = "anx_reverse_a2"
 
 func Plan(doc *Document, keys map[string]string, devices map[string]Device, forwards []Forward) (*Result, error) {
 	var v violations
+	// The cap is on the document's lists: the transports Control reserves
+	// for routes do not count against it.
+	shared := 0
+	for i := range doc.Transports {
+		if doc.Transports[i].reservedFor == "" {
+			shared++
+		}
+	}
 	for name, n := range map[string]int{"lines": len(doc.Lines), "ingresses": len(doc.Ingresses), "egresses": len(doc.Egresses),
-		"transports": len(doc.Transports), "paths": len(doc.Paths)} {
+		"transports": shared, "paths": len(doc.Paths)} {
 		if n > MaxComponents {
 			v.add(name, "more than %d", MaxComponents)
 		}
@@ -166,6 +174,11 @@ func Plan(doc *Document, keys map[string]string, devices map[string]Device, forw
 			transport := transports[id]
 			if transport == nil {
 				v.add(fmt.Sprintf("%s.segments[%d]", field, j), "%q is not a transport", id)
+				chained = false
+				break
+			}
+			if transport.reservedFor != "" {
+				v.add(fmt.Sprintf("%s.segments[%d]", field, j), "transport %q is reserved for a forward route", id)
 				chained = false
 				break
 			}

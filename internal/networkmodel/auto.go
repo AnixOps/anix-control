@@ -41,6 +41,14 @@ import (
 // The auto transports get link keys like declared ones (syncAutoKeys).
 // Declared components are never changed: a device with lines keeps them,
 // and a route that names a transport or an egress runs on it.
+//
+// A port forward that allows private targets runs on transports of its own
+// over its whole chain (Forward.reservation). Control adds them under its
+// own ids, reserved for that one route: a hop that names no transport gets
+// a reserved auto transport, and a hop that names a declared one gets a
+// copy of it with the same settings, under the id
+// auto-private-<hash of the named id and the route>. The planner lets no
+// path and no other forward use them.
 const (
 	AutoPrefix = "auto-"
 	// AutoHopPort is where an auto hop ingress listens.
@@ -201,15 +209,19 @@ func complete(doc *Document, forwards []Forward, devices map[string]device) (*Do
 			a.line(at)
 		}
 		auto0 := false
+		route := forward.reservation()
 		for j, id := range forward.Segments {
 			if id != "" {
 				at = a.reaches(id, at)
+				if route != "" {
+					forward.Segments[j] = a.reserve(id, route)
+				}
 				continue
 			}
 			if j >= len(forward.Via) || at == "" {
 				break
 			}
-			forward.Segments[j] = a.transport(at, forward.Via[j], forward.link(j))
+			forward.Segments[j] = a.transport(at, forward.Via[j], forward.link(j), route)
 			auto0 = auto0 || j == 0
 			at = forward.Via[j]
 		}
@@ -219,7 +231,9 @@ func complete(doc *Document, forwards []Forward, devices map[string]device) (*Do
 			case len(forward.Segments) == 0:
 				a.internetEgress(entry)
 			case auto0 && len(forward.Via) > 0:
-				a.transport(entry, forward.Via[0], forward.link(0))
+				a.transport(entry, forward.Via[0], forward.link(0), route)
+			case route != "":
+				a.reserveEntry(entry, forward.Segments[0], route)
 			}
 		}
 		if forward.Egress == "" && at != "" {
@@ -277,6 +291,66 @@ func (a *autoCompleter) reaches(id, at string) string {
 		}
 	}
 	return at
+}
+
+// reservedID is the id of the transport that would be id, reserved for
+// route.
+func reservedID(id, route string) string {
+	sum := sha256.Sum256([]byte(id + "\x00" + route))
+	return AutoPrefix + "private-" + hex.EncodeToString(sum[:20])
+}
+
+// reserve answers the copy of transport id reserved for route, adding it.
+// An id that is not a transport, or is already reserved, is answered as it
+// is: the planner makes the route wait.
+func (a *autoCompleter) reserve(id, route string) string {
+	for _, transport := range a.doc.Transports {
+		if transport.ID != id {
+			continue
+		}
+		if transport.reservedFor != "" {
+			return id
+		}
+		reserved := reservedID(id, route)
+		if a.add("t:" + reserved) {
+			transport.ID, transport.reservedFor = reserved, route
+			a.doc.Transports = append(a.doc.Transports, transport)
+		}
+		return reserved
+	}
+	return id
+}
+
+// reserveEntry reserves for route the transport another entry starts on:
+// the first by id that leaves entry by an enabled egress for the ingress
+// transport first reaches (planned.entryChain).
+func (a *autoCompleter) reserveEntry(entry, first, route string) {
+	ingress := ""
+	for _, transport := range a.doc.Transports {
+		if transport.ID == first {
+			ingress = transport.ToIngress
+			break
+		}
+	}
+	if ingress == "" {
+		return
+	}
+	leaves := map[string]bool{}
+	for _, egress := range a.doc.Egresses {
+		if !egress.Disabled && a.nodeOf[egress.Line] == entry {
+			leaves[egress.ID] = true
+		}
+	}
+	var ids []string
+	for _, transport := range a.doc.Transports {
+		if transport.ToIngress == ingress && transport.reservedFor == "" && leaves[transport.FromEgress] {
+			ids = append(ids, transport.ID)
+		}
+	}
+	if len(ids) > 0 {
+		sort.Strings(ids)
+		a.reserve(ids[0], route)
+	}
 }
 
 func (a *autoCompleter) add(id string) bool {
@@ -346,8 +420,9 @@ func (f *Forward) link(j int) Link {
 // transport answers the auto transport from one device to another as
 // link says, adding it with its hop egress and hop ingress; "" when the
 // next device (or, reversed, the dialing one) has no address to be
-// reached at.
-func (a *autoCompleter) transport(from, to string, link Link) string {
+// reached at. With route set the transport is reserved for that route;
+// the hop egress and hop ingress are shared all the same.
+func (a *autoCompleter) transport(from, to string, link Link, route string) string {
 	next := a.devices[to]
 	host := strings.TrimSpace(next.Host)
 	if host == "" || from == to {
@@ -397,8 +472,11 @@ func (a *autoCompleter) transport(from, to string, link Link) string {
 		a.doc.Ingresses = append(a.doc.Ingresses, ingress)
 	}
 	id := AutoPrefix + from + "-" + to + link.suffix()
+	if route != "" {
+		id = reservedID(id, route)
+	}
 	if a.add("t:" + id) {
-		transport := Transport{ID: id, Kind: KindAnx, FromEgress: egress, ToIngress: ingressID,
+		transport := Transport{ID: id, Kind: KindAnx, FromEgress: egress, ToIngress: ingressID, reservedFor: route,
 			AnxLine: &AnxLine{ServerName: AutoServerName}}
 		switch link.Mode {
 		case LinkAnxLine:

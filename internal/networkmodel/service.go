@@ -590,6 +590,50 @@ func (s *Service) syncAutoKeys(tx *gorm.DB, full *Document) error {
 	return nil
 }
 
+// EnsureLinkKeys replans when a transport reserved for a route has no
+// link key yet: a new release may move a stored route onto transports that
+// no write has given a key. It is run when the forwarding worker starts.
+func (s *Service) EnsureLinkKeys(ctx context.Context) error {
+	db := s.DB.WithContext(ctx)
+	if !db.Migrator().HasTable(&model.NetworkModel{}) || !db.Migrator().HasTable(&model.NetworkTransportKey{}) {
+		return nil
+	}
+	var changed []string
+	err := db.Transaction(func(tx *gorm.DB) error {
+		_, doc, err := lockModel(tx, s.now())
+		if err != nil {
+			return err
+		}
+		full, _, err := s.completed(tx, doc)
+		if err != nil {
+			return err
+		}
+		var reserved []string
+		for _, transport := range full.Transports {
+			if transport.reservedFor != "" {
+				reserved = append(reserved, transport.ID)
+			}
+		}
+		if len(reserved) == 0 {
+			return nil
+		}
+		var keyed int64
+		if err := tx.Model(&model.NetworkTransportKey{}).Where("transport_id IN ?", reserved).Count(&keyed).Error; err != nil {
+			return err
+		}
+		if keyed == int64(len(reserved)) {
+			return nil
+		}
+		changed, err = s.replan(tx, doc)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	notify(changed)
+	return nil
+}
+
 // openKeys unseals every link key. Without a key-encryption key there are
 // none; a key that does not unseal (a database restored under another
 // key) is left out, so its paths wait until the key is rotated.

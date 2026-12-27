@@ -47,9 +47,22 @@ func (s *Service) Maintain(ctx context.Context) error {
 	return nil
 }
 
+// ensureLinkKeys keys the network model's transports that stored routes
+// need and no write has keyed (networkmodel.Service.EnsureLinkKeys).
+func (s *Service) ensureLinkKeys(ctx context.Context) error {
+	db, err := s.db(ctx)
+	if err != nil {
+		return err
+	}
+	return s.network(db).EnsureLinkKeys(ctx)
+}
+
 // Run maintains the forwarding state every MaintenanceInterval until ctx
 // ends. Only the singleton-worker lease holder runs it.
 func (s *Service) Run(ctx context.Context) {
+	if err := s.ensureLinkKeys(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("forward link keys were not ensured", "component", "kernel-forward", "error", err)
+	}
 	ticker := time.NewTicker(MaintenanceInterval)
 	defer ticker.Stop()
 	for {

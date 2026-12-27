@@ -2437,7 +2437,9 @@ group in v4.3, since `/api/v4` is administrator-only.
   and other special-purpose addresses, also when a name resolves to one.
   `ALLOW_PRIVATE` is for administrator routes to an exit's own network,
   never loopback, never on a user's route. Control checks at save time; the
-  Agent re-checks every DNS answer (DNS rebinding).
+  Agent re-checks every DNS answer (DNS rebinding). On an `ENGINE_NETWORK`
+  route that allows private targets, the port forward runs on transports
+  reserved for that route (`docs/design/network-model`).
 - **No open relays.** Relay and exit listeners admit only
   `ingress_sources` (nftables rules or gost admission), and encrypted
   ingress only `ingress_peers`.

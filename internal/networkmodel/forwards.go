@@ -18,7 +18,8 @@ import (
 // it: a port on each entry device, the transports its hops chain through,
 // and the internet egress on the last device that dials the targets.
 // Unlike a path, a forward may share its transports with paths and other
-// forwards as long as each transport continues the same way.
+// forwards as long as each transport continues the same way; a port
+// forward with AllowPrivate shares none (reservation).
 //
 // Several entries are entry HA: each runs the same port forward. The
 // first entry starts on Segments[0] (or leaves by Egress when there are no
@@ -56,14 +57,26 @@ type Forward struct {
 	// Paused routes are left out.
 	Paused bool
 	// AllowPrivate lets the last device dial Targets even when they are
-	// private (forward.v1 TARGET_POLICY_ALLOW_PRIVATE): they go into the
-	// last transport's Forwarding.private_targets.
+	// private (forward.v1 TARGET_POLICY_ALLOW_PRIVATE): the private ones
+	// and the names go into the last transport's
+	// Forwarding.private_targets (privateGrant). A port forward with it
+	// runs on transports reserved for it (reservation).
 	AllowPrivate bool
 	// ReverseProxy, when set, makes this an HTTP(S) reverse proxy on the
 	// same chain: each entry runs it instead of a port forward, and its
 	// routes' upstreams are dialed where Targets would be. Protocols,
 	// Targets and Policy are then unused.
 	ReverseProxy *ReverseProxySpec
+}
+
+// reservation answers the route whose reserved transports f runs on, and
+// no others: its own id for a port forward with AllowPrivate over
+// transports, "" for every other forward, which runs on shared ones only.
+func (f *Forward) reservation() string {
+	if f.AllowPrivate && f.ReverseProxy == nil && len(f.Segments) > 0 {
+		return f.ID
+	}
+	return ""
 }
 
 // UserEntries answers the nodes clients connect to: the first kernel
@@ -171,12 +184,50 @@ func (p *planned) addTransport(id, next string) {
 	}
 	accepter.Forwarding = append(accepter.Forwarding, forwarding)
 	if ip, err := netip.ParseAddr(from.Source); err == nil {
-		p.peers[to.ID] = append(p.peers[to.ID], netip.PrefixFrom(ip, ip.BitLen()).String())
+		peer := netip.PrefixFrom(ip, ip.BitLen()).String()
+		// A reserved transport adds no second entry for a source the
+		// ingress already admits.
+		if transport.reservedFor == "" || !slices.Contains(p.peers[to.ID], peer) {
+			p.peers[to.ID] = append(p.peers[to.ID], peer)
+		}
 	}
 }
 
-// allowPrivate adds targets to the private targets the accepting end of
-// transport id may dial, once each.
+// carrierNAT is the shared address space of RFC 6598.
+var carrierNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+// metadataAddresses are never granted, though they lie in private or
+// shared address space.
+var metadataAddresses = []netip.Addr{netip.MustParseAddr("100.100.100.200"), netip.MustParseAddr("fd00:ec2::254")}
+
+// privateGrant answers the private target the exit is told it may dial for
+// target, if it needs and may have one: a host name, or a private (RFC
+// 1918, ULA) or carrier-grade NAT address. A public address needs no grant
+// and an exit does not accept one; nor does it accept any other special
+// address. The host stays as the entry dials it, an IPv4-mapped address
+// unmapped.
+func privateGrant(target *networkv1.ForwardTarget) (*networkv1.Endpoint, bool) {
+	host, port := target.GetHost(), target.GetPort()
+	if host == "" || port == 0 || port > 65535 {
+		return nil, false
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" {
+			return nil, false
+		}
+		if ip.Is4In6() {
+			ip = ip.Unmap()
+			host = ip.String()
+		}
+		if !(ip.IsPrivate() || carrierNAT.Contains(ip)) || slices.Contains(metadataAddresses, ip) {
+			return nil, false
+		}
+	}
+	return &networkv1.Endpoint{Address: host, Port: port}, true
+}
+
+// allowPrivate adds the grants of targets (privateGrant) to the private
+// targets the accepting end of transport id may dial, once each.
 func (p *planned) allowPrivate(id string, targets []*networkv1.ForwardTarget) {
 	to := p.ingresses[p.transports[id].ToIngress]
 	for _, forwarding := range p.plans(p.nodeOf(to.Line)).Forwarding {
@@ -184,10 +235,11 @@ func (p *planned) allowPrivate(id string, targets []*networkv1.ForwardTarget) {
 			continue
 		}
 		for _, target := range targets {
-			if !slices.ContainsFunc(forwarding.PrivateTargets, func(e *networkv1.Endpoint) bool {
-				return e.GetAddress() == target.GetHost() && e.GetPort() == target.GetPort()
+			grant, ok := privateGrant(target)
+			if ok && !slices.ContainsFunc(forwarding.PrivateTargets, func(e *networkv1.Endpoint) bool {
+				return e.GetAddress() == grant.GetAddress() && e.GetPort() == grant.GetPort()
 			}) {
-				forwarding.PrivateTargets = append(forwarding.PrivateTargets, &networkv1.Endpoint{Address: target.GetHost(), Port: target.GetPort()})
+				forwarding.PrivateTargets = append(forwarding.PrivateTargets, grant)
 			}
 		}
 	}
@@ -204,10 +256,10 @@ func continuation(segments []string, j int, egress string) string {
 // entryChain answers the segments and egress entry k of forward runs, or
 // why it has none. The first entry runs the forward's own. Another entry
 // starts on a transport leaving its device for the ingress Segments[0]
-// reaches (by id, the first that is enabled, has a link key and does not
-// continue elsewhere), or, without segments, leaves by an enabled internet
-// egress of its device (one of the named egress's kind first, then by
-// id).
+// reaches (by id, the first that is reserved as the forward needs, is
+// enabled, has a link key and does not continue elsewhere), or, without
+// segments, leaves by an enabled internet egress of its device (one of the
+// named egress's kind first, then by id).
 func (p *planned) entryChain(forward *Forward, k int) ([]string, string, string) {
 	if k == 0 {
 		return forward.Segments, forward.Egress, ""
@@ -251,7 +303,7 @@ func (p *planned) entryChain(forward *Forward, k int) ([]string, string, string)
 	for _, id := range ids {
 		transport := p.transports[id]
 		from, to := p.egresses[transport.FromEgress], p.ingresses[transport.ToIngress]
-		if transport.ToIngress != first.ToIngress || from == nil || to == nil || p.nodeOf(from.Line) != entry ||
+		if transport.reservedFor != forward.reservation() || transport.ToIngress != first.ToIngress || from == nil || to == nil || p.nodeOf(from.Line) != entry ||
 			from.Disabled || to.Disabled || p.keys[id] == "" {
 			continue
 		}
@@ -290,6 +342,12 @@ func (p *planned) whyNot(forward *Forward, entry string, segments []string, egre
 		}
 		if transport == nil {
 			return fmt.Sprintf("%q is not a transport", id)
+		}
+		if transport.reservedFor != forward.reservation() {
+			if transport.reservedFor != "" {
+				return fmt.Sprintf("transport %s is reserved for another route", id)
+			}
+			return fmt.Sprintf("transport %s is not reserved for this route, which allows private targets", id)
 		}
 		from, to := p.egresses[transport.FromEgress], p.ingresses[transport.ToIngress]
 		if from.Disabled || to.Disabled {
