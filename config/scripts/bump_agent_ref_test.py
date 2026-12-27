@@ -11,7 +11,7 @@ import bump_agent_ref as bump
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
-FILES = (bump.CI_WORKFLOW, bump.WORKFLOW_CHECK, bump.AGENT_E2E_BUILD, bump.AGENT_RELEASE_FILE)
+FILES = (bump.CI_WORKFLOW, bump.WORKFLOW_CHECK, bump.AGENT_E2E_BUILD, bump.AGENT_UPGRADE_E2E_BUILD, bump.AGENT_RELEASE_FILE)
 
 
 class BumpAgentRefTest(unittest.TestCase):
@@ -46,11 +46,12 @@ class BumpAgentRefTest(unittest.TestCase):
         self.assertEqual(0, status, stderr)
         workflow = self.read(bump.CI_WORKFLOW)
         self.assertIn(f"  AGENT_REF: '{COMMIT}'   # anix-agent v5.0.0-rc.1\n", workflow)
-        self.assertIn('-ldflags "-X github.com/AnixOps/anix-agent/v5/cmd.version=5.0.0-rc.1-e2e"', workflow)
+        self.assertIn('-ldflags "-X github.com/AnixOps/anix-agent/v5/cmd.version=v5.0.0-rc.1"', workflow)
         self.assertIn(f"require_text \"AGENT_REF: '{COMMIT}'\" \"pinned Agent source commit\"", self.read(bump.WORKFLOW_CHECK))
         build = self.read(bump.AGENT_E2E_BUILD)
         self.assertIn('"-X github.com/AnixOps/anix-agent/v5/cmd.version=" + agentE2EVersion', build)
-        self.assertIn('\nconst agentE2EVersion = "5.0.0-rc.1-e2e"\n', build)
+        self.assertIn('\nconst agentE2EVersion = "v5.0.0-rc.1"\n', build)
+        self.assertIn('\nconst agentUpgradeE2EVersion = "v5.0.0-rc.2"\n', self.read(bump.AGENT_UPGRADE_E2E_BUILD))
         self.assertEqual("v5.0.0-rc.1\n", self.read(bump.AGENT_RELEASE_FILE))
         # A second run with the same arguments changes nothing.
         before = self.snapshot()
