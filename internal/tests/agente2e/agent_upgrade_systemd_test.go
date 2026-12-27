@@ -36,7 +36,15 @@ func (u *upgradeUnits) command(t *testing.T, args ...string) (string, error) {
 	} else {
 		args = append([]string{"--user"}, args...)
 	}
-	out, err := exec.CommandContext(ctx, program, args...).CombinedOutput()
+	// Callers compare the answer, so stderr stays out of it: sudo warns there
+	// when the runner's own host name does not resolve.
+	var stderr strings.Builder
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
 	return strings.TrimSpace(string(out)), err
 }
 
