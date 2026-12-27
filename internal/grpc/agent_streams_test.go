@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -296,6 +297,52 @@ func (failingStream) Send(*agentv1pb.ControlToAgent) error {
 }
 func (failingStream) Recv() (*agentv1pb.AgentToControl, error) {
 	return nil, errors.New("transport: broken pipe")
+}
+
+// endingStream takes the message and does not return from Send until the test
+// releases it, so the session can end before the sender has the result.
+type endingStream struct {
+	grpc.ServerStream
+	sent    chan struct{}
+	release chan struct{}
+}
+
+func (s endingStream) Send(*agentv1pb.ControlToAgent) error {
+	close(s.sent)
+	<-s.release
+	return nil
+}
+func (endingStream) Recv() (*agentv1pb.AgentToControl, error) { return nil, io.EOF }
+
+// A session that ends while the operation is being written is the same event
+// as one that ends while the acknowledgement is awaited.
+func TestAgentStreamsSessionEndingDuringSendIsASessionClosed(t *testing.T) {
+	manager := NewAgentControlManager()
+	streams := NewAgentStreams(manager, NewAgentControlManager())
+	node := agentcontrol.AgentNode{Kind: agentcontrol.NodeKindProxy, ID: 7}
+	stream := endingStream{sent: make(chan struct{}), release: make(chan struct{})}
+	defer close(stream.release)
+	connection := &AgentControlConnection{
+		NodeID: node.ID, SessionID: "session-ending", AgentVersion: "1.0.0", InstanceID: "ending",
+		Capabilities: []*agentv1pb.Capability{{Name: "agent.ping", Version: "v1"}},
+		ConnectedAt:  time.Now(), LastSeen: time.Now(), stream: stream,
+	}
+	require.NoError(t, manager.register(context.Background(), connection))
+
+	ctx := testContext(t)
+	result := make(chan error, 1)
+	go func() {
+		_, err := streams.Dispatch(ctx, node, &agentv1pb.DesiredOperation{OperationId: "ending", Kind: "agent.ping"})
+		result <- err
+	}()
+	<-stream.sent
+	// What the session's handler does when it returns.
+	connection.writer().end(errAgentSessionEnded)
+	manager.unregister(connection)
+
+	err := <-result
+	require.ErrorIs(t, err, agentstreams.ErrSessionClosed)
+	assert.Equal(t, "agent connection closed before operation ACK", err.Error())
 }
 
 func TestAgentStreamsSendFailuresAndUnknownKinds(t *testing.T) {

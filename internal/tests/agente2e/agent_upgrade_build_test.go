@@ -24,7 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const agentUpgradeE2EVersion = "v5.0.14-rc.2"
+const agentUpgradeE2EVersion = "v5.0.15-rc.2"
 
 type upgradeAgentBuild struct {
 	primary         string

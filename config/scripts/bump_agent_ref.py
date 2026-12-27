@@ -19,10 +19,13 @@ of them unless it finds each one exactly once:
   config/scripts/check_release_workflow.sh   the same commit, checked literally
   internal/tests/agente2e/build_test.go      the Agent ldflags module path and
                                              agentE2EVersion
+  internal/tests/agente2e/agent_upgrade_build_test.go
+                                             agentUpgradeE2EVersion
   config/AGENT_RELEASE                       the tag nodes install
 
 The Agent module path is github.com/AnixOps/anix-agent/v<major of the tag>,
-and the E2E version label is the tag without its v, plus "-e2e". It then runs
+and the E2E version labels are vX.Y.Z-rc.1 and, for the Agent it upgrades to,
+vX.Y.Z-rc.2: the upgrade path takes only release tags. It then runs
 config/scripts/check_release_workflow.sh and fails when the check does.
 """
 
@@ -41,6 +44,7 @@ SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 CI_WORKFLOW = ".github/workflows/ci.yml"
 WORKFLOW_CHECK = "config/scripts/check_release_workflow.sh"
 AGENT_E2E_BUILD = "internal/tests/agente2e/build_test.go"
+AGENT_UPGRADE_E2E_BUILD = "internal/tests/agente2e/agent_upgrade_build_test.go"
 AGENT_RELEASE_FILE = "config/AGENT_RELEASE"
 
 
@@ -69,7 +73,8 @@ def validate(commit: str, tag: str) -> None:
 def edits(commit: str, tag: str) -> list[tuple[str, str, str]]:
     """(file, pattern, replacement): each pattern must match exactly once."""
     major = re.match(r"v([0-9]+)\.", tag).group(1)
-    label = tag[1:] + "-e2e"
+    release = tag.split("-", 1)[0]
+    label = f"{release}-rc.1"
     module = f"github.com/AnixOps/anix-agent/v{major}"
     return [
         (CI_WORKFLOW, r"^  AGENT_REF: '[0-9a-f]{40}'.*$", f"  AGENT_REF: '{commit}'   # anix-agent {tag}"),
@@ -81,6 +86,11 @@ def edits(commit: str, tag: str) -> list[tuple[str, str, str]]:
         (WORKFLOW_CHECK, r"""^  require_text "AGENT_REF: '[0-9a-f]{40}'" """, f"""  require_text "AGENT_REF: '{commit}'" """),
         (AGENT_E2E_BUILD, r'"-X github\.com/AnixOps/anix-agent/v[0-9]+/cmd\.version="', f'"-X {module}/cmd.version="'),
         (AGENT_E2E_BUILD, r'^const agentE2EVersion = "[^"]+"$', f'const agentE2EVersion = "{label}"'),
+        (
+            AGENT_UPGRADE_E2E_BUILD,
+            r'^const agentUpgradeE2EVersion = "[^"]+"$',
+            f'const agentUpgradeE2EVersion = "{release}-rc.2"',
+        ),
     ]
 
 

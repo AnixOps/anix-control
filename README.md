@@ -14,7 +14,7 @@ truth for implemented, partial, planned, compatibility, and deferred features.
 
 - Main branch: `main`.
 - Backend: Go module `github.com/AnixOps/anix-control/v5`; the toolchain is
-  pinned to Go `1.26.11` in CI.
+  pinned to Go `1.26.12` in CI.
 - Frontend: Vue 3 + Vite under [`web/`](web), Node.js `22` in CI.
 - Database: PostgreSQL by default (every real deployment); SQLite only for
   trials, chosen explicitly with `database.driver: sqlite`. Control never

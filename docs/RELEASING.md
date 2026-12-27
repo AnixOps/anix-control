@@ -50,8 +50,9 @@ publishes everything. Nothing is built locally.
 
    It sets `AGENT_REF` in `ci.yml`, the same commit in the second literal
    that `config/scripts/check_release_workflow.sh` requires, the Agent module
-   path and version label of the cross-repository E2E build (its `-ldflags`
-   in `ci.yml` and in `internal/tests/agente2e/build_test.go`) and
+   path and version labels of the cross-repository E2E build (its `-ldflags`
+   in `ci.yml` and in `internal/tests/agente2e/build_test.go`, and the upgrade
+   target in `agent_upgrade_build_test.go`) and
    `config/AGENT_RELEASE`, then runs `check_release_workflow.sh`
    ([the Agent pin](#what-the-tag-pipeline-does)). It refuses a commit that
    is not 40 lowercase hex characters and a tag that is not `vX.Y.Z` or
@@ -182,8 +183,9 @@ version `latest`.
     `config/scripts/check_release_workflow.sh` requires the same commit as a
     second literal (`require_text "AGENT_REF: '<sha>'"`), and the Cross-Repo
     E2E builds the Agent with its module path in `-ldflags`
-    (`-X github.com/AnixOps/anix-agent/v<major>/cmd.version=<version>-e2e`, in
-    `ci.yml` and in `internal/tests/agente2e/build_test.go`). Move all of them
+    (`-X github.com/AnixOps/anix-agent/v<major>/cmd.version=vX.Y.Z-rc.1`, in
+    `ci.yml` and in `internal/tests/agente2e/build_test.go`; the Agent it
+    upgrades to is `vX.Y.Z-rc.2`, in `agent_upgrade_build_test.go` there). Move all of them
     to the Agent's release commit with every Agent tag, in the pull request
     that prepares the Control release: `config/scripts/bump_agent_ref.py
     <sha> <agent-tag>` edits exactly these places and `config/AGENT_RELEASE`.
