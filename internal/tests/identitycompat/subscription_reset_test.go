@@ -94,6 +94,24 @@ func TestUserSubscriptionResetChangesControlsToken(t *testing.T) {
 	require.Equal(t, "u2", stored.UUID)
 }
 
+// Natively, through the real KernelSubscriber, a node credential reset
+// changes Control's proxy uuid and keeps the subscription token.
+func TestUserNodeCredentialsResetChangesControlsUUID(t *testing.T) {
+	db, identity, _ := controlWithIdentity(t)
+	response, err := identity.Handlers()[native.UserNodeCredentialsResetRouteID](context.Background(), pluginhostsdk.NativeRequest{
+		RouteID: native.UserNodeCredentialsResetRouteID, Principal: member, Body: resetBody(map[string]string{"password": password}),
+		Metadata: pluginhostsdk.RequestMetadata{Headers: map[string][]string{"Idempotency-Key": {"self-node-1"}}},
+	})
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(response.Body, &decoded), "%s", response.Body)
+	require.Equal(t, "节点凭据已重置", data(t, decoded)["message"], "%v", decoded)
+	var stored model.User
+	require.NoError(t, db.Take(&stored, 2).Error)
+	require.NotEqual(t, "u2", stored.UUID)
+	require.Equal(t, "t2", stored.Token)
+}
+
 // On a finalized install the native handler resets with identity's
 // credentials although Control no longer holds any.
 func TestUserSubscriptionResetWorksOnAFinalizedInstall(t *testing.T) {

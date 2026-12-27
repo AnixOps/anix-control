@@ -405,6 +405,7 @@ export default {
       resetTraffic: '重置流量',
       copySubscribe: '复制订阅链接',
       resetSubscribe: '重置订阅链接',
+      resetNodeCredentials: '重置节点凭据',
       viewTraffic: '最近 30 天流量'
     },
     empty: {
@@ -418,7 +419,7 @@ export default {
       activity: '活动',
       actions: '操作',
       danger: '危险操作',
-      dangerFooter: '重置订阅链接后所有客户端须重新导入；重置流量无法撤销。'
+      dangerFooter: '重置订阅链接后所有客户端须重新导入；重置节点凭据后须更新订阅；重置流量无法撤销。'
     },
     editModal: {
       title: '编辑用户',
@@ -465,7 +466,10 @@ export default {
     confirm: {
       resetSubscribeTitle: '重置 {email} 的订阅链接？',
       resetSubscribeMessage: '原链接立即失效，用户须重新导入订阅。此操作无法撤销。',
-      resetSubscribeAction: '重置订阅链接'
+      resetSubscribeAction: '重置订阅链接',
+      resetNodeCredentialsTitle: '重置 {email} 的节点凭据？',
+      resetNodeCredentialsMessage: '旧配置立即失效，需在所有设备上更新订阅。订阅链接不变；如链接也已泄露，请同时重置订阅链接。',
+      resetNodeCredentialsAction: '重置节点凭据'
     },
     copyDialog: {
       title: '复制订阅链接',
@@ -542,7 +546,9 @@ export default {
       noToken: '该用户没有订阅 token',
       subscribeCopied: '订阅链接已复制到剪贴板',
       resetSubscribeSuccess: '订阅链接已重置',
-      resetSubscribeFailed: '重置订阅失败'
+      resetSubscribeFailed: '重置订阅失败',
+      resetNodeCredentialsSuccess: '节点凭据已重置',
+      resetNodeCredentialsFailed: '重置节点凭据失败'
     }
   },
   control: {

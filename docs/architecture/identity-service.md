@@ -183,7 +183,9 @@ while CI still proved them equal to the kernel's legacy handlers.
   - the user's own subscription reset
     (`POST /api/v2/user/subscription/reset`): it checks the password or a
     TOTP/recovery code in identity's store, then resets through
-    `KernelSubscriber.ResetCredentials` as the admin reset does.
+    `KernelSubscriber.ResetCredentials` as the admin reset does;
+    the user's node credential reset
+    (`POST /api/v2/user/node-credentials/reset`) works the same way.
 
   For admin create and update, identity handles the identity fields and
   passes the entitlement fields to `UpdateSubscriber`. Responses stay

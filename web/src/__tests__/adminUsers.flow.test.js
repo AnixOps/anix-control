@@ -14,6 +14,7 @@ const mockGetSubscriptionGroups = vi.fn()
 const mockGetSubscriptionSettings = vi.fn()
 const mockGetTrafficHourly = vi.fn()
 const mockResetUserSubscribe = vi.fn()
+const mockResetUserNodeCredentials = vi.fn()
 const mockGetAdminUser = vi.fn()
 
 vi.mock('@/api/admin', () => ({
@@ -28,6 +29,7 @@ vi.mock('@/api/admin', () => ({
   getUsersActivity: vi.fn(async () => []),
   getUserStats: (...args) => mockGetUserStats(...args),
   resetUserSubscribe: (...args) => mockResetUserSubscribe(...args),
+  resetUserNodeCredentials: (...args) => mockResetUserNodeCredentials(...args),
   resetUserTraffic: vi.fn(),
   unbanUser: vi.fn(),
   updateUser: (...args) => mockUpdateUser(...args),
@@ -46,6 +48,7 @@ describe('Admin Users flow', () => {
     mockGetSubscriptionSettings.mockReset()
     mockGetTrafficHourly.mockReset()
     mockResetUserSubscribe.mockReset()
+    mockResetUserNodeCredentials.mockReset()
     mockGetAdminUser.mockReset()
 
     mockGetUserList.mockResolvedValue({ data: { list: [], total: 0 } })
@@ -229,6 +232,24 @@ describe('Admin Users flow', () => {
     expect(confirms.last()).toMatchObject({ tone: 'danger', title: 'Reset the subscription link of reset@example.com?', confirmLabel: 'Reset link' })
     expect(mockResetUserSubscribe).toHaveBeenCalledWith(3)
     expect(toastMessages('success')).toContain('Subscription link reset')
+  })
+
+  it('resets the node credentials after confirmation, apart from the link', async () => {
+    const user = { id: 3, email: 'reset@example.com', token: 'old-token', banned: 0 }
+    mockGetUserList.mockResolvedValue({ data: { list: [user], total: 1 } })
+    mockResetUserNodeCredentials.mockResolvedValueOnce({ code: 0, msg: '操作成功', data: { message: '节点凭据已重置' }, ts: 1783526400000 })
+
+    const wrapper = mount(Users, { attachTo: document.body })
+    await flushPromises()
+
+    const confirms = answerConfirms(true)
+    await wrapper.vm.resetNodeCredentials(user)
+    await flushPromises()
+
+    expect(confirms.last()).toMatchObject({ tone: 'danger', title: 'Reset the node credentials of reset@example.com?', confirmLabel: 'Reset credentials' })
+    expect(mockResetUserNodeCredentials).toHaveBeenCalledWith(3)
+    expect(mockResetUserSubscribe).not.toHaveBeenCalled()
+    expect(toastMessages('success')).toContain('Node credentials reset')
   })
 
   it('treats panel code -1 create-user responses as form errors', async () => {

@@ -30,12 +30,11 @@ func EnsureSS2022UserKey(db *gorm.DB, userID uint) (string, error) {
 	if err := db.Where("user_id = ?", userID).Limit(1).Find(&row).Error; err != nil || row.UserKey != "" {
 		return row.UserKey, err
 	}
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
+	key, err := newSS2022UserKey()
+	if err != nil {
 		return "", err
 	}
-	key := base64.StdEncoding.EncodeToString(raw)
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
 		created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.UserSS2022Key{UserID: userID, UserKey: key, CreatedAt: now})
 		if created.Error != nil {
@@ -49,6 +48,25 @@ func EnsureSS2022UserKey(db *gorm.DB, userID uint) (string, error) {
 		return tx.Where("user_id = ?", userID).Take(&row).Error
 	})
 	return row.UserKey, err
+}
+
+func newSS2022UserKey() (string, error) {
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(raw), nil
+}
+
+// replaceSS2022UserKeyTx gives the user a new stored key in tx, if it has
+// one. The caller records the change of the user.
+func replaceSS2022UserKeyTx(tx *gorm.DB, userID uint, now time.Time) error {
+	key, err := newSS2022UserKey()
+	if err != nil {
+		return err
+	}
+	return tx.Model(&model.UserSS2022Key{}).Where("user_id = ?", userID).
+		Updates(map[string]any{"user_key": key, "created_at": now.UTC()}).Error
 }
 
 // SS2022UserKeys answers the stored keys of users, by user id.

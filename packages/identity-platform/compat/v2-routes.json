@@ -81,6 +81,13 @@
     },
     {
       "method": "POST",
+      "legacy_path": "/api/v2/admin/users/:id/reset-node-credentials",
+      "package_route": "identity.admin.users.id.reset_node_credentials.post",
+      "envelope": "panel",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
       "legacy_path": "/api/v2/admin/users/:id/reset-subscribe",
       "package_route": "identity.admin.users.id.reset_subscribe.post",
       "envelope": "panel",
@@ -167,6 +174,13 @@
       "method": "POST",
       "legacy_path": "/api/v2/user/mfa/verify",
       "package_route": "identity.user.mfa.verify.post",
+      "envelope": "panel",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
+      "legacy_path": "/api/v2/user/node-credentials/reset",
+      "package_route": "identity.user.node_credentials.reset.post",
       "envelope": "panel",
       "transport": "http"
     },

@@ -405,6 +405,7 @@ export default {
       resetTraffic: 'Reset traffic',
       copySubscribe: 'Copy subscription link',
       resetSubscribe: 'Reset subscription link',
+      resetNodeCredentials: 'Reset node credentials',
       viewTraffic: 'Traffic in the last 30 days'
     },
     empty: {
@@ -418,7 +419,7 @@ export default {
       activity: 'Activity',
       actions: 'Actions',
       danger: 'Danger zone',
-      dangerFooter: 'After a subscription link reset, every client must import it again. A traffic reset cannot be undone.'
+      dangerFooter: 'After a subscription link reset, every client must import it again; after a node credential reset, update the subscription. A traffic reset cannot be undone.'
     },
     editModal: {
       title: 'Edit User',
@@ -465,7 +466,10 @@ export default {
     confirm: {
       resetSubscribeTitle: 'Reset the subscription link of {email}?',
       resetSubscribeMessage: 'The old link stops working immediately and the user must import the subscription again. This cannot be undone.',
-      resetSubscribeAction: 'Reset link'
+      resetSubscribeAction: 'Reset link',
+      resetNodeCredentialsTitle: 'Reset the node credentials of {email}?',
+      resetNodeCredentialsMessage: 'Old configurations stop working immediately; update the subscription on every device. The subscription link is unchanged; if the link has leaked too, reset it as well.',
+      resetNodeCredentialsAction: 'Reset credentials'
     },
     copyDialog: {
       title: 'Copy subscription link',
@@ -542,7 +546,9 @@ export default {
       noToken: 'This user has no subscription token',
       subscribeCopied: 'Subscription link copied to clipboard',
       resetSubscribeSuccess: 'Subscription link reset',
-      resetSubscribeFailed: 'Failed to reset subscription'
+      resetSubscribeFailed: 'Failed to reset subscription',
+      resetNodeCredentialsSuccess: 'Node credentials reset',
+      resetNodeCredentialsFailed: 'Failed to reset node credentials'
     }
   },
   control: {

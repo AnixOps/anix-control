@@ -147,6 +147,29 @@ the body.
 | `用户不存在` | the account no longer exists |
 | `重置订阅失败: …` | Control could not reset the token |
 
+### 重置节点凭据
+
+```http
+POST /api/v2/user/node-credentials/reset
+Authorization: Bearer <token>
+Idempotency-Key: <optional, a retry with the same key applies once>
+
+{"password": "当前密码"}
+# 已开启两步验证时改为提交验证码或恢复码，同「重置订阅链接」
+```
+
+The signed-in user replaces the credentials their devices connect to nodes
+with, together: the proxy UUID (and every credential derived from it), the
+stored Shadowsocks 2022 key and the keys of their WireGuard peers, which keep
+their addresses. Nodes receive the new values at once and old configurations
+stop working: every device has to update its subscription. The subscription
+token is kept; if the link has leaked too, also reset it. The answer is
+`{"message": "节点凭据已重置"}` and carries no credential. Re-authentication is
+that of the subscription reset; the limit (three attempts per user and hour)
+is counted apart from it. Audited as `user` / `reset_node_credentials` without
+the body. An administrator does the same for a user with
+`POST /api/v2/admin/users/:id/reset-node-credentials`.
+
 ### 我的 Telegram 绑定
 
 ```http
@@ -242,6 +265,8 @@ DELETE /api/v2/admin/users/:id
 # 重置流量 / 重置订阅链接（新 token，UUID 不变；用户也可自助重置，见「重置订阅链接」）
 POST /api/v2/admin/users/:id/reset-traffic
 POST /api/v2/admin/users/:id/reset-subscribe
+# 重置节点凭据（新 UUID、Shadowsocks 2022 密钥与 WireGuard 密钥，订阅链接不变）
+POST /api/v2/admin/users/:id/reset-node-credentials
 
 # 用户最近在线时间（v4，仅管理员）
 GET /api/v4/admin/users/activity?ids=3,5,8

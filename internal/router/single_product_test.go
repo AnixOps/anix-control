@@ -74,6 +74,20 @@ func TestUsersSubscriptionResetReachesIdentityPlatform(t *testing.T) {
 	require.Equal(t, "identity.user.subscription.reset.post", host.lastRouteID)
 }
 
+// A user's reset of their own node credentials reaches identity-platform, as
+// does the administrator's.
+func TestNodeCredentialResetsReachIdentityPlatform(t *testing.T) {
+	router, cfg, host := setupV2PackageRouter(t)
+	token := authntest.Token(t, 2, "member@example.com", false)
+	response := requestV2WithToken(t, router, http.MethodPost, "/api/v2/user/node-credentials/reset", token)
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "identity.user.node_credentials.reset.post", host.lastRouteID)
+
+	response = requestV2Admin(t, router, cfg, http.MethodPost, "/api/v2/admin/users/3/reset-node-credentials")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	require.Equal(t, "identity.admin.users.id.reset_node_credentials.post", host.lastRouteID)
+}
+
 // The public configuration reports the community edition and hides the
 // commercial packages.
 func TestPublicConfigHidesTheCommercialSet(t *testing.T) {

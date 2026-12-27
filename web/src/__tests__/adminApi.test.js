@@ -215,6 +215,13 @@ describe('admin api mapping', () => {
         },
       },
       {
+        call: () => adminApi.resetUserNodeCredentials(12),
+        expected: {
+          url: '/admin/users/12/reset-node-credentials',
+          method: 'post',
+        },
+      },
+      {
         call: () => adminApi.resetUserTraffic(12),
         expected: {
           url: '/user/reset',

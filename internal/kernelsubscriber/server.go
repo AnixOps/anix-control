@@ -196,11 +196,19 @@ func (h *hostServer) ApplyEntitlement(ctx context.Context, request *kernelsubscr
 // (revocations, change log) once per request id. A subscriber that does not
 // exist is NotFound, and nothing is recorded.
 func (h *hostServer) updateOnce(db *gorm.DB, id, method string, user uint, updates map[string]any) (bool, error) {
+	return applyOnce(db, func(tx *gorm.DB) (bool, *authn.Revocation, error) {
+		return service.UpdateUserOnceTx(tx, id, method, user, updates, h.now())
+	})
+}
+
+// applyOnce runs a once-per-request change of a user in one transaction and
+// remembers its revocation after the commit.
+func applyOnce(db *gorm.DB, apply func(tx *gorm.DB) (bool, *authn.Revocation, error)) (bool, error) {
 	applied := false
 	var revocation *authn.Revocation
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		applied, revocation, err = service.UpdateUserOnceTx(tx, id, method, user, updates, h.now())
+		applied, revocation, err = apply(tx)
 		return err
 	})
 	if err != nil {
@@ -368,10 +376,17 @@ func (h *hostServer) ResetCredentials(ctx context.Context, request *kernelsubscr
 	if request.GetProxyUuid() {
 		updates["uuid"] = uuid.NewString()
 	}
-	if len(updates) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "choose subscription_token and/or proxy_uuid")
+	if len(updates) == 0 && !request.GetNodeCredentials() {
+		return nil, status.Error(codes.InvalidArgument, "choose subscription_token, proxy_uuid and/or node_credentials")
 	}
-	applied, err := h.updateOnce(db, id, service.SubscriberReissueMethod, user, updates)
+	var applied bool
+	if request.GetNodeCredentials() {
+		applied, err = applyOnce(db, func(tx *gorm.DB) (bool, *authn.Revocation, error) {
+			return service.RotateNodeCredentialsTx(tx, id, service.SubscriberReissueMethod, user, updates, h.now())
+		})
+	} else {
+		applied, err = h.updateOnce(db, id, service.SubscriberReissueMethod, user, updates)
+	}
 	if err != nil {
 		return nil, failure("reset credentials", err)
 	}

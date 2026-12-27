@@ -245,6 +245,21 @@ export default {
           rateLimited: '尝试次数过多，请一小时后重试。',
           network: '无法连接服务器',
           failed: '链接未重置：{message}'
+        },
+        nodes: {
+          title: '重置节点凭据',
+          description: '旧配置立即失效，需在所有设备上更新订阅。订阅链接不变；如链接也已泄露，请同时重置订阅链接。',
+          action: '重置节点凭据…',
+          dialogTitle: '重置节点凭据？',
+          dialogPassword: '旧配置将立即失效。请输入当前密码确认。',
+          dialogCode: '旧配置将立即失效。请输入 6 位验证码。',
+          dialogRecovery: '旧配置将立即失效。请输入恢复码，每个恢复码仅可使用一次。',
+          confirm: '重置节点凭据',
+          done: '节点凭据已重置，请在所有设备上更新订阅',
+          doneTitle: '节点凭据已重置',
+          doneDescription: '旧配置已失效。请在所有设备上更新订阅。',
+          doneNote: '订阅链接不变；如链接也已泄露，请同时重置订阅链接。',
+          failed: '节点凭据未重置：{message}'
         }
       }
     },

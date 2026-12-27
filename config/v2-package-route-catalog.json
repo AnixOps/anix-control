@@ -829,6 +829,15 @@
   },
   {
     "method": "POST",
+    "path": "/api/v2/admin/users/:id/reset-node-credentials",
+    "owner": "identity-platform",
+    "route_id": "identity.admin.users.id.reset_node_credentials.post",
+    "envelope": "panel",
+    "middleware_group": "admin",
+    "transport": "http"
+  },
+  {
+    "method": "POST",
     "path": "/api/v2/admin/users/:id/reset-subscribe",
     "owner": "identity-platform",
     "route_id": "identity.admin.users.id.reset_subscribe.post",
@@ -985,6 +994,15 @@
     "path": "/api/v2/user/mfa/verify",
     "owner": "identity-platform",
     "route_id": "identity.user.mfa.verify.post",
+    "envelope": "panel",
+    "middleware_group": "user",
+    "transport": "http"
+  },
+  {
+    "method": "POST",
+    "path": "/api/v2/user/node-credentials/reset",
+    "owner": "identity-platform",
+    "route_id": "identity.user.node_credentials.reset.post",
     "envelope": "panel",
     "middleware_group": "user",
     "transport": "http"

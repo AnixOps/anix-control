@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"net"
 	"os"
 	"strconv"
@@ -674,4 +675,37 @@ func TestUserChangeFeedWakesPastCursorOnly(t *testing.T) {
 	feed.mu.Lock()
 	assert.Empty(t, feed.waiters)
 	feed.mu.Unlock()
+}
+
+// A node credential reset reaches a connected Agent as an upsert with the
+// new uuid and the new stored key.
+func TestAgentControlUsersCarryNewNodeCredentials(t *testing.T) {
+	forEachUsersDatabase(t, func(t *testing.T, environment *agentUsersEnvironment) {
+		requireAutoMigrate(t, &model.SubscriberRequest{})
+		environment.seedUsers(t, 2)
+		key, err := service.EnsureSS2022UserKey(environment.db, 2)
+		require.NoError(t, err)
+		stream, helloAck, cancel := environment.openUsersSession(t, usersCapabilities(), environment.cursor(t))
+		defer cancel()
+		requireHeartbeatAckNext(t, stream, environment.nodeID(), helloAck.SessionId)
+
+		require.NoError(t, environment.db.Transaction(func(tx *gorm.DB) error {
+			_, _, err := service.RotateNodeCredentialsTx(tx, "rotate:2", service.SubscriberReissueMethod, 2, nil, time.Now())
+			return err
+		}))
+		delta := recvDelta(t, stream)
+		require.Len(t, delta.Upserts, 1)
+		sent := delta.Upserts[0]
+		assert.EqualValues(t, 2, sent.UserId)
+		var stored model.User
+		require.NoError(t, environment.db.Take(&stored, 2).Error)
+		assert.NotEqual(t, "uuid-2", stored.UUID)
+		assert.Equal(t, stored.UUID, sent.Uuid)
+		keys, err := service.SS2022UserKeys(environment.db, []uint{2})
+		require.NoError(t, err)
+		assert.NotEqual(t, key, keys[2])
+		var extra map[string]string
+		require.NoError(t, json.Unmarshal(sent.ExtraJson, &extra))
+		assert.Equal(t, keys[2], extra[agentcontrol.UserExtraSS2022Key])
+	})
 }

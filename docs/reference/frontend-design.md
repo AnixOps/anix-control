@@ -748,7 +748,8 @@ page and time). No new endpoints or routes: page state lives in the query.
   or the server's `mfa code required`) the `UiOtpField` code or a recovery
   code, and calls `POST /user/subscription/reset`; it then shows the new
   link with its QR code, keeps the new token in the user store and reloads
-  the page data.
+  the page data. Below it, 重置节点凭据… goes through the same dialog and
+  calls `POST /user/node-credentials/reset`; the link stays as it is.
 - **帮助中心** (`views/user/Knowledge.vue`): a centred search (`/` focuses
   it; `?q=`), category cards with counts (`?category=`), and the list. An
   article opens in place (`?article=`) at `--size-content-read` (692 px)

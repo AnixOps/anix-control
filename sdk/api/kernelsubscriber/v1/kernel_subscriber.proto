@@ -40,9 +40,9 @@ service KernelSubscriber {
   rpc RecordTraffic(RecordTrafficRequest) returns (RecordTrafficResponse);
   // ResetTraffic zeroes subscribers' counters (monthly reset, admin reset).
   rpc ResetTraffic(ResetTrafficRequest) returns (ResetTrafficResponse);
-  // ResetCredentials issues a new subscription token and/or proxy uuid. A
-  // subscriber that does not exist is NOT_FOUND, and the request is not
-  // recorded.
+  // ResetCredentials issues a new subscription token, proxy uuid and/or node
+  // credentials. A subscriber that does not exist is NOT_FOUND, and the
+  // request is not recorded.
   rpc ResetCredentials(ResetCredentialsRequest) returns (ResetCredentialsResponse);
   // AdjustBalance changes a balance by a signed amount in cents.
   rpc AdjustBalance(AdjustBalanceRequest) returns (AdjustBalanceResponse);
@@ -197,6 +197,12 @@ message ResetCredentialsRequest {
   uint64 user_id = 2;
   bool subscription_token = 3;
   bool proxy_uuid = 4;
+  // node_credentials rotates the credentials the subscriber connects to
+  // nodes with, together: the proxy uuid (with every credential derived
+  // from it), the stored Shadowsocks 2022 key and the keys of the
+  // subscriber's WireGuard peers, whose addresses are kept. The
+  // subscription token is kept unless subscription_token is set too.
+  bool node_credentials = 5;
 }
 
 message ResetCredentialsResponse {

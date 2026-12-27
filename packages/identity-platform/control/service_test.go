@@ -155,6 +155,8 @@ func TestIdentityHostNativeHandlersAreTheNativeRoutes(t *testing.T) {
 	require.NotContains(t, withoutSubscriber, native.ResetTrafficRouteID)
 	require.NotContains(t, withoutSubscriber, native.ResetSubscribeRouteID)
 	require.NotContains(t, withoutSubscriber, native.UserSubscriptionResetRouteID)
+	require.NotContains(t, withoutSubscriber, native.ResetNodeCredentialsRouteID)
+	require.NotContains(t, withoutSubscriber, native.UserNodeCredentialsResetRouteID)
 	require.Contains(t, withoutSubscriber, native.ProfileRouteID)
 }
 
@@ -275,6 +277,14 @@ func TestIdentityHostResetsThroughKernelSubscriberOverTheBridge(t *testing.T) {
 	require.Len(t, recorder.traffic, 1)
 	require.Equal(t, native.ResetRequestID("reset_traffic", 2, "key-1"), recorder.traffic[0].GetRequestId())
 	require.Equal(t, []uint64{2}, recorder.traffic[0].GetUserIds())
+
+	answer = reset(native.ResetNodeCredentialsRouteID, "/api/v2/admin/users/2/reset-node-credentials")
+	require.Equal(t, map[string]any{"message": "节点凭据已重置"}, answer["data"])
+	require.Empty(t, storage.operation)
+	require.Len(t, recorder.resets, 2)
+	require.True(t, proto.Equal(&kernelsubscriberv1.ResetCredentialsRequest{
+		RequestId: native.ResetRequestID("reset_node_credentials", 2, "key-1"), UserId: 2, NodeCredentials: true,
+	}, recorder.resets[1]), "%v", recorder.resets[1])
 
 	// The invite codes, which have no native handler, relay to the kernel.
 	dispatchRoute(t, host.Router, "identity.admin.invite.codes.get", pluginhostsdk.DispatchRequest{Method: "GET"})

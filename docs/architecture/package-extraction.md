@@ -695,6 +695,12 @@ The planned `kernel.entitlement.apply.v1` became
     memory, identity in its `throttle` table), and the kernel's audit
     middleware records it as `user` / `reset_subscribe` in every mode.
     Proved by `internal/tests/identitycompat/subscription_reset_test.go`.
+  - **Node credential resets.**
+    `POST /api/v2/user/node-credentials/reset` and
+    `POST /api/v2/admin/users/:id/reset-node-credentials` are
+    identity-platform's native routes with no legacy handler, over
+    `KernelSubscriber.ResetCredentials` with `node_credentials`. The user's
+    re-authenticates as the subscription reset does, under a limit of its own.
 - **Subscription (in place).** 23 of 25 routes run on the adopted
   `v5_subscription_group`, `v5_subscription_template`,
   `v5_plan_subscription_group` and `v5_subscription_group_node_protocols`

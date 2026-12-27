@@ -16,11 +16,12 @@ import (
 
 // Route ids of the account reads and the administrator's resets.
 const (
-	ProfileRouteID        = "identity.user.profile.get"
-	DashboardRouteID      = "identity.user.dashboard.get"
-	AdminUserRouteID      = "identity.admin.users.id.get"
-	ResetTrafficRouteID   = "identity.admin.users.id.reset_traffic.post"
-	ResetSubscribeRouteID = "identity.admin.users.id.reset_subscribe.post"
+	ProfileRouteID              = "identity.user.profile.get"
+	DashboardRouteID            = "identity.user.dashboard.get"
+	AdminUserRouteID            = "identity.admin.users.id.get"
+	ResetTrafficRouteID         = "identity.admin.users.id.reset_traffic.post"
+	ResetSubscribeRouteID       = "identity.admin.users.id.reset_subscribe.post"
+	ResetNodeCredentialsRouteID = "identity.admin.users.id.reset_node_credentials.post"
 )
 
 // subscriberFields is what the account reads take from the subscriber

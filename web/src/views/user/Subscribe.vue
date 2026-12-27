@@ -131,8 +131,17 @@
               <h3 class="danger-zone__title">{{ t('portal.subscribe.danger.resetTitle') }}</h3>
               <p class="danger-zone__description">{{ t('portal.subscribe.danger.resetDescription') }}</p>
             </div>
-            <UiButton variant="danger-soft" :icon="RefreshCcw" data-reset-open @click="openReset">
+            <UiButton variant="danger-soft" :icon="RefreshCcw" data-reset-open @click="openReset('link')">
               {{ t('portal.subscribe.danger.resetAction') }}
+            </UiButton>
+          </div>
+          <div class="danger-zone__row">
+            <div class="danger-zone__text">
+              <h3 class="danger-zone__title">{{ t('portal.subscribe.danger.nodes.title') }}</h3>
+              <p class="danger-zone__description">{{ t('portal.subscribe.danger.nodes.description') }}</p>
+            </div>
+            <UiButton variant="danger-soft" :icon="KeyRound" data-node-reset-open @click="openReset('nodes')">
+              {{ t('portal.subscribe.danger.nodes.action') }}
             </UiButton>
           </div>
         </div>
@@ -153,11 +162,11 @@
       </template>
     </UiSheet>
 
-    <!-- Reset: re-authenticate (password, or a code with two-step verification), then the new link. -->
+    <!-- Resets: re-authenticate (password, or a code with two-step verification), then the result. -->
     <UiDialog
       v-model:open="reset.open"
       size="sm"
-      :title="reset.step === 'done' ? t('portal.subscribe.danger.doneTitle') : t('portal.subscribe.danger.dialogTitle')"
+      :title="resetText(reset.step === 'done' ? 'doneTitle' : 'dialogTitle')"
       :description="resetDialogDescription"
       :dismissible="!reset.busy"
       data-reset-dialog
@@ -210,6 +219,7 @@
           {{ t('portal.subscribe.danger.useCode') }}
         </UiButton>
       </form>
+      <p v-else-if="reset.kind === 'nodes'" class="reset__muted" data-reset-done>{{ t('portal.subscribe.danger.nodes.doneNote') }}</p>
       <div v-else class="reset__done" data-reset-done>
         <UiQrCode :value="sub.link.value" :label="t('portal.subscribe.qr.label')" :size="152" data-reset-qr />
         <UiCopyField
@@ -234,7 +244,7 @@
             :disabled="reset.step === 'checking'"
             data-reset-submit
           >
-            {{ t('portal.subscribe.danger.confirm') }}
+            {{ resetText('confirm') }}
           </UiButton>
         </template>
       </template>
@@ -250,10 +260,12 @@
 // after the user proves it is them: the current password, or with two-step
 // verification on, a 6-digit code or a recovery code. The dialog then shows
 // the new link and its QR code, and the page reloads its data.
+// 「重置节点凭据…」 goes through the same dialog (POST
+// /user/node-credentials/reset); the link stays as it is.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
-import { Check, Copy, Download, FileText, Link2Off, RefreshCcw } from '@lucide/vue'
-import { getMfaStatus, resetSubscription } from '@/api/user'
+import { Check, Copy, Download, FileText, KeyRound, Link2Off, RefreshCcw } from '@lucide/vue'
+import { getMfaStatus, resetNodeCredentials, resetSubscription } from '@/api/user'
 import { useAppI18n } from '@/composables/useAppI18n'
 import { useEdition } from '@/composables/useEdition'
 import { useUserSubscription } from '@/composables/useUserSubscription'
@@ -363,19 +375,26 @@ function downloadPreview() {
 }
 
 // Danger zone ---------------------------------------------------------------
+// kind: 'link' (the subscription link) or 'nodes' (the node credentials).
 // step: 'checking' (reading whether two-step verification is on), then
-// 'password', 'code' or 'recovery', then 'done' with the new link.
-const reset = reactive({ open: false, step: 'checking', busy: false, password: '', code: '', recovery: '', error: '' })
+// 'password', 'code' or 'recovery', then 'done'.
+const reset = reactive({ open: false, kind: 'link', step: 'checking', busy: false, password: '', code: '', recovery: '', error: '' })
 const resetPasswordRef = ref(null)
 const resetOtpRef = ref(null)
 const resetRecoveryRef = ref(null)
 
+// The dialog's words for what is being reset.
+function resetText(key) {
+  const scope = reset.kind === 'nodes' ? 'portal.subscribe.danger.nodes' : 'portal.subscribe.danger'
+  return t(`${scope}.${key}`)
+}
+
 const resetDialogDescription = computed(() => {
   switch (reset.step) {
-    case 'code': return t('portal.subscribe.danger.dialogCode')
-    case 'recovery': return t('portal.subscribe.danger.dialogRecovery')
-    case 'done': return t('portal.subscribe.danger.doneDescription')
-    default: return t('portal.subscribe.danger.dialogPassword')
+    case 'code': return resetText('dialogCode')
+    case 'recovery': return resetText('dialogRecovery')
+    case 'done': return resetText('doneDescription')
+    default: return resetText('dialogPassword')
   }
 })
 
@@ -393,8 +412,8 @@ function switchResetStep(step) {
   focusResetStep()
 }
 
-async function openReset() {
-  Object.assign(reset, { open: true, step: 'checking', busy: false, password: '', code: '', recovery: '', error: '' })
+async function openReset(kind) {
+  Object.assign(reset, { open: true, kind, step: 'checking', busy: false, password: '', code: '', recovery: '', error: '' })
   let step = 'password'
   try {
     // With two-step verification on, the server takes a code, not the password.
@@ -440,7 +459,10 @@ function resetFailure(error) {
   if (error?.response?.status === 429 || /too many/i.test(message)) reset.error = t('portal.subscribe.danger.errors.rateLimited')
   else if (/invalid password/i.test(message)) reset.error = t('portal.subscribe.danger.errors.passwordWrong')
   else if (/invalid mfa code/i.test(message)) reset.error = t(reset.step === 'recovery' ? 'portal.subscribe.danger.errors.recoveryWrong' : 'portal.subscribe.danger.errors.codeWrong')
-  else reset.error = t('portal.subscribe.danger.errors.failed', { message: message || t('portal.subscribe.danger.errors.network') })
+  else {
+    const key = reset.kind === 'nodes' ? 'portal.subscribe.danger.nodes.failed' : 'portal.subscribe.danger.errors.failed'
+    reset.error = t(key, { message: message || t('portal.subscribe.danger.errors.network') })
+  }
   if (reset.step === 'code') nextTick(() => resetOtpRef.value?.clear())
   else if (reset.step === 'recovery') nextTick(() => resetRecoveryRef.value?.select?.())
   else focusResetStep()
@@ -453,12 +475,13 @@ async function submitReset(value) {
   if (!credentials) return
   reset.busy = true
   try {
-    const data = unwrapPanel(await resetSubscription(credentials))
+    const request = reset.kind === 'nodes' ? resetNodeCredentials : resetSubscription
+    const data = unwrapPanel(await request(credentials))
     const token = String(data?.token || '').trim()
     if (token) userStore.updateUserInfo({ token })
     Object.assign(reset, { step: 'done', password: '', code: '', recovery: '' })
-    toast.success(t('portal.subscribe.danger.done'))
-    // Refresh the summary as well; the link already uses the new token.
+    toast.success(resetText('done'))
+    // Refresh the summary as well; after a link reset it already uses the new token.
     sub.load({ refresh: true })
   } catch (error) {
     resetFailure(error)
