@@ -2,6 +2,96 @@
 
 ## Unreleased
 
+## 5.0.19 - 2026-12-27
+
+### Added
+
+- Add a hosting type to nodes: `standard` or `big_cloud` (big-cloud machines that run only the Agent and forward with nftables). Dev builds only. The node page shows the relay, Agent and boot-configuration warnings, `--no-kernel` joins the install command of such a node, and DNAT rules the Agent finds on the machine are adopted as forward routes.
+- Sends expiring regional address classifications to compatible mesh kernels
+  through the existing Agent and device configuration paths.
+- 受管接入设备发现当前池地址冲突时，可用设备令牌申请新地址。面板只分配空闲地址，并暂时保留原冲突地址，等待对端更新路由。
+- Track database changes to mesh migration forwarding authority in a transactional generation fence.
+- Define the configuration compiler and cross-repository digest samples for legacy-network and region-network forwarding. Preflight uses the same final network items and gateway registrations. Grants are delivered only when the administrator enables `mesh.legacy_forwarding` (off by default) and the Agent negotiates the capability.
+- Add the operator key `mesh.legacy_forwarding` (default `false`, read at start). Only when it is enabled does Control negotiate mesh migration forwarding support on the current authenticated Agent stream, which must also support configuration, mesh and package reports. With it off, the capability is not answered and no grant is sent.
+- Label the mesh refusal statuses reported by kernel 0.4.1 (`GET /v1/mesh`): `unencrypted_refused` and the new `handshake_refused` name the peer's underlay address, and `secret_mismatch` and `security_mismatch` now show it too; the label falls back to a no-address form when the kernel sends none. The panel only shows these statuses and offers no action to relax encryption.
+- The mesh member and device lists warn about unallocated peer addresses
+  observed in running regional networks. The admin API includes the addresses.
+- Control now sends `waypoint_relay: true` on a node's network entry only where the node is a waypoint of a delivered custom path in that region, so custom paths work in managed deployments. Other networks and nodes are sent no value.
+- `waypoint_relay` delivery pairs with kernel 0.4.0, which enables `mesh_paths` by default, and ships with the matching Control and Agent release; with an older Control or Agent, a managed node used as a waypoint of a custom path does not relay and the path falls back.
+- Add the host firewall report and the kernel forwarding capability to the device network contract, so an Agent can forward with nftables without a kernel core and report the host's own forwarding rules.
+- Reset node credentials, next to the subscription link reset: the signed-in
+  user (订阅 page, `POST /api/v2/user/node-credentials/reset`, with the same
+  re-authentication and a limit of its own) and an administrator (用户 page,
+  `POST /api/v2/admin/users/:id/reset-node-credentials`) replace the proxy
+  UUID, the stored Shadowsocks 2022 key and the WireGuard peer keys together.
+  Nodes receive the new values at once and old configurations stop working, so
+  every device must update its subscription. The subscription link is kept, and
+  resetting the link still changes only the link.
+
+### Changed
+
+- Control installs Agent v5.0.15 on nodes (was v5.0.14).
+- CI runs through the GitHub merge queue. Pull requests run the fast lane, the
+  merge queue runs the full lane once per batch, and a push to `main` no
+  longer re-runs CI. The single required check is now "CI summary". The
+  `:edge` image is published by `edge-image.yml`, and dev builds take the
+  `main` head whose "CI summary" check succeeded.
+- Reserve migration route advertisements for mesh migration forwarding and keep independent boundary and LAN routes in ordinary mesh configuration. After the upgrade, ordinary configuration no longer carries the routes between legacy and region networks; they come only from forwarding grants, which stay off until `mesh.legacy_forwarding` is enabled.
+- Document that migrations 0068, 0069 and 0070 cannot be undone in place: roll back by restoring the pre-upgrade backup and starting the previous release, which loses data written after the upgrade.
+- Upgrade Agents before Control. A port forward that allows private targets
+  (`TARGET_POLICY_ALLOW_PRIVATE`) now runs on transports of its own over its
+  whole chain: hops that name no transport get `auto-private-*` transports,
+  and a hop that names one gets a copy of it with the same settings and its
+  own link key. Paths and other forwards keep the named transport. The exit's
+  `Forwarding.private_targets` now lists only host names, private (RFC 1918,
+  ULA) addresses and `100.64.0.0/10` addresses. Existing routes move when
+  Control starts.
+- The admin command palette finds 过境应急 (`/admin/forward/standby`) and, when
+  the panel offers the mesh, 组网 (`/admin/forward/mesh`).
+- 过境应急: "Prepare" is the primary action until a channel exists; the
+  switches of every channel to REALITY or XHTTP are in one menu next to
+  "All off".
+
+### Fixed
+
+- An Agent that disconnects while Control is still writing an operation to it
+  now fails the operation as `NODE_OFFLINE` (retryable, "agent connection
+  closed before operation ACK"), as a disconnect after the write does. It
+  could be reported as `BACKEND_FAILED` with "send desired operation: ...
+  agent session ended".
+- Keep PostgreSQL desired configuration transactions usable on schemas without the node credential split table while keeping credential redaction in effect.
+- Build and store desired configuration from one database snapshot on automatic refresh and node sync.
+- Withdraw stored migration forwarding authorization when a local legacy hold preserves the mesh network membership.
+- The network model refuses a path whose segments return to a node they
+  already passed (`segments[i]: revisits <node> (cycle)`), so a forwarding
+  path without a data-plane TTL cannot loop.
+- 旧网桥接的地区网或旧网报告已撤回子网通告时，面板不再将该桥接计为在线。
+- The plugin host tests that check a lifecycle operation or shutdown cancels a
+  pending watchdog restart no longer fail on a slow runner: the restart timer
+  no longer races the operation; the test fires the pending restart by hand
+  after the operation and checks it restarts nothing (test-only fix).
+- 过境应急: the bulk switch menu is labelled "批量切换" / "Switch all channels"
+  for screen readers and its tooltip, instead of the page title.
+
+### Security
+
+- Control, the SDK and the identity module build with Go 1.26.12 (standard
+  library fixes in `net/http` and `mime/multipart`), `golang.org/x/net`
+  v0.64.0 and `github.com/go-openapi/swag/yamlutils` v0.27.1.
+- The web frontend ships axios 1.22.0. The development tools move to fixed
+  releases of `domutils` (through `htmlparser2` 12.0.0 under `postcss-html`),
+  `parse5`, `postcss-selector-parser` and `semver`.
+- Send old-network forwarding authorizations only to the negotiated Agent session while the recorded source generation and delivered configuration remain current. Delivery requires the administrator to enable `mesh.legacy_forwarding`, which is off by default.
+- Require current Agent session and source authority at stream dispatch for mesh migration forwarding grants.
+- Frontend dependencies are upgraded to fix npm audit findings. `vue-i18n` is
+  raised to `^11.4.25`, with `@intlify/core-base`, `@intlify/shared`,
+  `@intlify/message-compiler` and `@intlify/devtools-types` at 11.4.25
+  (vue-i18n advisories GHSA-9qc3-h48f-7h96 and the escapeParameter sanitizer
+  advisory). Development tooling is updated: `cross-spawn` 7.1.2, `ws` 8.23.1
+  (GHSA-37g9-w4hg-h9qr), `eslint` 10.16.0 and `@eslint/config-array` 0.23.7
+  (`minimatch` 11), and `glob` 15 and `editorconfig` 4 under `js-beautify`
+  through package overrides. The two expiring audit waivers are removed.
+
 ## 5.0.18 - 2026-11-29
 
 ### Changed
