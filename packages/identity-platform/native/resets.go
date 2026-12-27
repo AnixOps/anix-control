@@ -16,13 +16,13 @@ import (
 
 // The administrator's resets of one user, for ResetRequestID.
 const (
-	resetTraffic   = "reset_traffic"
-	resetSubscribe = "reset_subscribe"
-	resetNodeCreds = "reset_node_credentials"
+	resetTraffic    = "reset_traffic"
+	resetSubscribe  = "reset_subscribe"
+	resetNodeAccess = "reset_node_credentials"
 )
 
 // The answer of a node credential reset: no credential is shown.
-const nodeCredentialsReset = "节点凭据已重置"
+const nodeAccessReset = "节点凭据已重置"
 
 // ResetRequestID names an administrator's traffic or subscription reset of
 // a user in Control's subscriber request ledger, so a retried request is
@@ -123,12 +123,12 @@ func (s *Service) ResetNodeCredentials(ctx context.Context, request pluginhostsd
 		return s.panelError("用户不存在")
 	}
 	_, err := s.Subscriber.ResetCredentials(ctx, &kernelsubscriberv1.ResetCredentialsRequest{
-		RequestId: ResetRequestID(resetNodeCreds, id, s.requestToken(request)), UserId: id, NodeCredentials: true,
+		RequestId: ResetRequestID(resetNodeAccess, id, s.requestToken(request)), UserId: id, NodeCredentials: true,
 	})
 	if err != nil {
 		return s.resetFailed("重置节点凭据失败", err)
 	}
-	return s.panel(map[string]any{"message": nodeCredentialsReset})
+	return s.panel(map[string]any{"message": nodeAccessReset})
 }
 
 // resetFailed answers a failed reset as v2 does: an unknown user by name,
