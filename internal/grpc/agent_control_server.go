@@ -508,12 +508,18 @@ func (m *AgentControlManager) dispatchOperation(ctx context.Context, nodeID uint
 			DesiredOperation: cloned,
 		},
 	}
-	if err := connection.send(message); err != nil {
-		connection.sendMu.Unlock()
+	err := connection.send(message)
+	connection.sendMu.Unlock()
+	// The session's handler can return between the write and this goroutine
+	// reading its result, and the writer then answers errAgentSessionEnded
+	// even though the Agent got the operation. The handler also closes the
+	// waiter, so wait for it as after a successful send: the caller gets the
+	// acknowledgement if one arrived, and otherwise the one error for a
+	// session that ended without it.
+	if err != nil && !errors.Is(err, errAgentSessionEnded) {
 		m.removePending(key, waiter)
 		return nil, fmt.Errorf("send desired operation: %w", err)
 	}
-	connection.sendMu.Unlock()
 
 	select {
 	case ack, ok := <-waiter:
