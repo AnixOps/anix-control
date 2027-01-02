@@ -28,6 +28,13 @@ import (
 const Feature = "mesh-native"
 
 const (
+	// DefaultListenPort is the first listen port a network gets.
+	DefaultListenPort = 11020
+
+	// listenPortLock is the PostgreSQL advisory lock of the choice of a
+	// listen port.
+	listenPortLock = 0x6d6e7074 // "mnpt"
+
 	firstCAKeyID = 1
 	// caLifetime is how long a CA key is valid. It is longer than any
 	// certificate (30 days at most) by far; a CA is replaced by adding a
@@ -38,6 +45,10 @@ const (
 var (
 	// ErrNoNetwork: the native network does not exist.
 	ErrNoNetwork = errors.New("mesh native: no such network")
+	// ErrNoRegion: the region does not exist.
+	ErrNoRegion = errors.New("mesh native: no such region")
+	// ErrListenPorts: no listen port is left for another network.
+	ErrListenPorts = errors.New("mesh native: no listen port left")
 	// ErrNodeIDs: the network has given out every node id.
 	ErrNodeIDs = errors.New("mesh native: no node id left")
 	// ErrCAKey: the stored CA key does not match its public key.
@@ -45,33 +56,124 @@ var (
 )
 
 // EnsureNetwork answers the native network of the region, creating it, off,
-// with a random network id and its first CA key. Concurrent calls create one.
-// It needs the root key (meshsecret.KEK) only to create.
+// with a random network id, its first CA key and the first free listen port.
+// Concurrent calls create one. It needs the root key (meshsecret.KEK) only to
+// create.
 func EnsureNetwork(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) (model.MeshNativeNetwork, error) {
 	var network model.MeshNativeNetwork
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// The region's row is locked until the end (PostgreSQL), so that the
+		// region is not deleted meanwhile, which would leave a network and a
+		// CA key without a region, and calls for one region are serial.
+		query := tx
+		if tx.Name() == "postgres" {
+			query = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var regions []model.MeshRegion
+		if err := query.Select("id").Where("id = ?", regionID).Limit(1).Find(&regions).Error; err != nil {
+			return err
+		}
+		if len(regions) == 0 {
+			return ErrNoRegion
+		}
+		var existing []model.MeshNativeNetwork
+		if err := tx.Where("region_id = ?", regionID).Limit(1).Find(&existing).Error; err != nil {
+			return err
+		}
+		if len(existing) == 1 {
+			network = existing[0]
+			return nil
+		}
+		port, err := freeListenPort(tx)
+		if err != nil {
+			return err
+		}
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
 			return fmt.Errorf("mesh native: random network id: %w", err)
 		}
-		created := model.MeshNativeNetwork{
+		network = model.MeshNativeNetwork{
 			RegionID: regionID, NetworkID: hex.EncodeToString(id[:]), State: model.MeshNativeStateOff,
-			NextNodeID: 1, StateChangedAt: now, CreatedAt: now, UpdatedAt: now,
+			NextNodeID: 1, ListenPort: port, StateChangedAt: now, CreatedAt: now, UpdatedAt: now,
 		}
-		result := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "region_id"}}, DoNothing: true}).Create(&created)
-		if result.Error != nil {
-			return result.Error
+		if err := tx.Create(&network).Error; err != nil {
+			return err
 		}
-		if result.RowsAffected == 0 {
-			return tx.Where("region_id = ?", regionID).Take(&network).Error
-		}
-		network = created
-		return createCAKey(tx, created, firstCAKeyID, now)
+		return createCAKey(tx, network, firstCAKeyID, now)
 	})
 	if err != nil {
 		return model.MeshNativeNetwork{}, err
 	}
 	return network, nil
+}
+
+// freeListenPort answers the first port from DefaultListenPort up that no
+// native or legacy network listens on and that is not the saved responder or
+// transition port. What else a member listens on is for the check before the
+// network is switched on (agent-contract.md section 7.3, port_conflict).
+func freeListenPort(tx *gorm.DB) (int, error) {
+	if tx.Name() == "postgres" {
+		// Held until the transaction ends: two networks created at the same
+		// time do not choose one port.
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(?)", listenPortLock).Error; err != nil {
+			return 0, err
+		}
+	}
+	taken := map[int]bool{}
+	for _, table := range []any{&model.MeshNativeNetwork{}, &model.MeshLegacyNetwork{}} {
+		var ports []int
+		if err := tx.Model(table).Pluck("listen_port", &ports).Error; err != nil {
+			return 0, err
+		}
+		for _, port := range ports {
+			taken[port] = true
+		}
+	}
+	var settings []model.MeshSettings
+	if err := tx.Select("responder_port", "transition_port").Find(&settings).Error; err != nil {
+		return 0, err
+	}
+	for _, row := range settings {
+		for _, port := range []*int{row.ResponderPort, row.TransitionPort} {
+			if port != nil {
+				taken[*port] = true
+			}
+		}
+	}
+	for port := DefaultListenPort; port <= math.MaxUint16; port++ {
+		if !taken[port] {
+			return port, nil
+		}
+	}
+	return 0, ErrListenPorts
+}
+
+// DeleteNetwork deletes the native network of the region with everything that
+// hangs off it, the sealed CA keys included; a region without one is no error.
+// It is part of deleting the region: tx is the transaction that holds the
+// region's row.
+func DeleteNetwork(tx *gorm.DB, regionID uint) error {
+	// Writing the row first locks it, as in AllocateNodeID: nothing is added
+	// to the network between the deletes below.
+	if err := tx.Exec("UPDATE v5_mesh_native_network SET next_node_id = next_node_id WHERE region_id = ?", regionID).Error; err != nil {
+		return err
+	}
+	var ids []uint
+	if err := tx.Model(&model.MeshNativeNetwork{}).Where("region_id = ?", regionID).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	for _, table := range model.MeshNativeModels() {
+		if _, network := table.(*model.MeshNativeNetwork); network {
+			continue
+		}
+		if err := tx.Where("native_id IN ?", ids).Delete(table).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Where("id IN ?", ids).Delete(&model.MeshNativeNetwork{}).Error
 }
 
 // createCAKey generates a CA key and stores it sealed.

@@ -1,14 +1,15 @@
 -- 0072_mesh_native (PostgreSQL): the tables of the native mesh protocol
 -- (internal/meshnative, internal/model/mesh_native.go): the network of a
--- region and its state, the CA keys (private keys sealed under the root key),
--- node ids and identities, certificates, revocations, suspensions, graph
+-- region, its state and listen port, the CA keys (private keys sealed under the root key),
+-- node ids, identities and device consent, certificates, revocations, suspensions, graph
 -- manifests and pages, and panel nonces. Additive.
-CREATE TABLE "v5_mesh_native_network" ("id" bigserial,"region_id" bigint NOT NULL,"network_id" varchar(32) NOT NULL,"state" varchar(16) NOT NULL,"next_node_id" bigint NOT NULL,"graph_version" bigint NOT NULL,"state_changed_at" timestamptz NOT NULL,"created_at" timestamptz NOT NULL,"updated_at" timestamptz NOT NULL,PRIMARY KEY ("id"));
+CREATE TABLE "v5_mesh_native_network" ("id" bigserial,"region_id" bigint NOT NULL,"network_id" varchar(32) NOT NULL,"state" varchar(16) NOT NULL,"next_node_id" bigint NOT NULL,"graph_version" bigint NOT NULL,"listen_port" bigint NOT NULL,"state_changed_at" timestamptz NOT NULL,"created_at" timestamptz NOT NULL,"updated_at" timestamptz NOT NULL,PRIMARY KEY ("id"));
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_network_network" ON "v5_mesh_native_network" ("network_id");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_network_port" ON "v5_mesh_native_network" ("listen_port");
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_network_region" ON "v5_mesh_native_network" ("region_id");
 CREATE TABLE "v5_mesh_native_ca_key" ("id" bigserial,"native_id" bigint NOT NULL,"key_id" smallint NOT NULL,"public_key" varchar(44) NOT NULL,"private_sealed" text NOT NULL,"not_after" timestamptz NOT NULL,"created_at" timestamptz NOT NULL,"retired_at" timestamptz,PRIMARY KEY ("id"));
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_ca_key_id" ON "v5_mesh_native_ca_key" ("native_id","key_id");
-CREATE TABLE "v5_mesh_native_node" ("id" bigserial,"native_id" bigint NOT NULL,"node_id" bigint NOT NULL,"member_ref" varchar(40) NOT NULL,"instance_id" varchar(64),"static_public" varchar(44),"sign_public" varchar(44),"generation" bigint NOT NULL,"created_at" timestamptz NOT NULL,"updated_at" timestamptz NOT NULL,PRIMARY KEY ("id"));
+CREATE TABLE "v5_mesh_native_node" ("id" bigserial,"native_id" bigint NOT NULL,"node_id" bigint NOT NULL,"member_ref" varchar(40) NOT NULL,"instance_id" varchar(64),"static_public" varchar(44),"sign_public" varchar(44),"generation" bigint NOT NULL,"consent" varchar(16),"consent_at" timestamptz,"created_at" timestamptz NOT NULL,"updated_at" timestamptz NOT NULL,PRIMARY KEY ("id"));
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_node_id" ON "v5_mesh_native_node" ("native_id","node_id");
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_node_member" ON "v5_mesh_native_node" ("native_id","member_ref");
 CREATE UNIQUE INDEX IF NOT EXISTS "idx_v5_mesh_native_node_sign" ON "v5_mesh_native_node" ("native_id","sign_public");

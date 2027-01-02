@@ -30,7 +30,10 @@ func openDB(t *testing.T) *gorm.DB {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	require.NoError(t, db.AutoMigrate(model.MeshNativeModels()...))
+	require.NoError(t, db.AutoMigrate(model.MeshModels()...))
+	for _, id := range []uint{1, 7, 8} {
+		require.NoError(t, db.Create(&model.MeshRegion{ID: id, Code: "r" + string(rune('0'+id))}).Error)
+	}
 	return db
 }
 
@@ -81,6 +84,25 @@ func TestEnsureNetworkWithoutRootKeyCreatesNothing(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+func TestListenPorts(t *testing.T) {
+	meshsecrettest.Use(t)
+	db := openDB(t)
+	ctx := context.Background()
+	responder := 11022
+	require.NoError(t, db.Create(&model.MeshLegacyNetwork{Code: "old", Name: "Old", ListenPort: 11021}).Error)
+	require.NoError(t, db.Create(&model.MeshSettings{ID: 1, ResponderPort: &responder}).Error)
+	network, err := meshnative.EnsureNetwork(ctx, db, 1, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, 11020, network.ListenPort)
+	network, err = meshnative.EnsureNetwork(ctx, db, 7, time.Now())
+	require.NoError(t, err)
+	assert.Equal(t, 11023, network.ListenPort, "the legacy network's and the responder's port are skipped")
+	require.Error(t, db.Model(&network).Update("listen_port", 11020).Error, "two networks never share a port")
+
+	_, err = meshnative.EnsureNetwork(ctx, db, 99, time.Now())
+	assert.ErrorIs(t, err, meshnative.ErrNoRegion)
+}
+
 func TestAllocateNodeID(t *testing.T) {
 	meshsecrettest.Use(t)
 	db := openDB(t)
@@ -119,7 +141,6 @@ func TestAllocateNodeID(t *testing.T) {
 func TestResealAndRootKeyCheckCoverCAKeys(t *testing.T) {
 	meshsecrettest.Use(t)
 	db := openDB(t)
-	require.NoError(t, db.AutoMigrate(&model.MeshRegion{}, &model.MeshLegacyNetwork{}))
 	ctx := context.Background()
 	network, err := meshnative.EnsureNetwork(ctx, db, 1, time.Now())
 	require.NoError(t, err)

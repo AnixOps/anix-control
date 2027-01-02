@@ -21,7 +21,11 @@ type MeshNativeNetwork struct {
 	NextNodeID uint64 `gorm:"not null" json:"-"`
 	// GraphVersion is the latest published graph version, 0 before the first;
 	// it only grows.
-	GraphVersion   uint64    `gorm:"not null" json:"graph_version"`
+	GraphVersion uint64 `gorm:"not null" json:"graph_version"`
+	// ListenPort is the UDP and TCP port the members of the network listen on
+	// (an access member listens on none). It is unique over the networks: a
+	// boundary node is in all of them.
+	ListenPort     int       `gorm:"not null;uniqueIndex:idx_v5_mesh_native_network_port" json:"listen_port"`
 	StateChangedAt time.Time `gorm:"not null" json:"state_changed_at"`
 	CreatedAt      time.Time `gorm:"not null" json:"created_at"`
 	UpdatedAt      time.Time `gorm:"not null" json:"updated_at"`
@@ -35,6 +39,12 @@ const (
 	MeshNativeStatePreparing = "preparing"
 	MeshNativeStateActive    = "active"
 	MeshNativeStateDisabling = "disabling"
+)
+
+// The values of MeshNativeNode.Consent.
+const (
+	MeshNativeConsentGranted   = "granted"
+	MeshNativeConsentWithdrawn = "withdrawn"
 )
 
 // MeshNativeCAKey is a CA key of a network.
@@ -60,16 +70,23 @@ func (MeshNativeCAKey) TableName() string { return "v5_mesh_native_ca_key" }
 // not given out again. The identity fields are nil before the first
 // enrollment; no two nodes of a network hold the same key.
 type MeshNativeNode struct {
-	ID           uint      `gorm:"primaryKey" json:"id"`
-	NativeID     uint      `gorm:"not null;uniqueIndex:idx_v5_mesh_native_node_id,priority:1;uniqueIndex:idx_v5_mesh_native_node_member,priority:1;uniqueIndex:idx_v5_mesh_native_node_static,priority:1;uniqueIndex:idx_v5_mesh_native_node_sign,priority:1" json:"native_id"`
-	NodeID       uint32    `gorm:"not null;uniqueIndex:idx_v5_mesh_native_node_id,priority:2" json:"node_id"`
-	MemberRef    string    `gorm:"size:40;not null;uniqueIndex:idx_v5_mesh_native_node_member,priority:2" json:"member_ref"`
-	InstanceID   *string   `gorm:"size:64" json:"instance_id"`
-	StaticPublic *string   `gorm:"size:44;uniqueIndex:idx_v5_mesh_native_node_static,priority:2" json:"static_public"`
-	SignPublic   *string   `gorm:"size:44;uniqueIndex:idx_v5_mesh_native_node_sign,priority:2" json:"sign_public"`
-	Generation   uint32    `gorm:"not null" json:"generation"`
-	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
+	ID           uint    `gorm:"primaryKey" json:"id"`
+	NativeID     uint    `gorm:"not null;uniqueIndex:idx_v5_mesh_native_node_id,priority:1;uniqueIndex:idx_v5_mesh_native_node_member,priority:1;uniqueIndex:idx_v5_mesh_native_node_static,priority:1;uniqueIndex:idx_v5_mesh_native_node_sign,priority:1" json:"native_id"`
+	NodeID       uint32  `gorm:"not null;uniqueIndex:idx_v5_mesh_native_node_id,priority:2" json:"node_id"`
+	MemberRef    string  `gorm:"size:40;not null;uniqueIndex:idx_v5_mesh_native_node_member,priority:2" json:"member_ref"`
+	InstanceID   *string `gorm:"size:64" json:"instance_id"`
+	StaticPublic *string `gorm:"size:44;uniqueIndex:idx_v5_mesh_native_node_static,priority:2" json:"static_public"`
+	SignPublic   *string `gorm:"size:44;uniqueIndex:idx_v5_mesh_native_node_sign,priority:2" json:"sign_public"`
+	Generation   uint32  `gorm:"not null" json:"generation"`
+	// Consent is the choice of a device's user to take part in the network's
+	// native protocol (agent-contract.md section 7.9), one of the
+	// MeshNativeConsent values, and ConsentAt when it was made. Both are nil
+	// while the user has not chosen, and always for an Agent node, for which
+	// the administrator decides.
+	Consent   *string    `gorm:"size:16" json:"consent"`
+	ConsentAt *time.Time `json:"consent_at"`
+	CreatedAt time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt time.Time  `gorm:"not null" json:"updated_at"`
 }
 
 func (MeshNativeNode) TableName() string { return "v5_mesh_native_node" }

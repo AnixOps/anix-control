@@ -8,6 +8,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/database/migrations"
 	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
+	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,5 +34,14 @@ func TestMeshNativeStoreOnTheMigratedSchema(t *testing.T) {
 			require.NoError(t, err)
 			require.EqualValues(t, want+1, id)
 		}
+		require.Equal(t, 11020, network.ListenPort)
+		require.NoError(t, db.Model(&model.MeshNativeNode{}).Where("member_ref = ?", "device:1").
+			Updates(map[string]any{"consent": model.MeshNativeConsentGranted, "consent_at": now}).Error)
+		var nodes []model.MeshNativeNode
+		require.NoError(t, db.Order("node_id").Find(&nodes).Error)
+		require.Len(t, nodes, 2)
+		require.Nil(t, nodes[0].Consent)
+		require.Equal(t, model.MeshNativeConsentGranted, *nodes[1].Consent)
+		require.NotNil(t, nodes[1].ConsentAt)
 	})
 }
