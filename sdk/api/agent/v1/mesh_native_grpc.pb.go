@@ -48,7 +48,7 @@ const (
 // network_id is the 32 lower-case hex digits of the configuration section
 // "native". A network that is not one of a region of the node, is off, or a
 // node that waits for an administrator's approval answers NOT_FOUND with the
-// code not_found. A refusal carries its code in the anix-error-code trailer.
+// code not_found. A refusal carries its code in the x-anix-error-code trailer.
 type AgentMeshNativeClient interface {
 	// GetEnrollmentParameters returns fresh parameters for one enrollment or
 	// renewal request, with a nonce that one request may use within ten
@@ -189,7 +189,7 @@ type AgentMeshNative_WatchGraphHeadsClient = grpc.ServerStreamingClient[GraphHea
 // network_id is the 32 lower-case hex digits of the configuration section
 // "native". A network that is not one of a region of the node, is off, or a
 // node that waits for an administrator's approval answers NOT_FOUND with the
-// code not_found. A refusal carries its code in the anix-error-code trailer.
+// code not_found. A refusal carries its code in the x-anix-error-code trailer.
 type AgentMeshNativeServer interface {
 	// GetEnrollmentParameters returns fresh parameters for one enrollment or
 	// renewal request, with a nonce that one request may use within ten
