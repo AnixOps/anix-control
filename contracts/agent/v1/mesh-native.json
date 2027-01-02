@@ -1,0 +1,366 @@
+{
+  "notice": "Test data. The seeds are public and must never be used by a network.",
+  "config": {
+    "preparing_node": {
+      "state": "preparing",
+      "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+      "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+      "listen_port": 11020
+    },
+    "preparing_device": {
+      "state": "preparing",
+      "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+      "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+      "listen_port": 0
+    },
+    "active_node": {
+      "state": "active",
+      "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+      "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+      "listen_port": 11020
+    },
+    "active_device": {
+      "state": "active",
+      "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+      "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+      "listen_port": 0
+    },
+    "off": {
+      "state": "off"
+    }
+  },
+  "keys": {
+    "ca": {
+      "seed": "b0b9d043fcdbc5c7b8b4e45c69484708e85db5a57fdda9477c302cc3ff01cc84",
+      "public": "0f91a170daa279055004f8f2ee717af0214befb7a461422fd747d43cbf5d48f1"
+    },
+    "edge-1 sign": {
+      "seed": "22565715dfe15d0e2f3f8ea577103b72ef9a20abef495a7b0a241710e551db1d",
+      "public": "298e87d7a3ef00996c9488a220613d30618bf6ec1051db231c5a56d2da0505d0"
+    },
+    "phone-1 sign": {
+      "seed": "e2b1ced41be7d5dd12d24b7c13b4d00b02c01047bcbd1e915dce96b9a3789527",
+      "public": "d6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab94"
+    },
+    "phone-1 rotated sign": {
+      "seed": "898908c026521f13a5eab6545eaac57913a9028ed71c23d9288d603ca2b23e69",
+      "public": "ddd48f906e94c89af29fdc6b6b31162f7823980fe50c008b994d6a853197da16"
+    },
+    "edge-1 static": {
+      "seed": "60e706676a94d4bb799461bf88004a027d4ce1bd769b5ca4b573d4406871e8ef",
+      "public": "6c67f36a35a43337a8f3222c6274bf060ff01ca80c037714982ba7aaf8f4af1e"
+    },
+    "phone-1 static": {
+      "seed": "9c628128ef684885d0decbee6452db1eea4b909d7104fba323fd40ac132e42df",
+      "public": "5e409e2ab5f75043ccf99400543786edbb4ace32774e9abb179111e0db576a62"
+    },
+    "phone-1 rotated static": {
+      "seed": "96d7e98b8d55c286900807b2de491328a3347f6c951d8c23856a13862a4569f7",
+      "public": "538588e1846c6eff890486759de6ea0193fd70134b18fea824e1662e9d9c806c"
+    }
+  },
+  "enrollment": [
+    {
+      "name": "first",
+      "parameters": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+        "min_graph_version": 4,
+        "ref_time": 1800000018,
+        "credential_id": "5efaa7cd5915edc9c061ab3ce214b8a4",
+        "panel_nonce": "5efaa7cd5915edc9c061ab3ce214b8a4"
+      },
+      "static_key": "phone-1 static",
+      "sign_key": "phone-1 sign",
+      "current_generation": 0,
+      "requested_generation": 1,
+      "ts": 1800000020,
+      "request_hex": "0b8335b0359dc29cc2842ac14cd4d4181070686f6e652d312d696e7374616e63655e409e2ab5f75043ccf99400543786edbb4ace32774e9abb179111e0db576a62d6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab94010000005efaa7cd5915edc9c061ab3ce214b8a45efaa7cd5915edc9c061ab3ce214b8a414d2496b000000000e5d7a12bf5823234132490fb657979cfed5f14649e08b2de1754dad312e5b65fc3a40529a3dc8b251bd418363bbf2e61af6487cd4df6f40200714f2de4e8502"
+    },
+    {
+      "name": "renewal",
+      "parameters": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+        "min_graph_version": 5,
+        "ref_time": 1800345598,
+        "credential_id": "00000000000000000000000000000000",
+        "panel_nonce": "58de4aefb9c9d4003968b1f07950ab1c"
+      },
+      "static_key": "phone-1 static",
+      "sign_key": "phone-1 sign",
+      "current_generation": 1,
+      "requested_generation": 2,
+      "ts": 1800345600,
+      "request_hex": "0b8335b0359dc29cc2842ac14cd4d4181070686f6e652d312d696e7374616e63655e409e2ab5f75043ccf99400543786edbb4ace32774e9abb179111e0db576a62d6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab94020000000000000000000000000000000000000058de4aefb9c9d4003968b1f07950ab1c00184f6b00000000f5ccfb1517248a6cb09e4157d11792233d6422d1b9550de7cd00f5ff5c55f57317fc97d3f6a4e08909fd946bc1c54e5365d9f3f8227d68df0cf57b3af7e79707"
+    },
+    {
+      "name": "static key rotation",
+      "parameters": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+        "min_graph_version": 5,
+        "ref_time": 1800345598,
+        "credential_id": "00000000000000000000000000000000",
+        "panel_nonce": "91facfe4d2976d5d5ad902cfd027b0c5"
+      },
+      "static_key": "phone-1 rotated static",
+      "sign_key": "phone-1 sign",
+      "current_generation": 1,
+      "requested_generation": 2,
+      "ts": 1800345600,
+      "request_hex": "0b8335b0359dc29cc2842ac14cd4d4181070686f6e652d312d696e7374616e6365538588e1846c6eff890486759de6ea0193fd70134b18fea824e1662e9d9c806cd6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab94020000000000000000000000000000000000000091facfe4d2976d5d5ad902cfd027b0c500184f6b000000008481490bc196e8af599ae3f39465c2254eb319f9d16e11fa1708f452a6a15fde3576ac7abaa3fc5bd037cb1c2503269809eec142a79f4590f3a95a4cc79fd60d"
+    },
+    {
+      "name": "signing key rotation",
+      "parameters": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+        "min_graph_version": 5,
+        "ref_time": 1800345598,
+        "credential_id": "00000000000000000000000000000000",
+        "panel_nonce": "b6467e0f4f6df1f01a55998d9dd1d375"
+      },
+      "static_key": "phone-1 rotated static",
+      "sign_key": "phone-1 rotated sign",
+      "old_sign_key": "phone-1 sign",
+      "current_generation": 1,
+      "requested_generation": 2,
+      "ts": 1800345600,
+      "request_hex": "0b8335b0359dc29cc2842ac14cd4d4181070686f6e652d312d696e7374616e6365538588e1846c6eff890486759de6ea0193fd70134b18fea824e1662e9d9c806cddd48f906e94c89af29fdc6b6b31162f7823980fe50c008b994d6a853197da160200000000000000000000000000000000000000b6467e0f4f6df1f01a55998d9dd1d37500184f6b00000000ec989e3203ffe5a3b7e11be8a8512fc83a68d4654ef2ce3fa3c81bef8b9419b0b527c2e5df8ae362df8c0bdde6c49b816142adc5f9e3a4b6cf2aa387e8c83904fd425fd3959a6649f0bc9a0b6f18f8150fb602c7be39ba1a51accfad55e2462b8a31e61d48ef8046374f703cbede2016dfd7151799eff8e54a0487617799d503"
+    }
+  ],
+  "certificates": [
+    {
+      "node_id": 1,
+      "role": 14,
+      "caps": 17,
+      "certificate_hex": "0101a9000b8335b0359dc29cc2842ac14cd4d418010000000f656467652d312d696e7374616e63656c67f36a35a43337a8f3222c6274bf060ff01ca80c037714982ba7aaf8f4af1e298e87d7a3ef00996c9488a220613d30618bf6ec1051db231c5a56d2da0505d002636e0e000104200a96000100000000000000000000000000110000000a9600010000000000000000000000000000000000d2496b00000000800c536b00000000010000007e1bd73933bc69bcac52c927e25ae0d3407ec31995d91adaa8791c76b5cf1f8e591cbef74bd97b6577b271d4a8e92df4cbd3175c97cf0058be7ccc0c0ababb09",
+      "cert_hash": "8a33605b7fe1a6a57fdff397b210c7278d9206c02a007ad4a68a29dd3209e0a7",
+      "core_hash": "6a1c82fdb73918749e07649dcae6ed38280f23230d1d7f2762998ce95ea5fef1",
+      "auth_hash": "c15dde3a04835f87ac3643756b80f6d87c4ce8e80f4a86bf2963a6834681e861"
+    },
+    {
+      "node_id": 2,
+      "role": 1,
+      "caps": 1,
+      "certificate_hex": "0101aa000b8335b0359dc29cc2842ac14cd4d418020000001070686f6e652d312d696e7374616e63655e409e2ab5f75043ccf99400543786edbb4ace32774e9abb179111e0db576a62d6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab9402636e01000104200a96800700000000000000000000000000010000000a968007000000000000000000000000000000001ed2496b000000009e0c536b00000000010000001c6ce9061d8f77934f6e47ece62f1018c7a85fddede8e9c39954c183543cc6a30c99f006fc10db938a6b6b6bea512b605188ef4d2801dd8e016718da2da46f06",
+      "cert_hash": "3c18577f0eec10fc317235626760670e42d8052323240254ff011c795f7b9742",
+      "core_hash": "c78c86a174aa00dde5fa7fdd94bcba90b5b040ee5b4fffe5b8668cc887a70d9d",
+      "auth_hash": "4332183b9467491ff1e4c95f90d31f0394f46e756c1ddbc0ea1079662d432c50"
+    }
+  ],
+  "graph": {
+    "version": 5,
+    "issued_at": 1800000060,
+    "valid_until": 1800086460,
+    "head_hex": "0500000000000000f97b37ade53e9ea60d0dd563f7e859385cfb4b2c1a7eaeeacc609b9b20a33ca3",
+    "manifest_hash": "f97b37ade53e9ea60d0dd563f7e859385cfb4b2c1a7eaeeacc609b9b20a33ca3",
+    "manifest_hex": "4d4e4731010000000b8335b0359dc29cc2842ac14cd4d41805000000000000003cd2496b00000000bc234b6b000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000050001000001000000be01000059315adcd72be446348c3b17d86ba6d3e3c19d91d4f38d4864c1a8933a1bf4a2badda32b6c141bb02e96800351221d66c29780242a60da42138064d94cc4666202000000000000990000009998a6be063daf206b9935eea0f484774308d2256acc966551ad6eec6a5b2066e9d7cd6a7db1708809fca78d3376716422ec4936e2350f74fa3c8a60c3526add030000000000000c00000001f4c16c07e95d5aca81221733aa34161c84500d1fd6d9fdbaa96e5d59cddc25040000000000001000000087a49c8d35a9a3be7ca1145712aa82c682990922ab6b1bfe6c6c36aa0a98b795060000000000002e00000033b40eab5305468c7c9e67c2105aeea08e3e7d2915c8c9f6f3a0836bfbfc45070100019ccb551571b09d1165a22e4f630b551a1403ff33afdf544353eee5e793952a8b8b6d9cfdb09f5a686e72090ebcb1758b82ab79364793bc069a6b006476ad8c00",
+    "pages": [
+      {
+        "kind": 1,
+        "hash": "59315adcd72be446348c3b17d86ba6d3e3c19d91d4f38d4864c1a8933a1bf4a2",
+        "page_hex": "01000002000100000000010e110000006c67f36a35a43337a8f3222c6274bf060ff01ca80c037714982ba7aaf8f4af1e298e87d7a3ef00996c9488a220613d30618bf6ec1051db231c5a56d2da0505d08a33605b7fe1a6a57fdff397b210c7278d9206c02a007ad4a68a29dd3209e0a76a1c82fdb73918749e07649dcae6ed38280f23230d1d7f2762998ce95ea5fef1c15dde3a04835f87ac3643756b80f6d87c4ce8e80f4a86bf2963a6834681e8610a9600010000000000000000000000000000000006656467652d31020104c000020a0000000000000000000000000c2b0204c000020a0000000000000000000000000c2b0002000000000101010000005e409e2ab5f75043ccf99400543786edbb4ace32774e9abb179111e0db576a62d6d03f0f574b05a414669b5970a6abf4a34f9d549af62fc058358c1d38bcab943c18577f0eec10fc317235626760670e42d8052323240254ff011c795f7b9742c78c86a174aa00dde5fa7fdd94bcba90b5b040ee5b4fffe5b8668cc887a70d9d4332183b9467491ff1e4c95f90d31f0394f46e756c1ddbc0ea1079662d432c500a968007000000000000000000000000000000000770686f6e652d310000"
+      },
+      {
+        "kind": 2,
+        "hash": "9998a6be063daf206b9935eea0f484774308d2256acc966551ad6eec6a5b2066",
+        "page_hex": "020000010002636e0b8335b0359dc29cc2842ac14cd4d418438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b0104100a96000000000000000000000000000001010000006c67f36a35a43337a8f3222c6274bf060ff01ca80c037714982ba7aaf8f4af1e020104c000020a0000000000000000000000000c2b0204c000020a0000000000000000000000000c2b"
+      },
+      {
+        "kind": 3,
+        "hash": "01f4c16c07e95d5aca81221733aa34161c84500d1fd6d9fdbaa96e5d59cddc25",
+        "page_hex": "03000001000100000002636e"
+      },
+      {
+        "kind": 4,
+        "hash": "87a49c8d35a9a3be7ca1145712aa82c682990922ab6b1bfe6c6c36aa0a98b795",
+        "page_hex": "04000001000001000000000000000000"
+      },
+      {
+        "kind": 6,
+        "hash": "33b40eab5305468c7c9e67c2105aeea08e3e7d2915c8c9f6f3a0836bfbfc4507",
+        "page_hex": "0600000100010f91a170daa279055004f8f2ee717af0214befb7a461422fd747d43cbf5d48f180052b6d00000000"
+      }
+    ]
+  },
+  "status": {
+    "waiting for a certificate": {
+      "state": "preparing",
+      "failure": {
+        "code": "certificate_pending",
+        "detail": ""
+      },
+      "certificate": null,
+      "graph": null,
+      "peers": []
+    },
+    "ready": {
+      "state": "preparing",
+      "failure": null,
+      "certificate": {
+        "generation": 1,
+        "not_after": 1800604830
+      },
+      "graph": {
+        "version": 5,
+        "valid_until": 1800086460,
+        "expired": false
+      },
+      "peers": []
+    },
+    "active": {
+      "state": "active",
+      "failure": null,
+      "certificate": {
+        "generation": 1,
+        "not_after": 1800604830
+      },
+      "graph": {
+        "version": 5,
+        "valid_until": 1800086460,
+        "expired": false
+      },
+      "peers": [
+        {
+          "address": "10.150.0.1",
+          "session": true,
+          "path": "udp"
+        }
+      ]
+    },
+    "active without a path": {
+      "state": "active",
+      "failure": {
+        "code": "native_path_unavailable",
+        "detail": "10.150.0.1"
+      },
+      "certificate": {
+        "generation": 1,
+        "not_after": 1800604830
+      },
+      "graph": {
+        "version": 5,
+        "valid_until": 1800086460,
+        "expired": false
+      },
+      "peers": [
+        {
+          "address": "10.150.0.1",
+          "session": false,
+          "path": null
+        }
+      ]
+    },
+    "certificate expired": {
+      "state": "failed",
+      "failure": {
+        "code": "certificate_expired",
+        "detail": ""
+      },
+      "certificate": {
+        "generation": 1,
+        "not_after": 1800604830
+      },
+      "graph": {
+        "version": 5,
+        "valid_until": 1800086460,
+        "expired": false
+      },
+      "peers": []
+    },
+    "left by the user": {
+      "state": "left",
+      "failure": null,
+      "certificate": {
+        "generation": 1,
+        "not_after": 1800604830
+      },
+      "graph": {
+        "version": 5,
+        "valid_until": 1800086460,
+        "expired": false
+      },
+      "peers": []
+    },
+    "off": {
+      "state": "off",
+      "failure": null,
+      "certificate": null,
+      "graph": null,
+      "peers": []
+    }
+  },
+  "kernel": {
+    "request": {
+      "input": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "parameters": {
+          "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+          "ca_key_hash": "438311d0c2b9d02f1b61be29fde429334397b3b78cedc15d4028c77e5b40366b",
+          "min_graph_version": 4,
+          "ref_time": 1800000018,
+          "credential_id": "5efaa7cd5915edc9c061ab3ce214b8a4",
+          "panel_nonce": "5efaa7cd5915edc9c061ab3ce214b8a4"
+        }
+      },
+      "output": {
+        "request": "C4M1sDWdwpzChCrBTNTUGBBwaG9uZS0xLWluc3RhbmNlXkCeKrX3UEPM+ZQAVDeG7btKzjJ3Tpq7F5ER4NtXamLW0D8PV0sFpBRmm1lwpqv0o0+dVJr2L8BYNYwdOLyrlAEAAABe+qfNWRXtycBhqzziFLikXvqnzVkV7cnAYas84hS4pBTSSWsAAAAADl16Er9YIyNBMkkPtleXnP7V8UZJ4Ist4XVNrTEuW2X8OkBSmj3IslG9QYNju/LmGvZIfNTfb0AgBxTy3k6FAg=="
+      }
+    },
+    "certificate": {
+      "input": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "certificate": "AQGqAAuDNbA1ncKcwoQqwUzU1BgCAAAAEHBob25lLTEtaW5zdGFuY2VeQJ4qtfdQQ8z5lABUN4btu0rOMndOmrsXkRHg21dqYtbQPw9XSwWkFGabWXCmq/SjT51UmvYvwFg1jB04vKuUAmNuAQABBCAKloAHAAAAAAAAAAAAAAAAAAEAAAAKloAHAAAAAAAAAAAAAAAAAAAAAB7SSWsAAAAAngxTawAAAAABAAAAHGzpBh2Pd5NPbkfs5i8QGMeoX93t6OnDmVTBg1Q8xqMMmfAG/BDbk4pra2vqUStgUYjvTSgB3Y4BZxjaLaRvBg=="
+      },
+      "output": {
+        "generation": 1,
+        "in_use": false
+      }
+    },
+    "graph_manifest": {
+      "input": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "manifest": "TU5HMQEAAAALgzWwNZ3CnMKEKsFM1NQYBQAAAAAAAAA80klrAAAAALwjS2sAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFAAEAAAEAAAC+AQAAWTFa3Ncr5EY0jDsX2Gum0+PBnZHU841IZMGokzob9KK63aMrbBQbsC6WgANRIh1mwpeAJCpg2kITgGTZTMRmYgIAAAAAAACZAAAAmZimvgY9ryBrmTXuoPSEd0MI0iVqzJZlUa1u7GpbIGbp181qfbFwiAn8p40zdnFkIuxJNuI1D3T6PIpgw1Jq3QMAAAAAAAAMAAAAAfTBbAfpXVrKgSIXM6o0FhyEUA0f1tn9uqluXVnN3CUEAAAAAAAAEAAAAIeknI01qaO+fKEUVxKqgsaCmQkiq2sb/mxsNqoKmLeVBgAAAAAAAC4AAAAztA6rUwVGjHyeZ8IQWu6gjj59KRXIyfbzoINr+/xFBwEAAZzLVRVxsJ0RZaIuT2MLVRoUA/8zr99UQ1Pu5eeTlSqLi22c/bCfWmhucgkOvLF1i4KreTZHk7wGmmsAZHatjAA="
+      },
+      "output": {
+        "adopted": {
+          "version": 0,
+          "manifest_hash": null
+        },
+        "pending": {
+          "version": 5,
+          "manifest_hash": "f97b37ade53e9ea60d0dd563f7e859385cfb4b2c1a7eaeeacc609b9b20a33ca3"
+        },
+        "wanted": [
+          "59315adcd72be446348c3b17d86ba6d3e3c19d91d4f38d4864c1a8933a1bf4a2",
+          "9998a6be063daf206b9935eea0f484774308d2256acc966551ad6eec6a5b2066",
+          "01f4c16c07e95d5aca81221733aa34161c84500d1fd6d9fdbaa96e5d59cddc25",
+          "87a49c8d35a9a3be7ca1145712aa82c682990922ab6b1bfe6c6c36aa0a98b795",
+          "33b40eab5305468c7c9e67c2105aeea08e3e7d2915c8c9f6f3a0836bfbfc4507"
+        ]
+      }
+    },
+    "graph_pages": {
+      "input": {
+        "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+        "pages": [
+          "AQAAAgABAAAAAAEOEQAAAGxn82o1pDM3qPMiLGJ0vwYP8ByoDAN3FJgrp6r49K8eKY6H16PvAJlslIiiIGE9MGGL9uwQUdsjHFpW0toFBdCKM2Bbf+GmpX/f85eyEMcnjZIGwCoAetSmiindMgngp2ocgv23ORh0ngdkncrm7TgoDyMjDR1/J2KZjOlepf7xwV3eOgSDX4esNkN1a4D22HxM6OgPSoa/KWOmg0aB6GEKlgABAAAAAAAAAAAAAAAAAAAAAAZlZGdlLTECAQTAAAIKAAAAAAAAAAAAAAAADCsCBMAAAgoAAAAAAAAAAAAAAAAMKwACAAAAAAEBAQAAAF5Aniq191BDzPmUAFQ3hu27Ss4yd06auxeREeDbV2pi1tA/D1dLBaQUZptZcKar9KNPnVSa9i/AWDWMHTi8q5Q8GFd/DuwQ/DFyNWJnYGcOQtgFIyMkAlT/ARx5X3uXQseMhqF0qgDd5fp/3ZS8upC1sEDuW0//5bhmjMiHpw2dQzIYO5RnSR/x5MlfkNMfA5T0bnVsHdvA6hB5Zi1DLFAKloAHAAAAAAAAAAAAAAAAAAAAAAdwaG9uZS0xAAA=",
+          "AgAAAQACY24LgzWwNZ3CnMKEKsFM1NQYQ4MR0MK50C8bYb4p/eQpM0OXs7eM7cFdQCjHfltANmsBBBAKlgAAAAAAAAAAAAAAAAAAAQEAAABsZ/NqNaQzN6jzIixidL8GD/AcqAwDdxSYK6eq+PSvHgIBBMAAAgoAAAAAAAAAAAAAAAAMKwIEwAACCgAAAAAAAAAAAAAAAAwr",
+          "AwAAAQABAAAAAmNu",
+          "BAAAAQAAAQAAAAAAAAAAAA==",
+          "BgAAAQABD5GhcNqieQVQBPjy7nF68CFL77ekYUIv10fUPL9dSPGABSttAAAAAA=="
+        ]
+      },
+      "output": {
+        "adopted": {
+          "version": 5,
+          "manifest_hash": "f97b37ade53e9ea60d0dd563f7e859385cfb4b2c1a7eaeeacc609b9b20a33ca3"
+        },
+        "pending": null,
+        "wanted": []
+      }
+    }
+  }
+}

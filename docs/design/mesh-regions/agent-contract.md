@@ -254,6 +254,198 @@
 
 Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置。接管设置（`takeover`）的面板入口、转发节点加入组网在后续阶段另行约定。
 
+## 7. 原生协议 `native`（约定已定稿，尚未实现）
+
+本节约定受管网络按网络开启原生协议时，Control、Agent、内核与客户端之间的接口。协议规则见 networkcore `docs/protocols/mesh-native.md`（下称「协议规范」）§2.9、§11、§13.9，本节不重复。四方测试引用同一份样例 [`mesh-native.json`](../../../contracts/agent/v1/mesh-native.json)，其中的字节由独立实现生成，密钥只供测试。
+
+本节按「整网切换」编写：网络的全部成员就绪后由管理员一起切换。**该选择待用户确认**，改为逐台切换时的差异见 7.10。
+
+### 7.1 范围与能力
+
+- 只用于 `kind: managed` 的地区网络。旧网络（`kind: legacy`）与用户自填的网络没有 `native`。
+- 功能门控为 `mesh-native`（`internal/features`，开发阶段）。关闭时 7.4 的接口回 404 `feature_disabled`，配置中不出现 `native`。
+
+| 名称 | 谁列出 | 位置 |
+|---|---|---|
+| `mesh_native_protocol_v1` | 编入并允许原生协议的内核 | 内核 `GET /v1/status` 的 `features`；嵌入式引擎的 `capabilities.mesh_features`；Agent 在 `mesh.status` 的 `kernel_features` 转报；设备在 `features` 上报 |
+| `mesh_native` | 能转交 `native` 节、证书与网络图的 Agent | `mesh.status` 的 `features`（Agent 自有功能） |
+| `mesh-native.v1` | 提供 `AgentMeshNative` 服务的 Control | `HelloAck.server_capabilities` |
+
+- `mesh_native_keys` 是兼容协议的准入清单，与上述能力无关。
+- Agent 节点须同时列出前两项，设备须列出第一项，Control 才下发 `native`。Agent 只把它交给列出能力的内核。旧 Agent 与旧内核得到的配置逐字节不变。
+
+### 7.2 状态机
+
+状态由 Control 按地区网络保存，客户端与 Agent 不得自行推断。
+
+| 网络状态 | 下发的 `native.state` | 流量 |
+|---|---|---|
+| `off`，从未开启过 | 不带 `native` | 兼容协议 |
+| `preparing` | `preparing` | 兼容协议；同时入网并取图 |
+| `active` | `active` | 原生协议，不回落 |
+| `disabling` | `off` | 各成员陆续恢复兼容协议 |
+| `off`，开启过 | `off` | 兼容协议 |
+
+| 转换 | 触发 | 条件 |
+|---|---|---|
+| `off → preparing` | 管理员开启 | 首次开启时生成 `network_id` 与 CA 密钥，之后沿用 |
+| `preparing → active` | 管理员切换 | 同一事务内重做预检并通过（7.3） |
+| `preparing → off` | 管理员取消 | 无 |
+| `active → disabling` | 管理员关闭 | 无 |
+| `disabling → off` | 自动 | 每个成员都已上报 `off`，或超过 24 小时未上报 |
+
+其他转换一律拒绝（409 `mesh_conflict`）。
+
+- 开启过的网络**始终**对列出能力的成员下发显式 `{"state": "off"}`，不省略，使离线期间错过关闭的成员上线后能恢复。
+- `active` 期间成员不再列出能力时，Control 不得下发不带 `native` 的配置：Agent 节点按「配置暂缓」处理，设备读取配置回 503 `mesh_config_held`，并告警。
+- `active` 期间配置照常带 `secret` 与 `native_keys`，成员照常上报 `static_key`。内核只保存，不启动兼容平面；关闭时直接使用。
+- 从备份还原后，若成员上报 `active` 而网络为 `off`，下发显式 `off`（库中没有该网络的原生记录时同样下发，不省略）；若网络为 `preparing`，成员保持 `active`，Control 告警，由管理员切换或取消。
+
+### 7.3 预检
+
+`GET /api/v4/kernel/mesh/regions/{id}/native` 返回 `{"data": {"state", "state_changed_at", "members": [{"ref", "name", "ready", "native"}], "blockers": [{"code", "ref", "detail"}]}}`；`native` 为该成员最近一次上报的 7.8 对象或 `null`。操作为 `POST …/native/{prepare|activate|cancel|disable}`，成功回 200 与同一对象；预检不过回 409 `mesh_native_blocked`，并带 `blockers`。写操作记入操作日志。
+
+| `blockers[].code` | 含义 | 挡住 |
+|---|---|---|
+| `member_unsupported` | 内核或 Agent 未列出能力 | 切换 |
+| `member_not_ready` | 尚无证书、图未加载或上报了失败，`detail` 为失败码 | 切换 |
+| `member_offline` | 超过 24 小时未上报 | 切换 |
+| `member_declined` | 设备用户未同意或已撤回 | 切换 |
+| `feature_unsupported` | 网络用到原生平面尚未支持的功能，`detail` 为功能名 | 开启与切换 |
+| `port_conflict` | 端口与旧网络、应答端口或同节点其他网络冲突 | 开启与切换 |
+
+- 成员包括在本地区加入的其他地区边界节点。已暂停的成员不计入。
+- `feature_unsupported` 的 `detail` 首批取值：`cross_region`、`agentless_full_node`、`host_groups`、`external_bridge`、`legacy_bridge`、`paths`、`offline_root`。某项功能在原生平面实现后才从名单中去掉。
+- 管理员的处理方式只有等待、暂停或移除该成员，没有「忽略并继续」。
+
+### 7.4 配置节 `native`
+
+与 `secret`、`address` 同级：
+
+```json
+{ "id": "cn", "kind": "managed", "native": {
+  "state": "preparing",
+  "network_id": "0b8335b0359dc29cc2842ac14cd4d418",
+  "ca_key_hash": "<64 位小写十六进制>",
+  "listen_port": 11020 } }
+```
+
+| 字段 | 取值 |
+|---|---|
+| `state` | `preparing`、`active` 或 `off`。`off` 时没有其他字段 |
+| `network_id` | 协议的 16 字节网络 ID，32 位小写十六进制 |
+| `ca_key_hash` | 当前签发密钥的公钥哈希（协议规范 §11.4 第 8 点） |
+| `listen_port` | UDP 与 TCP 同号。默认 11020；同一节点的多个网络各不相同，由 Control 从 11020 起取空闲端口，管理员可改。`role` 为 `access` 时固定为 0，由系统选择 |
+
+随机数、图版本、时间等会变化的内容**不放进配置**，所以续签与刷新网络图不改变配置修订号。证书角色取面板登记的角色：接入端（手机与个人电脑）`0x01`，完整节点 `0x02`，边界节点 `0x0E`。
+
+### 7.5 入网、续签与网络图接口
+
+内容均为协议规范规定的原始字节，Agent 与客户端只转交，不解析、不改写，签名由内核验证。`{network}` 为 `network_id`。
+
+| 操作 | 设备（`/api/v5/mesh/device/native/{network}` 下） | Agent（`AgentMeshNative`） |
+|---|---|---|
+| 取入网参数 | `POST …/parameters` → 200 JSON | `GetEnrollmentParameters` |
+| 提交入网或续签请求 | `POST …/certificate` → 202，无应答体 | `RequestCertificate` |
+| 取当前证书 | `GET …/certificate` → 200 字节；尚不可交付时 204 | `GetCertificate` |
+| 撤回同意 | `DELETE …/certificate` → 204 | 无（节点由管理员决定） |
+| 取头 | `GET …/head` → 200，40 字节 | `GetGraphHead` |
+| 取清单 | `GET …/manifest` → 200 字节 | `GetGraphManifest` |
+| 按哈希取页 | `GET …/pages/{hash}` → 200 字节 | `GetGraphPages`（流式，每次至多 512 个哈希） |
+| 新图提示 | 配置应答头，见下 | `WatchGraphHeads`（服务端流） |
+
+- **设备**：沿用第 4 节的鉴权、限流与功能门控。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`，设备发现版本变大时取图。
+- **Agent**：新文件 `sdk/api/agent/v1/mesh_native.proto`，与 `AgentControlService` 同一监听端口与 mTLS 身份，不改 `agent.proto` 的描述符。每次请求带 `network_id`。`WatchGraphHeads` 在订阅时与每次发布后推送头。
+- **入网参数**：`{"data": {"network_id", "ca_key_hash", "min_graph_version", "ref_time", "credential_id", "panel_nonce"}}`，字节字段为小写十六进制。**每次请求之前现取**，随机数 10 分钟有效、只用一次。首次入网时 `credential_id` 等于 `panel_nonce`，续签时全 0；节点原样使用。
+- **头**：`version`（u64 小端）后接 `manifest_hash`（32 字节）。没有提示时每 10 分钟（±20%）取一次。
+- **页**：取自任一仍保存的版本；Control 至少保存最近两版清单所列的页。回 404 时重新取头。
+- **交付顺序**：Control 先发布列有新 `cert_hash` 的图，再交付证书；此前 `GET …/certificate` 首次入网回 204，续签回旧证书。提交后每 10 秒取一次，2 分钟后改为每分钟一次。
+- **可见范围**：只向该网络未被移除的成员提供。网络不存在、未开启或请求方不是成员时一律回 404 `not_found`，不加区分。`disabling` 期间头、清单与页照常提供，参数与证书请求回 409 `mesh_native_disabling`。暂停的成员可以取图，不能取参数或提交请求。
+
+### 7.6 代数号与应答丢失
+
+- 签发的代数号为该节点已签发最大值加 1，不照抄请求值。
+- 应答丢失、收到 `generation_conflict` 或重启后仍有未完成的请求时，**先取证书，再决定是否重新请求**：取回证书的两把公钥等于本机保存的某一组、代数号更大，即采用；否则重新取参数并请求。
+- 内核在发出请求之前先保存本次使用的密钥，轮换时与旧密钥并存。
+- 重新接入设备（第 4 节），或管理员「重置原生身份」（`POST /api/v4/kernel/mesh/regions/{id}/native/members/{ref}/reset`）后，该成员按首次入网处理：使用新密钥，代数号继续递增，旧代数号在同一版图中吊销。
+
+| HTTP | gRPC | `code` | 处理 |
+|---|---|---|---|
+| 400 | `INVALID_ARGUMENT` | `invalid_request` | 编码、签名、公钥或 `ts` 不合规，不重试同一字节 |
+| 404 | `NOT_FOUND` | `not_found` | 等下一次配置 |
+| 409 | `FAILED_PRECONDITION` | `nonce_invalid` | 随机数未知、已用或过期：重新取参数，立即重试一次 |
+| 409 | `FAILED_PRECONDITION` | `generation_conflict` | 先取证书 |
+| 409 | `FAILED_PRECONDITION` | `key_conflict` | 公钥已属于其他成员、已吊销或在轮换保留期内：换新密钥 |
+| 409 | `FAILED_PRECONDITION` | `member_suspended` | 停止请求，等下一次配置 |
+| 409 | `FAILED_PRECONDITION` | `mesh_native_disabling` | 停止请求 |
+| 429 | `RESOURCE_EXHAUSTED` | `rate_limited` | 按 `Retry-After`；每成员每网络每分钟至多 6 份参数 |
+| 503 | `UNAVAILABLE` | `mesh_config_held` | CA 密钥无法解封，稍后重试；不得答 404 或 204 |
+
+gRPC 的 `code` 放在 `MetadataErrorCode` 尾部元数据中，与 `AgentArtifacts` 相同。其他失败每 10 分钟（±20%）重试。
+
+### 7.7 内核接口
+
+| 用途 | anixcore（本机管理 API） | 嵌入式引擎（控制命令） | 输入 → 输出 |
+|---|---|---|---|
+| 开关 | `PUT /v1/mesh` 的网络项 `native` | `mesh_apply_managed_generation` 的网络项 `native` | 7.4 |
+| 取请求 | `POST /v1/mesh/native/request` | `mesh_native_request` | `{network_id, parameters}` → `{request}` |
+| 交付证书 | `PUT /v1/mesh/native/certificate` | `mesh_native_certificate` | `{network_id, certificate}` → `{generation, in_use}` |
+| 查询所缺内容 | `GET /v1/mesh/native/graph?network_id=` | `mesh_native_graph_wanted` | `{network_id}` → `{adopted, pending, wanted}` |
+| 交付清单或页 | `PUT /v1/mesh/native/graph` | `mesh_native_graph_apply` | `{network_id, manifest}` 或 `{network_id, pages}` → 同上 |
+| 状态 | `GET /v1/mesh` 的 `native` | `mesh_status` 的 `native` | 7.8 |
+
+- 证书、请求、清单与页在 JSON 中为标准 base64（带填充）。未知字段拒绝。嵌入式命令的请求不超过 1 MiB，页可分批交付，每批至多 64 页。
+- `adopted` 为已采纳的 `{version, manifest_hash}`，没有时版本为 0、哈希为 `null`；`pending` 为已收清单、尚缺页的版本或 `null`；`wanted` 为所缺页的哈希。全部所需页通过校验后内核一次切换，失败时保留旧图并在 `native.failure` 给出 `graph_rejected`。
+- 内核重启后从状态目录恢复。Agent 与客户端启动时先查询所缺内容，不假定内核状态。
+- 私钥不出现在请求、应答、状态与日志中，也不经过 Agent 与 Control。anixcore 自己生成并保存；嵌入式引擎由宿主在 `native` 中另给 `static_private_key` 与 `sign_private_key`（标准 base64，32 字节；轮换期另给 `previous_*` 同名两项），Control 绝不下发这四项，配置应答中出现时客户端须整份拒绝。
+- 已接受的最大图版本、固定的 `ca_key_hash`、吊销项与握手时间戳存放在内核状态目录，不得随系统备份还原到其他设备。
+
+### 7.8 状态 `native`
+
+放在 `mesh.status` 的 `networks[]` 项与内核状态的网络项中；没有 `native` 配置时省略。
+
+```json
+{ "state": "active",
+  "failure": null,
+  "certificate": { "generation": 1, "not_after": 1800604830 },
+  "graph": { "version": 5, "valid_until": 1800086460, "expired": false },
+  "peers": [{ "address": "10.150.0.1", "session": true, "path": "udp" }] }
+```
+
+- `state` 为内核的实际状态：`off`（原生平面已卸载且兼容平面已恢复）、`preparing`、`active`、`failed`（应为 `active` 而原生平面无法运行）、`left`（用户在 `active` 时关闭了本设备的开关）。
+- `certificate`、`graph` 没有时为 `null`；时间为 Unix 秒。`path` 为 `udp`、`tcp`、`relay` 或 `null`。`peers` 至多 1024 项。
+- Control 判定就绪：`state` 为 `preparing`、`failure` 为 `null`、证书未过期且为最新代数号、`graph.expired` 为 `false`，`graph.version` 不低于最近一次增减成员或更换成员密钥的版本。
+- 不得包含私钥、令牌、随机数与外网候选地址。读取方对未知 `code` 按「其他」处理，`detail` 只用于显示，不解析。
+
+| `failure.code` | 含义 |
+|---|---|
+| `certificate_pending` | 尚未取得证书，或图中还没有它 |
+| `certificate_expired` | 证书过期且未续签 |
+| `certificate_refused` | Control 拒绝签发，`detail` 为 7.6 的 `code` |
+| `identity_lost` | 本机没有密钥而 Control 有该成员的证书，须重置或重新接入 |
+| `ca_mismatch` | `ca_key_hash` 与已固定的值不符 |
+| `graph_missing` | 没有可用的网络图 |
+| `graph_expired` | 图已过期；不断网 |
+| `graph_rejected` | 图未通过校验，保留旧图 |
+| `version_gap` | 图版本跨度超限，须重新接入 |
+| `clock_unreliable` | 本机时钟偏差使证书或图不能通过时间检查 |
+| `native_path_unavailable` | 至少一个对端不可达，`detail` 为其虚拟地址 |
+| `downgrade_refused` | 拒绝了本网络成员的兼容协议连接 |
+| `native_port_in_use` | `listen_port` 被占用，`detail` 为传输与端口 |
+
+`graph_expired`、`native_path_unavailable` 与 `downgrade_refused` 不使 `state` 变为 `failed`。
+
+### 7.9 客户端开关
+
+- 只在受管网络的 `native.state` 为 `preparing` 或 `active`，且本机内核列出能力时显示。
+- `preparing` 时打开即同意参加，设备开始取参数并提交请求；关闭则调用 `DELETE …/certificate`，Control 从图中删去该设备并吊销其证书，网络保持 `preparing`。未打开时不发任何 7.5 的请求。
+- `active` 时加入网络的新设备视为同意。此时关闭开关使本设备退出该网络并上报 `left`，不调用 `DELETE`（回 409 `mesh_conflict`），也不恢复兼容协议。界面须先说明，重新打开即恢复。
+- 收到 `off` 后开关隐藏，兼容协议恢复；用户的选择保留到下次开启。
+
+### 7.10 若改为逐台切换
+
+只有以下各项不同，其余不变：没有网络级的 `active` 确认与 7.3 的成员类阻断项，成员就绪后各自启用；完整节点同时保留兼容平面，证书不置「仅原生」；手机与个人电脑启用后只能经中转节点访问未启用的成员，所以须先完成协议规范 D19、D20 与平面间中转；`left` 与 7.9 第 3 条改为按设备切换。
+
 ## 配置暂缓
 
 规范 §15.11.3：节点应得的任一组网项（地区网络或旧网络）的密钥无法解封或无法生成时，面板暂缓该节点的整份组网配置，不丢弃单项。原因：Agent 把配置中消失的旧网络项记为已退役且不再恢复；空的 `networks` 会让 Agent 退役全部已下发的旧网络名，没有 `mesh` 成员的快照会让 Agent 停止所有网络。所以暂缓的唯一安全形式是不发新快照：
