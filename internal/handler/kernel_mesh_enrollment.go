@@ -252,6 +252,7 @@ func (h *MeshHandler) MeshDeviceConfig(c *gin.Context) {
 			}
 		}
 	}
+	announceNativeGraph(c, h.db(), device.ID)
 	kernelData(c, http.StatusOK, config)
 }
 

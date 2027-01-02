@@ -465,3 +465,11 @@ func TestRestoreSignsEveryMemberAgain(t *testing.T) {
 	assert.Equal(t, uint32(1025), f.certificate(deviceMember).Generation)
 	assert.Len(t, f.revocations(), 1)
 }
+
+// A node that waits for approval gets neither parameters nor a certificate.
+func TestNodePendingApprovalIsRefused(t *testing.T) {
+	f := newFixture(t)
+	require.NoError(t, f.db.Model(&model.Node{ID: 1}).Update("approval", model.NodeApprovalPending).Error)
+	_, err := meshnative.IssueParameters(context.Background(), f.db, f.network.ID, nodeMember, f.now)
+	assert.ErrorIs(t, err, meshnative.ErrNotMember)
+}

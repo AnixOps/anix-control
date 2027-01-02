@@ -103,6 +103,24 @@ func (p profile) certificate(c *wire.Certificate) {
 // memberProfiles answers, by member reference, the members of the region's
 // network: its nodes, and its enrolled devices that did not withdraw.
 func memberProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]profile, error) {
+	profiles, err := regionProfiles(tx, network)
+	if err != nil {
+		return nil, err
+	}
+	var withdrawn []string
+	if err := tx.Model(&model.MeshNativeNode{}).Where("native_id = ? AND consent = ?", network.ID, model.MeshNativeConsentWithdrawn).
+		Pluck("member_ref", &withdrawn).Error; err != nil {
+		return nil, err
+	}
+	for _, ref := range withdrawn {
+		delete(profiles, ref)
+	}
+	return profiles, nil
+}
+
+// regionProfiles answers the members of the region's network, the devices that
+// withdrew included: the check before the network is switched on names them.
+func regionProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]profile, error) {
 	profiles := map[string]profile{}
 	var members []model.MeshMember
 	if err := tx.Where("region_id = ?", network.RegionID).Find(&members).Error; err != nil {
@@ -148,14 +166,6 @@ func memberProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]pr
 			p.role, p.advertise = wire.RoleFull, advertisable(list)
 		}
 		profiles[memberDevicePrefix+strconv.FormatUint(uint64(device.ID), 10)] = p
-	}
-	var withdrawn []string
-	if err := tx.Model(&model.MeshNativeNode{}).Where("native_id = ? AND consent = ?", network.ID, model.MeshNativeConsentWithdrawn).
-		Pluck("member_ref", &withdrawn).Error; err != nil {
-		return nil, err
-	}
-	for _, ref := range withdrawn {
-		delete(profiles, ref)
 	}
 	return profiles, nil
 }
@@ -208,6 +218,26 @@ func nodeHosts(tx *gorm.DB, members []model.MeshMember) (map[string]string, erro
 	return hosts, nil
 }
 
+// pendingApproval reports an Agent node that joined a group requiring approval
+// and has none yet (nodegroup.PendingApproval, which imports this package).
+func pendingApproval(tx *gorm.DB, memberRef string) (bool, error) {
+	ref, ok := strings.CutPrefix(memberRef, memberNodePrefix)
+	if !ok {
+		return false, nil
+	}
+	node, err := agentcontrol.ParseAgentNode(ref)
+	if err != nil {
+		return false, nil
+	}
+	var table any = &model.Node{}
+	if node.Kind == agentcontrol.NodeKindForward {
+		table = &model.ForwardNode{}
+	}
+	var count int64
+	err = tx.Model(table).Where("id = ? AND approval = ?", node.ID, model.NodeApprovalPending).Count(&count).Error
+	return count > 0, err
+}
+
 // lockNetwork reads the network with its row written first, which makes
 // issuing and publishing of one network serial over every replica.
 func lockNetwork(tx *gorm.DB, nativeID uint) (model.MeshNativeNetwork, error) {
@@ -247,6 +277,14 @@ func issuing(tx *gorm.DB, network model.MeshNativeNetwork, memberRef string) (pr
 	}
 	p, ok := profiles[memberRef]
 	if !ok {
+		return profile{}, node, ErrNotMember
+	}
+	// A node that waits for an administrator's approval is sent nothing.
+	pending, err := pendingApproval(tx, memberRef)
+	if err != nil {
+		return profile{}, node, err
+	}
+	if pending {
 		return profile{}, node, ErrNotMember
 	}
 	if err := tx.Where("native_id = ? AND member_ref = ?", network.ID, memberRef).Take(&node).Error; err != nil {
