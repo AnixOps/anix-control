@@ -38,8 +38,9 @@ const (
 	noncesPerMin   = 6
 	revocationKept = 30 * 24 * time.Hour
 	// generationAhead bounds how far a requested generation may lead the
-	// stored one. It is ahead only when the database was restored from a
-	// backup taken before the node's certificate.
+	// stored one (protocol section 2.9). It is ahead only when the database
+	// was restored from a backup taken before the node's certificate and not
+	// marked so (ApplyRestore).
 	generationAhead = 1 << 10
 
 	maxTransitionsPerNode = 4
@@ -275,7 +276,7 @@ func IssueParameters(ctx context.Context, db *gorm.DB, nativeID uint, memberRef 
 	if network.State == model.MeshNativeStateOff {
 		return out, ErrNoNetwork
 	}
-	if strings.HasPrefix(memberRef, memberDevicePrefix) {
+	if strings.HasPrefix(memberRef, memberDevicePrefix) && network.State != model.MeshNativeStateDisabling {
 		if err := db.Model(&model.MeshNativeNode{}).Where("native_id = ? AND member_ref = ? AND consent = ?", nativeID, memberRef, model.MeshNativeConsentWithdrawn).
 			Updates(map[string]any{"consent": model.MeshNativeConsentGranted, "consent_at": now}).Error; err != nil {
 			return out, err
@@ -420,16 +421,30 @@ func issue(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNo
 	static := base64.StdEncoding.EncodeToString(r.StaticPublic[:])
 	sign := base64.StdEncoding.EncodeToString(r.SignPublic[:])
 	// A key another member holds or held, as its current one or as one still
-	// in a transition entry, would make every later graph invalid.
+	// in a transition entry, would make every later graph invalid. A key the
+	// node itself gave up, by a rotation or a reset, does not come back.
 	var taken int64
-	for _, table := range []any{&model.MeshNativeNode{}, &model.MeshNativeCertificate{}} {
-		if err := tx.Model(table).Where("native_id = ? AND node_id <> ? AND (static_public = ? OR sign_public = ?)", network.ID, node.NodeID, static, sign).
-			Count(&taken).Error; err != nil {
-			return err
+	if err := tx.Model(&model.MeshNativeNode{}).Where("native_id = ? AND node_id <> ? AND (static_public = ? OR sign_public = ?)", network.ID, node.NodeID, static, sign).
+		Count(&taken).Error; err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrKeyConflict
+	}
+	held := func(key *string) string {
+		if key == nil {
+			return ""
 		}
-		if taken > 0 {
-			return ErrKeyConflict
-		}
+		return *key
+	}
+	if err := tx.Model(&model.MeshNativeCertificate{}).
+		Where("native_id = ? AND ((static_public = ? AND (node_id <> ? OR static_public <> ?)) OR (sign_public = ? AND (node_id <> ? OR sign_public <> ?)))",
+			network.ID, static, node.NodeID, held(node.StaticPublic), sign, node.NodeID, held(node.SignPublic)).
+		Count(&taken).Error; err != nil {
+		return err
+	}
+	if taken > 0 {
+		return ErrKeyConflict
 	}
 	hash := wire.StaticKeyHash(r.StaticPublic)
 	if err := tx.Model(&model.MeshNativeRevocation{}).Where("native_id = ? AND type = ? AND key_hash = ?", network.ID, wire.RevokeKey, hex.EncodeToString(hash[:])).
@@ -443,22 +458,86 @@ func issue(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNo
 		return ErrGeneration
 	}
 	generation := node.Generation + 1
-	if node.SignPublic != nil && r.RequestedGeneration > generation && r.RequestedGeneration-node.Generation <= generationAhead {
+	if node.SignPublic != nil && r.RequestedGeneration > generation {
+		if r.RequestedGeneration-node.Generation > generationAhead {
+			return ErrGeneration // the node would not accept a lower one
+		}
 		generation = r.RequestedGeneration
 	}
+	minimum, err := minimumGenerations(tx, network.ID)
+	if err != nil {
+		return err
+	}
+	generation = max(generation, minimum[node.NodeID])
 	certificate := wire.Certificate{NodeID: node.NodeID, InstanceID: r.InstanceID, StaticPublic: r.StaticPublic, SignPublic: r.SignPublic, Generation: generation}
 	p.certificate(&certificate)
 	// A reset identity: the graph that lists the new certificate revokes the
-	// older ones.
-	reset := node.SignPublic == nil && node.Generation > 0
-	return storeCertificate(tx, network, node, certificate, reset, now)
+	// older ones. So it does when the grant shrank since the last certificate
+	// and the member asks before reissue ran.
+	revokeOlder := node.SignPublic == nil && node.Generation > 0
+	if node.SignPublic != nil {
+		var last []model.MeshNativeCertificate
+		if err := tx.Where("native_id = ? AND node_id = ?", network.ID, node.NodeID).Order("generation DESC").Limit(1).Find(&last).Error; err != nil {
+			return err
+		}
+		if len(last) == 1 {
+			old, err := wire.DecodeCertificate(last[0].Certificate)
+			if err != nil {
+				return err
+			}
+			revokeOlder = reduces(old, &certificate)
+		}
+	}
+	return storeCertificate(tx, network, node, certificate, storeOptions{revokeOlder: revokeOlder, checkRoom: !revokeOlder}, now)
 }
 
+// reduces reports that next takes away something old grants.
+func reduces(old, next *wire.Certificate) bool {
+	missing := func(old, current []netip.Prefix) bool {
+		return slices.ContainsFunc(old, func(p netip.Prefix) bool { return !slices.Contains(current, p) })
+	}
+	return old.Role&^next.Role != 0 || old.Caps&^next.Caps != 0 || old.VAddr4 != next.VAddr4 ||
+		missing(old.AllowedSources, next.AllowedSources) || missing(old.Advertise, next.Advertise)
+}
+
+// minimumGenerations answers, by node id, the generation below which the
+// node's certificates are revoked.
+func minimumGenerations(tx *gorm.DB, nativeID uint) (map[uint32]uint32, error) {
+	var rows []model.MeshNativeRevocation
+	if err := tx.Where("native_id = ? AND type = ?", nativeID, wire.RevokeNode).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	minimum := map[uint32]uint32{}
+	for _, r := range rows {
+		minimum[r.NodeID] = max(minimum[r.NodeID], r.MinGeneration)
+	}
+	return minimum, nil
+}
+
+// revokeBelow revokes the certificates of the node below generation. The item
+// replaces the node's lower ones, which it covers: a node has one item at most,
+// so that repeated changes cannot fill the table of the graph.
+func revokeBelow(tx *gorm.DB, nativeID uint, nodeID, generation uint32, now time.Time) error {
+	items := tx.Where("native_id = ? AND type = ? AND node_id = ?", nativeID, wire.RevokeNode, nodeID).Session(&gorm.Session{})
+	var covered int64
+	if err := items.Model(&model.MeshNativeRevocation{}).Where("min_generation >= ?", generation).Count(&covered).Error; err != nil || covered > 0 {
+		return err
+	}
+	if err := items.Delete(&model.MeshNativeRevocation{}).Error; err != nil {
+		return err
+	}
+	return tx.Create(&model.MeshNativeRevocation{NativeID: nativeID, Type: wire.RevokeNode, NodeID: nodeID,
+		MinGeneration: generation, ExpiresAt: now.Add(certLifetime + revocationKept), CreatedAt: now}).Error
+}
+
+// storeOptions: revokeOlder also revokes every earlier generation, checkRoom
+// refuses a certificate that would need more transition entries than a graph
+// holds.
+type storeOptions struct{ revokeOlder, checkRoom bool }
+
 // storeCertificate signs and stores a certificate and makes its keys the
-// node's; revokeOlder also revokes every earlier generation. It refuses,
-// before writing, a certificate that would need more transition entries than a
-// graph holds.
-func storeCertificate(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNode, c wire.Certificate, revokeOlder bool, now time.Time) error {
+// node's. It refuses only before writing.
+func storeCertificate(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNode, c wire.Certificate, options storeOptions, now time.Time) error {
 	keyID, _, err := signingKey(tx, network, now)
 	if err != nil {
 		return err
@@ -491,7 +570,7 @@ func storeCertificate(tx *gorm.DB, network model.MeshNativeNetwork, node model.M
 		StaticPublic: base64.StdEncoding.EncodeToString(c.StaticPublic[:]), SignPublic: base64.StdEncoding.EncodeToString(c.SignPublic[:]),
 		NotBefore: now, NotAfter: now.Add(certLifetime), CreatedAt: now,
 	}
-	if !revokeOlder {
+	if options.checkRoom {
 		if err := checkTransitionRoom(tx, network.ID, row, now); err != nil {
 			return err
 		}
@@ -499,9 +578,8 @@ func storeCertificate(tx *gorm.DB, network model.MeshNativeNetwork, node model.M
 	if err := tx.Create(&row).Error; err != nil {
 		return err
 	}
-	if revokeOlder {
-		if err := tx.Create(&model.MeshNativeRevocation{NativeID: network.ID, Type: wire.RevokeNode, NodeID: node.NodeID,
-			MinGeneration: c.Generation, ExpiresAt: now.Add(certLifetime + revocationKept), CreatedAt: now}).Error; err != nil {
+	if options.revokeOlder {
+		if err := revokeBelow(tx, network.ID, node.NodeID, c.Generation, now); err != nil {
 			return err
 		}
 	}
@@ -543,13 +621,18 @@ func checkTransitionRoom(tx *gorm.DB, nativeID uint, next model.MeshNativeCertif
 }
 
 // Certificate answers the certificate a member may use now: its latest one
-// that a published graph lists, nil when there is none.
+// that a published graph lists, nil when there is none, also when that one is
+// revoked or the identity was reset. The caller has checked the member.
 func Certificate(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string) ([]byte, error) {
 	var rows []model.MeshNativeCertificate
 	err := db.WithContext(ctx).Where("native_id = ? AND graph_version > 0 AND node_id IN (?)", nativeID,
-		db.Model(&model.MeshNativeNode{}).Select("node_id").Where("native_id = ? AND member_ref = ?", nativeID, memberRef)).
+		db.Model(&model.MeshNativeNode{}).Select("node_id").Where("native_id = ? AND member_ref = ? AND sign_public IS NOT NULL", nativeID, memberRef)).
 		Order("generation DESC").Limit(1).Find(&rows).Error
 	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	minimum, err := minimumGenerations(db.WithContext(ctx), nativeID)
+	if err != nil || rows[0].Generation < minimum[rows[0].NodeID] {
 		return nil, err
 	}
 	return rows[0].Certificate, nil

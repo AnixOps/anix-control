@@ -361,11 +361,13 @@ func (c *backupCommand) restore(arguments []string) int {
 		Bundle: positional[0], Driver: cfg.Database.Driver, Postgres: pg, DataDir: cfg.DataDir, DatabasePath: cfg.Database.Database,
 		ConfigPath: c.configPath, Replace: *replace, ProgramVersion: version,
 	})
+	if result != nil { // also of a restore that failed after it began to write
+		if markErr := meshnative.MarkRestored(cfg.DataDir); markErr != nil {
+			return c.fail(errors.Join(err, fmt.Errorf("the restore could not be marked: create the empty file mesh-native.restored in %s before starting Control: %w", cfg.DataDir, markErr)))
+		}
+	}
 	if err != nil {
 		return c.fail(err)
-	}
-	if err := meshnative.MarkRestored(cfg.DataDir); err != nil {
-		return c.fail(fmt.Errorf("the backup was restored, but not marked as restored: %w", err))
 	}
 	manifest := result.Manifest
 	c.printf("Restored %s (%s of %s, Control %s, schema %04d, from %s).\n", positional[0], manifest.Type,

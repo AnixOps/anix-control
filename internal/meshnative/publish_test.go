@@ -9,6 +9,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -19,7 +22,9 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -41,6 +46,37 @@ func newKeys(t *testing.T) keys {
 	return keys{static: [32]byte(static.PublicKey().Bytes()), sign: sign}
 }
 
+// openFixtureDB is a PostgreSQL schema when CI names a test database in
+// ANIX_TEST_POSTGRES_DSN, a SQLite file otherwise.
+func openFixtureDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	base := strings.TrimSpace(os.Getenv("ANIX_TEST_POSTGRES_DSN"))
+	if base == "" {
+		db := openDB(t)
+		require.NoError(t, db.AutoMigrate(&model.Node{}, &model.ForwardNode{}))
+		return db
+	}
+	open := func(dsn string) *gorm.DB {
+		db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		require.NoError(t, err)
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sqlDB.Close() })
+		return db
+	}
+	admin := open(base)
+	var name string
+	require.NoError(t, admin.Raw("SELECT current_database()").Scan(&name).Error)
+	require.Contains(t, strings.ToLower(name), "test", "refusing to change this database")
+	schema := "meshnative_" + strings.ToLower(rand.Text()[:8])
+	require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
+	t.Cleanup(func() { _ = admin.Exec(`DROP SCHEMA IF EXISTS "` + schema + `" CASCADE`).Error })
+	db := open(base + " search_path=" + schema)
+	require.NoError(t, db.AutoMigrate(append(model.MeshModels(), &model.Node{}, &model.ForwardNode{})...))
+	require.NoError(t, db.Create(&model.MeshRegion{ID: 1, Code: "r1"}).Error)
+	return db
+}
+
 type fixture struct {
 	t       *testing.T
 	db      *gorm.DB
@@ -53,8 +89,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	meshsecrettest.Use(t)
-	db := openDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Node{}, &model.ForwardNode{}))
+	db := openFixtureDB(t)
 	f := &fixture{t: t, db: db, now: time.Now().UTC().Truncate(time.Second)}
 	require.NoError(t, db.Model(&model.MeshRegion{ID: 1}).Updates(map[string]any{"code": "cn", "cidr": "10.150.0.0/16"}).Error)
 	require.NoError(t, db.Create(&model.Node{ID: 1, Name: "n1", Host: "192.0.2.1"}).Error)
@@ -297,4 +332,136 @@ func TestVersionDoesNotReturnAfterRestore(t *testing.T) {
 	require.True(t, f.publish(time.Hour))
 	graph := f.latest()
 	assert.Equal(t, uint64(2+1<<18), graph.Version, fmt.Sprint(hex.EncodeToString(graph.Manifest[:4])))
+}
+
+func (f *fixture) node(member string) model.MeshNativeNode {
+	f.t.Helper()
+	var node model.MeshNativeNode
+	require.NoError(f.t, f.db.Where("member_ref = ?", member).Take(&node).Error)
+	return node
+}
+
+func (f *fixture) revocations() []model.MeshNativeRevocation {
+	f.t.Helper()
+	var rows []model.MeshNativeRevocation
+	require.NoError(f.t, f.db.Order("id").Find(&rows).Error)
+	return rows
+}
+
+func TestDepartedMembersAreRevokedAtOnce(t *testing.T) {
+	for name, depart := range map[string]func(f *fixture) error{
+		"token revoked": func(f *fixture) error { return f.db.Where("device_id = 1").Delete(&model.MeshDeviceToken{}).Error },
+		"deleted":       func(f *fixture) error { return f.db.Delete(&model.MeshDevice{}, 1).Error },
+		"moved": func(f *fixture) error {
+			return f.db.Model(&model.MeshDevice{}).Where("id = 1").Update("region_id", 7).Error
+		},
+		"consent withdrawn": func(f *fixture) error {
+			return f.db.Model(&model.MeshNativeNode{}).Where("member_ref = ?", deviceMember).Update("consent", model.MeshNativeConsentWithdrawn).Error
+		},
+		"identity reset": func(f *fixture) error {
+			return f.db.Model(&model.MeshNativeNode{}).Where("member_ref = ?", deviceMember).Updates(map[string]any{"static_public": nil, "sign_public": nil}).Error
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			require.NoError(t, f.enroll(nodeMember, newKeys(t), 1, nil))
+			require.NoError(t, f.enroll(deviceMember, newKeys(t), 1, nil))
+			require.True(t, f.publish(0))
+			require.NoError(t, depart(f))
+			require.True(t, f.publish(time.Second), "not after the merge window")
+			rows := f.revocations()
+			require.Len(t, rows, 1)
+			assert.Equal(t, uint32(2), rows[0].MinGeneration)
+			assert.Equal(t, uint64(2), rows[0].Since)
+			assert.Equal(t, 1, f.records()[wire.PageMembers])
+			assert.Nil(t, f.certificate(deviceMember))
+			assert.False(t, f.publish(time.Second), "once")
+		})
+	}
+}
+
+func TestReturningDeviceNeedsNewKeys(t *testing.T) {
+	f := newFixture(t)
+	old := newKeys(t)
+	require.NoError(t, f.enroll(deviceMember, old, 1, nil))
+	require.True(t, f.publish(0))
+	for generation := uint32(2); generation <= 4; generation++ {
+		require.NoError(t, f.db.Model(&model.MeshNativeNode{}).Where("member_ref = ?", deviceMember).Update("consent", model.MeshNativeConsentWithdrawn).Error)
+		require.True(t, f.publish(time.Minute))
+		require.ErrorIs(t, f.enroll(deviceMember, old, 1, nil), meshnative.ErrKeyConflict)
+		require.NoError(t, f.enroll(deviceMember, newKeys(t), 1, nil))
+		require.True(t, f.publish(time.Minute))
+		assert.Equal(t, generation, f.certificate(deviceMember).Generation)
+		assert.Len(t, f.revocations(), 1, "a node has one item")
+	}
+}
+
+func TestRenewalBeforeReissueStillRevokesAReducedGrant(t *testing.T) {
+	f := newFixture(t)
+	node := newKeys(t)
+	require.NoError(t, f.enroll(nodeMember, node, 1, nil))
+	require.True(t, f.publish(0))
+	require.NoError(t, f.db.Model(&model.MeshMember{}).Where("node_ref = ?", "proxy-1").Update("boundary", false).Error)
+	require.NoError(t, f.enroll(nodeMember, node, 2, nil))
+	require.True(t, f.publish(time.Second), "a revocation is published at once")
+	rows := f.revocations()
+	require.Len(t, rows, 1)
+	assert.Equal(t, uint32(2), rows[0].MinGeneration)
+	assert.Equal(t, wire.RoleFull, f.certificate(nodeMember).Role)
+}
+
+func TestWholeNodeRevocationOutlivesItsGraphItem(t *testing.T) {
+	f := newFixture(t)
+	node := newKeys(t)
+	require.NoError(t, f.enroll(nodeMember, node, 1, nil))
+	require.True(t, f.publish(0))
+	require.NoError(t, f.db.Create(&model.MeshNativeRevocation{NativeID: f.network.ID, Type: wire.RevokeNode, NodeID: f.node(nodeMember).NodeID,
+		MinGeneration: math.MaxUint32, ExpiresAt: f.now.Add(time.Hour), CreatedAt: f.now}).Error)
+	require.True(t, f.publish(time.Second))
+	assert.Zero(t, f.records()[wire.PageMembers]+f.records()[wire.PageRelays])
+	assert.Nil(t, f.certificate(nodeMember))
+	require.NoError(t, f.db.Model(&model.MeshMember{}).Where("node_ref = ?", "proxy-1").Update("boundary", false).Error)
+	require.True(t, f.publish(2*time.Hour))
+	require.True(t, f.publish(2*time.Hour))
+	assert.Zero(t, f.records()[wire.PageRevocations])
+	assert.Equal(t, uint32(1), f.node(nodeMember).Generation, "not signed again")
+	require.ErrorIs(t, f.enroll2(nodeMember), meshnative.ErrSuspended)
+}
+
+func TestRequestedGenerationAhead(t *testing.T) {
+	f := newFixture(t)
+	node := newKeys(t)
+	require.NoError(t, f.enroll(nodeMember, node, 900, nil))
+	assert.Equal(t, uint32(1), f.node(nodeMember).Generation, "a first request is not copied")
+	require.NoError(t, f.enroll(nodeMember, node, 1025, nil))
+	assert.Equal(t, uint32(1025), f.node(nodeMember).Generation)
+	require.ErrorIs(t, f.enroll(nodeMember, node, 1025+1025, nil), meshnative.ErrGeneration)
+	assert.Equal(t, uint32(1025), f.node(nodeMember).Generation)
+}
+
+func TestRestoreSignsEveryMemberAgain(t *testing.T) {
+	f := newFixture(t)
+	node := newKeys(t)
+	require.NoError(t, f.enroll(nodeMember, node, 1, nil))
+	require.NoError(t, f.enroll2(deviceMember))
+	require.True(t, f.publish(0))
+	dir := t.TempDir()
+	require.NoError(t, meshnative.MarkRestored(dir))
+	require.NoError(t, meshnative.ApplyRestore(context.Background(), f.db, dir))
+	var nonces int64
+	require.NoError(t, f.db.Model(&model.MeshNativeNonce{}).Count(&nonces).Error)
+	assert.Zero(t, nonces)
+	// The node renewed since the backup: it is sent to fetch its certificate.
+	require.ErrorIs(t, f.enroll(nodeMember, node, 5, nil), meshnative.ErrGeneration)
+	require.True(t, f.publish(time.Minute))
+	certificate := f.certificate(nodeMember)
+	assert.Equal(t, uint32(1026), certificate.Generation)
+	assert.Equal(t, node.static, certificate.StaticPublic)
+	assert.Equal(t, 1, f.records()[wire.PageRenewals], "the old certificate stays acceptable")
+	assert.Empty(t, f.revocations())
+	// The device may have enrolled since: its lost certificate is revoked.
+	require.NoError(t, f.enroll(deviceMember, newKeys(t), 1, nil))
+	require.True(t, f.publish(time.Second))
+	assert.Equal(t, uint32(1025), f.certificate(deviceMember).Generation)
+	assert.Len(t, f.revocations(), 1)
 }

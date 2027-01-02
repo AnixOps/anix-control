@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative/wire"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -60,6 +62,9 @@ func Publish(ctx context.Context, db *gorm.DB, nativeID uint, now time.Time) (bo
 		}
 		profiles, err := memberProfiles(tx, network)
 		if err != nil {
+			return err
+		}
+		if err := revokeDeparted(tx, network, profiles, now); err != nil {
 			return err
 		}
 		if err := reissue(tx, network, profiles, now); err != nil {
@@ -164,7 +169,8 @@ func markListed(tx *gorm.DB, built *content, version uint64) error {
 // prune drops what no graph or member needs any more: the pages of neither of
 // the last two manifests (keep is the older one's version), graphs whose
 // transition entries are gone, certificates and revocations 30 days past
-// their use.
+// their use. The revocation of a whole node or of a key stays in the table,
+// though no graph lists it any more: it also refuses new certificates.
 func prune(tx *gorm.DB, nativeID uint, keep uint64, now time.Time) error {
 	if err := tx.Where("native_id = ? AND last_version < ?", nativeID, keep).Delete(&model.MeshNativePage{}).Error; err != nil {
 		return err
@@ -179,7 +185,8 @@ func prune(tx *gorm.DB, nativeID uint, keep uint64, now time.Time) error {
 		Delete(&model.MeshNativeCertificate{}).Error; err != nil {
 		return err
 	}
-	return tx.Where("native_id = ? AND since > 0 AND expires_at < ?", nativeID, now).Delete(&model.MeshNativeRevocation{}).Error
+	return tx.Where("native_id = ? AND type = ? AND min_generation < ? AND since > 0 AND expires_at < ?", nativeID,
+		wire.RevokeNode, uint32(math.MaxUint32), now).Delete(&model.MeshNativeRevocation{}).Error
 }
 
 // Publisher keeps the graphs of the native networks current.
@@ -226,9 +233,12 @@ func MarkRestored(dataDir string) error {
 	return os.WriteFile(filepath.Join(dataDir, restoreMarkFile), nil, 0o600)
 }
 
-// ApplyRestore advances the graph versions and node ids of a restored
-// database past what was given out after its backup, when MarkRestored said
-// so. It runs before anything publishes or issues.
+// ApplyRestore advances the graph versions, node ids and certificate
+// generations of a restored database past what was given out after its backup,
+// when MarkRestored said so, and drops the nonces, used ones of which the
+// backup may hold as unused. It runs before anything publishes or issues. A
+// member's certificate is then behind its generation, and reissue signs a new
+// one: the graph would not list a certificate issued since the backup.
 func ApplyRestore(ctx context.Context, db *gorm.DB, dataDir string) error {
 	mark := filepath.Join(dataDir, restoreMarkFile)
 	if _, err := os.Stat(mark); errors.Is(err, fs.ErrNotExist) {
@@ -237,10 +247,21 @@ func ApplyRestore(ctx context.Context, db *gorm.DB, dataDir string) error {
 		return err
 	}
 	if db.Migrator().HasTable(&model.MeshNativeNetwork{}) {
-		if err := db.WithContext(ctx).Model(&model.MeshNativeNetwork{}).Where("1 = 1").Updates(map[string]any{
-			"graph_version": gorm.Expr("CASE WHEN graph_version > 0 THEN graph_version + ? ELSE 0 END", restoreVersionJump),
-			"next_node_id":  gorm.Expr("next_node_id + ?", restoreNodeIDJump),
-		}).Error; err != nil {
+		err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// Version 0 too: the first graph may have come after the backup.
+			if err := tx.Model(&model.MeshNativeNetwork{}).Where("1 = 1").Updates(map[string]any{
+				"graph_version": gorm.Expr("graph_version + ?", restoreVersionJump),
+				"next_node_id":  gorm.Expr("next_node_id + ?", restoreNodeIDJump),
+			}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&model.MeshNativeNode{}).Where("generation < ?", math.MaxUint32-2*generationAhead).
+				Update("generation", gorm.Expr("generation + ?", generationAhead)).Error; err != nil {
+				return err
+			}
+			return tx.Where("1 = 1").Delete(&model.MeshNativeNonce{}).Error
+		})
+		if err != nil {
 			return err
 		}
 	}

@@ -82,6 +82,7 @@ CLASS_PATTERNS: dict[str, tuple[str, ...]] = {
         "internal/agentupgrade/*",
         # The mesh's address locks run on PostgreSQL as well.
         "internal/meshregion/*",
+        "internal/meshnative/*",
         "sdk/v2compat/*",
         "packages/identity-platform/*",
         "identity/*",

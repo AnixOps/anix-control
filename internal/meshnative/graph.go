@@ -27,6 +27,9 @@ var NameSource func(ctx context.Context, db *gorm.DB, regionCode string) (map[st
 
 const (
 	maxDirectoryRegions = 32
+	maxMembers          = 4096
+	maxRules            = 512
+	maxNames            = 4096
 	maxRegionBorders    = 8
 	maxRelayHints       = 256
 	maxRulePrefixes     = 4
@@ -83,36 +86,33 @@ func transitionEntries(tx *gorm.DB, nativeID uint, certificates []model.MeshNati
 	if err := tx.Omit("manifest").Where("native_id = ?", nativeID).Order("version ASC").Find(&graphs).Error; err != nil {
 		return nil, err
 	}
-	var revocations []model.MeshNativeRevocation
-	if err := tx.Where("native_id = ? AND type = ?", nativeID, wire.RevokeNode).Find(&revocations).Error; err != nil {
+	minimum, err := minimumGenerations(tx, nativeID)
+	if err != nil {
 		return nil, err
 	}
-	minimum := map[uint32]uint32{}
-	for _, r := range revocations {
-		minimum[r.NodeID] = max(minimum[r.NodeID], r.MinGeneration)
-	}
 	// successor is the graph version that first listed a later certificate of
-	// the node, 0 while none does.
-	successor := func(previous model.MeshNativeCertificate) uint64 {
+	// the node than the one at index, 0 while none does. The certificates are
+	// sorted by node and generation.
+	successor := func(index int) uint64 {
 		version := uint64(0)
-		consider := func(c model.MeshNativeCertificate) {
-			if c.NodeID == previous.NodeID && c.Generation > previous.Generation && c.GraphVersion > 0 && (version == 0 || c.GraphVersion < version) {
+		for _, c := range certificates[index+1:] {
+			if c.NodeID != certificates[index].NodeID {
+				break
+			}
+			if c.GraphVersion > 0 && (version == 0 || c.GraphVersion < version) {
 				version = c.GraphVersion
 			}
-		}
-		for _, c := range certificates {
-			consider(c)
 		}
 		return version
 	}
 	var entries []transition
-	for _, previous := range certificates {
+	for i, previous := range certificates {
 		current, ok := latest[previous.NodeID]
 		if !ok || previous.Generation >= current.Generation || previous.GraphVersion == 0 ||
 			previous.AuthHash != current.AuthHash || previous.Generation < minimum[previous.NodeID] {
 			continue
 		}
-		if version := successor(previous); version > 0 {
+		if version := successor(i); version > 0 {
 			index, _ := slices.BinarySearchFunc(graphs, version, func(g model.MeshNativeGraph, v uint64) int { return cmp.Compare(g.Version, v) })
 			if index == 0 || now.After(graphs[index-1].ValidUntil.Add(transitionGrace)) {
 				continue
@@ -123,10 +123,46 @@ func transitionEntries(tx *gorm.DB, nativeID uint, certificates []model.MeshNati
 	return entries, nil
 }
 
+// revokeDeparted revokes the certificates of every node that is no member any
+// more (removed, moved, its token revoked, consent withdrawn) or whose identity
+// was reset, so that the peers refuse them without the new member pages too
+// (sections 2.7 and 13.9). A departed member's identity is reset: if it comes
+// back it enrolls with new keys, never with those of a device that was lost.
+func revokeDeparted(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[string]profile, now time.Time) error {
+	var nodes []model.MeshNativeNode
+	if err := tx.Where("native_id = ? AND generation > 0", network.ID).Order("node_id ASC").Find(&nodes).Error; err != nil {
+		return err
+	}
+	certificates, err := liveCertificates(tx, network.ID, now)
+	if err != nil {
+		return err
+	}
+	latest := latestCertificates(certificates)
+	for _, node := range nodes {
+		if _, member := profiles[node.MemberRef]; member && node.SignPublic != nil {
+			continue
+		}
+		if node.SignPublic != nil {
+			if err := tx.Model(&model.MeshNativeNode{}).Where("id = ?", node.ID).
+				Updates(map[string]any{"instance_id": nil, "static_public": nil, "sign_public": nil, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		if _, live := latest[node.NodeID]; live && node.Generation < math.MaxUint32 {
+			if err := revokeBelow(tx, network.ID, node.NodeID, node.Generation+1, now); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // reissue signs a new certificate, with the same keys, for every member whose
 // grant no longer matches its certificate, and revokes the old generations
-// when something was taken away (section 2.6 item 7). The members learn of it
-// from the graph and fetch it.
+// when something was taken away (section 2.6 item 7); so it does for every
+// member after a restore (ApplyRestore), whose certificates since the backup
+// the graph would not list. The members learn of it from the graph and fetch
+// it.
 func reissue(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[string]profile, now time.Time) error {
 	if network.State == model.MeshNativeStateDisabling {
 		return nil
@@ -135,10 +171,15 @@ func reissue(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[string]p
 	if err != nil {
 		return err
 	}
+	minimum, err := minimumGenerations(tx, network.ID)
+	if err != nil {
+		return err
+	}
+	var room func(nodeID uint32) bool
 	for _, node := range nodes {
 		p, member := profiles[node.MemberRef]
 		row, issued := certificates[node.NodeID]
-		if !member || !issued {
+		if !member || !issued || minimum[node.NodeID] == math.MaxUint32 {
 			continue
 		}
 		c, err := wire.DecodeCertificate(row.Certificate)
@@ -147,30 +188,60 @@ func reissue(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[string]p
 		}
 		next := *c
 		p.certificate(&next)
-		if c.Role == next.Role && c.Caps == next.Caps && c.VAddr4 == next.VAddr4 &&
+		restored := row.Generation < node.Generation
+		if !restored && c.Role == next.Role && c.Caps == next.Caps && c.VAddr4 == next.VAddr4 &&
 			slices.Equal(c.AllowedSources, next.AllowedSources) && slices.Equal(c.Advertise, next.Advertise) {
 			continue
 		}
 		if node.Generation >= math.MaxUint32-generationAhead {
 			continue
 		}
-		next.Generation = node.Generation + 1
-		missing := func(old, current []netip.Prefix) bool {
-			return slices.ContainsFunc(old, func(p netip.Prefix) bool { return !slices.Contains(current, p) })
+		next.Generation = max(node.Generation+1, minimum[node.NodeID])
+		revokeOlder := reduces(c, &next)
+		if restored && !revokeOlder {
+			if room == nil {
+				if room, err = transitionRoom(tx, network.ID, now); err != nil {
+					return err
+				}
+			}
+			revokeOlder = !room(node.NodeID)
 		}
-		reduced := c.Role&^next.Role != 0 || c.Caps&^next.Caps != 0 || c.VAddr4 != next.VAddr4 ||
-			missing(c.AllowedSources, next.AllowedSources) || missing(c.Advertise, next.Advertise)
 		// An authorization change has no transition entry, so there is
 		// always room for it.
-		if err := storeCertificate(tx, network, node, next, reduced, now); err != nil {
+		if err := storeCertificate(tx, network, node, next, storeOptions{revokeOlder: revokeOlder}, now); err != nil {
 			return fmt.Errorf("mesh native: reissue for node %d: %w", node.NodeID, err)
 		}
 	}
 	return nil
 }
 
-// currentCertificates answers the nodes that hold keys and, by node id, the
-// certificate of each one's latest generation.
+// transitionRoom answers a function that reports, and takes, room for one more
+// renewal entry of a node in the next graph.
+func transitionRoom(tx *gorm.DB, nativeID uint, now time.Time) (func(nodeID uint32) bool, error) {
+	certificates, err := liveCertificates(tx, nativeID, now)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := transitionEntries(tx, nativeID, certificates, latestCertificates(certificates), now)
+	if err != nil {
+		return nil, err
+	}
+	perNode, total := map[uint32]int{}, len(entries)
+	for _, entry := range entries {
+		perNode[entry.previous.NodeID]++
+	}
+	return func(nodeID uint32) bool {
+		if perNode[nodeID] >= maxTransitionsPerNode || total >= maxRenewalEntries {
+			return false
+		}
+		perNode[nodeID]++
+		total++
+		return true
+	}, nil
+}
+
+// currentCertificates answers the nodes that hold keys and, by node id, each
+// one's latest certificate.
 func currentCertificates(tx *gorm.DB, nativeID uint) ([]model.MeshNativeNode, map[uint32]model.MeshNativeCertificate, error) {
 	var nodes []model.MeshNativeNode
 	if err := tx.Where("native_id = ? AND sign_public IS NOT NULL", nativeID).Order("node_id ASC").Find(&nodes).Error; err != nil {
@@ -179,8 +250,9 @@ func currentCertificates(tx *gorm.DB, nativeID uint) ([]model.MeshNativeNode, ma
 	var rows []model.MeshNativeCertificate
 	table := model.MeshNativeCertificate{}.TableName()
 	if err := tx.Table(table+" AS c").Select("c.*").
-		Joins("JOIN "+model.MeshNativeNode{}.TableName()+" AS n ON n.native_id = c.native_id AND n.node_id = c.node_id AND n.generation = c.generation").
-		Where("c.native_id = ? AND n.sign_public IS NOT NULL", nativeID).Find(&rows).Error; err != nil {
+		Joins("JOIN "+model.MeshNativeNode{}.TableName()+" AS n ON n.native_id = c.native_id AND n.node_id = c.node_id").
+		Where("c.native_id = ? AND n.sign_public IS NOT NULL", nativeID).
+		Where("c.generation = (SELECT MAX(l.generation) FROM " + table + " AS l WHERE l.native_id = c.native_id AND l.node_id = c.node_id)").Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}
 	certificates := make(map[uint32]model.MeshNativeCertificate, len(rows))
@@ -223,11 +295,15 @@ func buildContent(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[str
 	if err := out.transitions(tx, network.ID, members, now); err != nil {
 		return nil, err
 	}
-	if g.Regions, err = directory(tx, network, region); err != nil {
+	if g.Regions, err = directory(tx, network, region, now); err != nil {
 		return nil, err
 	}
+	suspended := map[uint32]bool{}
+	for _, s := range g.Suspensions {
+		suspended[s.NodeID] = true
+	}
 	for _, m := range g.Members {
-		if m.Role&wire.RoleRelay != 0 && len(g.Relays) < maxRelayHints {
+		if m.Role&wire.RoleRelay != 0 && !suspended[m.NodeID] && len(g.Relays) < maxRelayHints {
 			g.Relays = append(g.Relays, wire.Relay{NodeID: m.NodeID, Region: region.Code})
 		}
 	}
@@ -255,12 +331,20 @@ func (out *content) members(tx *gorm.DB, network model.MeshNativeNetwork, region
 	if err != nil {
 		return nil, nil, fmt.Errorf("region %q: %w", region.Code, err)
 	}
+	minimum, err := minimumGenerations(tx, network.ID)
+	if err != nil {
+		return nil, nil, err
+	}
 	listed, refs, addresses := map[uint32]bool{}, map[string]uint32{}, map[netip.Addr]uint32{}
 	for _, node := range nodes {
 		p, member := profiles[node.MemberRef]
 		row, issued := certificates[node.NodeID]
-		if !member || !issued {
+		if !member || !issued || row.Generation < minimum[node.NodeID] {
 			continue
+		}
+		if len(out.graph.Members) == maxMembers {
+			slog.Warn("mesh native: the network has more members than a graph holds", "network", network.NetworkID)
+			break
 		}
 		record, err := wire.MemberFromCertificate(row.Certificate)
 		if err != nil {
@@ -396,7 +480,7 @@ func (out *content) transitions(tx *gorm.DB, nativeID uint, members map[uint32]b
 
 // directory lists every region with a native network, with the boundary nodes
 // that have a certificate in it.
-func directory(tx *gorm.DB, own model.MeshNativeNetwork, ownRegion model.MeshRegion) ([]wire.Region, error) {
+func directory(tx *gorm.DB, own model.MeshNativeNetwork, ownRegion model.MeshRegion, now time.Time) ([]wire.Region, error) {
 	var networks []model.MeshNativeNetwork
 	if err := tx.Find(&networks).Error; err != nil {
 		return nil, err
@@ -414,15 +498,16 @@ func directory(tx *gorm.DB, own model.MeshNativeNetwork, ownRegion model.MeshReg
 		if record.NetworkID, err = networkID(network); err != nil {
 			return nil, err
 		}
-		var key model.MeshNativeCAKey
-		if err := tx.Where("native_id = ? AND retired_at IS NULL", network.ID).Order("key_id ASC").Take(&key).Error; err != nil {
-			return nil, err
+		_, public, err := signingKey(tx, network, now)
+		if errors.Is(err, ErrCAUnavailable) && network.ID != own.ID {
+			// Another region's trouble does not stop this one's graph.
+			slog.Warn("mesh native: a region without a usable CA key is left out of the directory", "region", region.Code)
+			continue
 		}
-		public, err := publicKey(key.PublicKey)
 		if err != nil {
 			return nil, err
 		}
-		record.CAKeyHash = wire.CAKeyHash(public[:])
+		record.CAKeyHash = wire.CAKeyHash(public)
 		subnet, err := netip.ParsePrefix(region.CIDR)
 		if err != nil {
 			return nil, fmt.Errorf("region %q: %w", region.Code, err)
@@ -435,7 +520,13 @@ func directory(tx *gorm.DB, own model.MeshNativeNetwork, ownRegion model.MeshReg
 	}
 	slices.SortFunc(records, func(a, b wire.Region) int { return strings.Compare(a.Code, b.Code) })
 	if len(records) > maxDirectoryRegions {
-		return nil, fmt.Errorf("mesh native: %d regions, a directory holds %d", len(records), maxDirectoryRegions)
+		// A graph that is not published would hold up revocations.
+		slog.Warn("mesh native: more regions than a directory holds", "regions", len(records))
+		index := slices.IndexFunc(records, func(r wire.Region) bool { return r.Code == ownRegion.Code })
+		if index >= maxDirectoryRegions {
+			records[maxDirectoryRegions-1] = records[index]
+		}
+		records = records[:maxDirectoryRegions]
 	}
 	return records, nil
 }
@@ -460,11 +551,19 @@ func borders(tx *gorm.DB, network model.MeshNativeNetwork) ([]wire.Border, error
 	if err != nil {
 		return nil, err
 	}
+	minimum, err := minimumGenerations(tx, network.ID)
+	if err != nil {
+		return nil, err
+	}
+	var suspended []uint32
+	if err := tx.Model(&model.MeshNativeSuspension{}).Where("native_id = ?", network.ID).Pluck("node_id", &suspended).Error; err != nil {
+		return nil, err
+	}
 	var list []wire.Border
 	for _, node := range nodes {
 		host, boundary := refs[node.MemberRef]
 		row, issued := certificates[node.NodeID]
-		if !boundary || !issued || len(list) == maxRegionBorders {
+		if !boundary || !issued || row.Generation < minimum[node.NodeID] || slices.Contains(suspended, node.NodeID) || len(list) == maxRegionBorders {
 			continue
 		}
 		static, err := publicKey(row.StaticPublic)
@@ -495,6 +594,10 @@ func forwardedRules(g *wire.Graph) {
 	}
 	slices.SortFunc(prefixes, wire.ComparePrefix)
 	for chunk := range slices.Chunk(slices.Compact(prefixes), maxRulePrefixes) {
+		if len(g.ACL.Rules) == maxRules {
+			slog.Warn("mesh native: more advertised prefixes than the access list holds; the rest stays refused")
+			return
+		}
 		g.ACL.Rules = append(g.ACL.Rules, wire.Rule{Action: wire.ActionAllow, ForwardedOK: true, SrcPrefixes: chunk})
 	}
 }
@@ -519,7 +622,12 @@ func publishedNames(tx *gorm.DB, refs map[string]uint32, members map[uint32]bool
 		return cmp.Or(cmp.Compare(a.OwnerNode, b.OwnerNode), wire.ComparePrefix(a.Address, b.Address), strings.Compare(a.Label, b.Label))
 	}
 	slices.SortFunc(names, compare)
-	return slices.CompactFunc(names, func(a, b wire.Name) bool { return compare(a, b) == 0 }), nil
+	names = slices.CompactFunc(names, func(a, b wire.Name) bool { return compare(a, b) == 0 })
+	if len(names) > maxNames {
+		slog.Warn("mesh native: more published names than a graph holds", "names", len(names))
+		names = names[:maxNames]
+	}
+	return names, nil
 }
 
 // hostLabel reports a label a graph may carry (section 11.2).
