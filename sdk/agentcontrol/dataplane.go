@@ -71,6 +71,10 @@ const (
 	// member), and accepts the node's mesh status as a PackageReport of
 	// kind "mesh.status" (with package-reports.v1) only when it is.
 	CapabilityMesh = "mesh"
+	// CapabilityMeshNative: Control serves the AgentMeshNative service
+	// (mesh_native.proto) to the session's client certificate: the native
+	// mesh protocol's enrollment and network graph.
+	CapabilityMeshNative = "mesh-native"
 	// CapabilityMeshLegacyForwarding is the per-stream offer from an Agent
 	// whose selected local kernel supports mesh migration forwarding.
 	CapabilityMeshLegacyForwarding = "mesh_legacy_forwarding_v1"
@@ -83,6 +87,7 @@ const (
 var DataPlaneCapabilities = []string{
 	CapabilityConfig, CapabilityUsers, CapabilityReports, CapabilityPackageReports, CapabilityForward, CapabilityMaintenance,
 	CapabilityAlive, CapabilityArtifacts, CapabilityReleases, CapabilityUpgrade, CapabilityDestinations, CapabilityNetwork, CapabilityMesh, CapabilityMeshLegacyForwarding,
+	CapabilityMeshNative,
 }
 
 // Negotiated reports whether a data-plane capability is in use on a session:

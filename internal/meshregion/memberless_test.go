@@ -71,6 +71,7 @@ func TestAgentOnlyFeatureIsNotAKernelCapability(t *testing.T) {
 	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_legacy_keep"]}`))
 	require.Equal(t, map[string]bool{"mesh_external_bridge": true}, reportedKernelFeatures(`{"features":["mesh_hold","mesh_external_bridge"]}`))
 	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_hold"]}`))
+	require.Empty(t, reportedKernelFeatures(`{"features":["mesh_native"]}`))
 
 	db := openDB(t)
 	ctx := context.Background()

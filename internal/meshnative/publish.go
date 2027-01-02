@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
@@ -39,6 +40,27 @@ const (
 
 // publishedStates are the states in which a network has a graph.
 var publishedStates = []string{model.MeshNativeStatePreparing, model.MeshNativeStateActive, model.MeshNativeStateDisabling}
+
+var (
+	publishedMu     sync.Mutex
+	publishedSignal = make(chan struct{})
+)
+
+// Published answers a channel that closes at the next graph version this
+// process publishes. Another replica's versions do not close it: a watcher
+// also looks on its own.
+func Published() <-chan struct{} {
+	publishedMu.Lock()
+	defer publishedMu.Unlock()
+	return publishedSignal
+}
+
+func announcePublished() {
+	publishedMu.Lock()
+	defer publishedMu.Unlock()
+	close(publishedSignal)
+	publishedSignal = make(chan struct{})
+}
 
 // Publish signs and stores a new graph version of the network when one is due:
 // at once for the first version and for a new revocation or suspension, at
@@ -141,6 +163,9 @@ func Publish(ctx context.Context, db *gorm.DB, nativeID uint, now time.Time) (bo
 	})
 	if err != nil {
 		return false, err
+	}
+	if published {
+		announcePublished()
 	}
 	return published, nil
 }

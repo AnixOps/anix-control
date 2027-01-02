@@ -154,12 +154,18 @@ func (s *AgentArtifactsGRPCServer) authenticate(ctx context.Context) (agentcontr
 // certificateNode returns the enabled node of the call's client
 // certificate.
 func (s *AgentArtifactsGRPCServer) certificateNode(ctx context.Context) (agentcontrol.AgentNode, error) {
-	principal, ok, err := s.auth.certificatePrincipal(ctx)
+	return s.auth.enabledCertificateNode(ctx, "AgentArtifacts")
+}
+
+// enabledCertificateNode returns the enabled node of the call's client
+// certificate, for the services that take no other credential.
+func (a *AgentAuthenticator) enabledCertificateNode(ctx context.Context, service string) (agentcontrol.AgentNode, error) {
+	principal, ok, err := a.certificatePrincipal(ctx)
 	if err != nil {
 		return agentcontrol.AgentNode{}, err
 	}
 	if !ok {
-		return agentcontrol.AgentNode{}, refuseAgent(agentcontrol.ErrorCodeCertInvalid, codes.Unauthenticated, "AgentArtifacts requires an agent client certificate")
+		return agentcontrol.AgentNode{}, refuseAgent(agentcontrol.ErrorCodeCertInvalid, codes.Unauthenticated, service+" requires an agent client certificate")
 	}
 	if err := agentpki.CheckNodeEnabled(ctx, databaseForAgentChecks(), principal.Node); err != nil {
 		if errors.Is(err, agentpki.ErrInvalidNode) {

@@ -467,6 +467,9 @@ func enrollHeld(tx *gorm.DB, device model.MeshDevice, features []string) error {
 	if features != nil {
 		capabilities = featureSet(features)
 	}
+	if err := requireNativeDevice(tx, device.RegionID, capabilities); err != nil {
+		return err
+	}
 	if !capabilities[FeatureNativeKeys] {
 		return nil
 	}
@@ -759,6 +762,18 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 	if err != nil {
 		return nil, nil, err
 	}
+	// Before anything that answers without this network: a member of an
+	// active network that cannot run the protocol is held.
+	report, err := latestStatus(db, DeviceRef(device.ID))
+	if err != nil {
+		return nil, nil, err
+	}
+	native, err := nativeSection(db, region, DeviceRef(device.ID), meshnative.SectionInput{
+		Capable: meshnative.Capable(capabilities), Access: !full, Reports: meshnative.NodeReportsNative(report.Payload, region.Code),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
 	// A region network admits only the keys it lists, which a kernel
 	// without mesh_native_keys ignores: such a device, or one that has
 	// not named its kernel's capabilities yet, gets no network until its
@@ -785,6 +800,9 @@ func deviceNetworks(ctx context.Context, db *gorm.DB, device model.MeshDevice, c
 		"subnets": map[string]any{"accept": []string{}, "advertise": advertise},
 		"routing": map[string]any{"policy": policy, "paths": []any{}},
 		"dns":     dns,
+	}
+	if native != nil {
+		network[nativeMember] = native
 	}
 	// Custom paths go to a full node whose kernel lists mesh_paths only.
 	if full && capabilities[FeaturePaths] {
@@ -882,6 +900,8 @@ var agentOnlyFeatures = map[string]bool{
 	// FeatureAgentHold: the Agent honours a member "hold" (the mesh member
 	// {"hold": true} keeps the current network state).
 	FeatureAgentHold: true,
+	// FeatureAgentNative: the Agent passes the native protocol on.
+	FeatureAgentNative: true,
 }
 
 // FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
@@ -892,6 +912,12 @@ const FeatureAgentLegacyKeep = "mesh_legacy_keep"
 // report lists the feature; an older Agent ignores the flag and applies the
 // rest of the snapshot.
 const FeatureAgentHold = "mesh_hold"
+
+// FeatureAgentNative is the Agent feature "mesh_native": the Agent passes the
+// network section "native", certificates and network graphs to its kernel
+// (agent-contract.md section 7.1). The kernel's own name is
+// mesh_native_protocol_v1.
+const FeatureAgentNative = "mesh_native"
 
 // reportedKernelFeatures answers what the report says of the kernel. An
 // Agent that sends "kernel_features" (Agent #224) names the kernel's

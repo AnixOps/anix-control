@@ -194,10 +194,22 @@ func memberChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef str
 	return nil
 }
 
-// AdmissionChanged tells the members that the admission list of the
-// compatibility plane changed. internal/meshregion, which owns that list and
-// imports this package, sets it.
-var AdmissionChanged func(ctx context.Context, db *gorm.DB) error
+// ConfigChanged tells the members that their configurations changed: the
+// admission list of the compatibility plane or the state of a network.
+// internal/meshregion, which owns the configurations and imports this package,
+// sets it.
+var ConfigChanged func(ctx context.Context, db *gorm.DB) error
+
+// tellMembers calls ConfigChanged after a change committed. A failure only
+// delays the members' next configuration.
+func tellMembers(ctx context.Context, db *gorm.DB) {
+	if ConfigChanged == nil {
+		return
+	}
+	if err := ConfigChanged(context.WithoutCancel(ctx), db); err != nil {
+		slog.Warn("mesh native: telling the members of a change failed", "error", err)
+	}
+}
 
 // admissionChange is memberChange for a change of the suspensions, which also
 // decide who the compatibility plane admits (SuspendedMembers).
@@ -206,13 +218,7 @@ func admissionChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef 
 	if err := memberChange(ctx, db, nativeID, memberRef, now, write); err != nil {
 		return err
 	}
-	if AdmissionChanged != nil {
-		// The change is committed: a failure here only delays the members'
-		// next configuration.
-		if err := AdmissionChanged(context.WithoutCancel(ctx), db); err != nil {
-			slog.Warn("mesh native: telling the members of a suspension failed", "network", nativeID, "error", err)
-		}
-	}
+	tellMembers(ctx, db)
 	return nil
 }
 

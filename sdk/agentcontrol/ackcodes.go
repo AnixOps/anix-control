@@ -174,3 +174,17 @@ func hasTransientAck(capabilities []*agentv1pb.Capability) bool {
 	}
 	return false
 }
+
+// Native mesh refusals (AgentMeshNative, mesh-native.v1), in the
+// MetadataErrorCode trailer (agent-contract.md section 7.6).
+const (
+	ErrorCodeMeshInvalidRequest     = "invalid_request"
+	ErrorCodeMeshNotFound           = "not_found"
+	ErrorCodeMeshNonceInvalid       = "nonce_invalid"
+	ErrorCodeMeshGenerationConflict = "generation_conflict"
+	ErrorCodeMeshKeyConflict        = "key_conflict"
+	ErrorCodeMeshMemberSuspended    = "member_suspended"
+	ErrorCodeMeshNativeDisabling    = "mesh_native_disabling"
+	ErrorCodeMeshRateLimited        = "rate_limited"
+	ErrorCodeMeshConfigHeld         = "mesh_config_held"
+)

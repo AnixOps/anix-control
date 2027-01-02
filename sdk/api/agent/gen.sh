@@ -19,6 +19,8 @@ PROTO_FILE="${PROTO_VIRTUAL_DIR}/agent.proto"
 ENROLLMENT_PROTO_FILE="${PROTO_VIRTUAL_DIR}/agent_enrollment.proto"
 # AgentArtifacts (plugin downloads by client certificate) likewise.
 ARTIFACTS_PROTO_FILE="${PROTO_VIRTUAL_DIR}/artifacts.proto"
+# AgentMeshNative (native mesh enrollment and graphs) likewise.
+MESH_NATIVE_PROTO_FILE="${PROTO_VIRTUAL_DIR}/mesh_native.proto"
 
 cd "${SDK_ROOT}"
 
@@ -65,6 +67,7 @@ protoc \
   --go-grpc_opt="module=${MODULE_PATH}" \
   "${PROTO_FILE}" \
   "${ENROLLMENT_PROTO_FILE}" \
-  "${ARTIFACTS_PROTO_FILE}"
+  "${ARTIFACTS_PROTO_FILE}" \
+  "${MESH_NATIVE_PROTO_FILE}"
 
 echo "Generated agent gRPC bindings."

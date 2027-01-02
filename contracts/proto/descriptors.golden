@@ -292,10 +292,27 @@ field anix.agent.v1.EnrollAgentRequest.enrollment_credential = 2 optional string
 field anix.agent.v1.EnrollAgentRequest.instance_id = 4 optional string
 field anix.agent.v1.EnrollAgentResponse.certificate = 1 optional anix.agent.v1.AgentCertificate
 field anix.agent.v1.GetAgentTrustBundleResponse.trust_bundle_der = 1 repeated bytes
+field anix.agent.v1.GetCertificateRequest.network_id = 1 optional string
+field anix.agent.v1.GetCertificateResponse.certificate = 1 optional bytes
+field anix.agent.v1.GetEnrollmentParametersRequest.network_id = 1 optional string
+field anix.agent.v1.GetEnrollmentParametersResponse.ca_key_hash = 2 optional string
+field anix.agent.v1.GetEnrollmentParametersResponse.credential_id = 5 optional string
+field anix.agent.v1.GetEnrollmentParametersResponse.min_graph_version = 3 optional uint64
+field anix.agent.v1.GetEnrollmentParametersResponse.network_id = 1 optional string
+field anix.agent.v1.GetEnrollmentParametersResponse.panel_nonce = 6 optional string
+field anix.agent.v1.GetEnrollmentParametersResponse.ref_time = 4 optional uint64
+field anix.agent.v1.GetGraphHeadRequest.network_id = 1 optional string
+field anix.agent.v1.GetGraphManifestRequest.network_id = 1 optional string
+field anix.agent.v1.GetGraphManifestResponse.manifest = 1 optional bytes
+field anix.agent.v1.GetGraphPagesRequest.hashes = 2 repeated string
+field anix.agent.v1.GetGraphPagesRequest.network_id = 1 optional string
 field anix.agent.v1.GetLinkTrustBundleResponse.trust_bundle_der = 1 repeated bytes
 field anix.agent.v1.GetPluginManifestRequest.manifest = 1 optional anix.agent.v1.PluginReleaseAddress
 field anix.agent.v1.GetPluginManifestResponse.manifest_json = 2 optional bytes
 field anix.agent.v1.GetPluginManifestResponse.release = 1 optional anix.agent.v1.PluginRelease
+field anix.agent.v1.GraphHead.head = 1 optional bytes
+field anix.agent.v1.GraphPage.data = 2 optional bytes
+field anix.agent.v1.GraphPage.hash = 1 optional string
 field anix.agent.v1.Heartbeat.MetricsEntry.key = 1 optional string
 field anix.agent.v1.Heartbeat.MetricsEntry.value = 2 optional double
 field anix.agent.v1.Heartbeat.metrics = 4 repeated map<string,double>
@@ -436,6 +453,8 @@ field anix.agent.v1.ReportAck.batch_id = 1 optional string
 field anix.agent.v1.ReportAck.error = 3 optional string
 field anix.agent.v1.ReportAck.error_code = 4 optional string
 field anix.agent.v1.ReportAck.retry_after_ms = 5 optional uint32
+field anix.agent.v1.RequestCertificateRequest.network_id = 1 optional string
+field anix.agent.v1.RequestCertificateRequest.request = 2 optional bytes
 field anix.agent.v1.TrafficReport.batch_id = 1 optional string
 field anix.agent.v1.TrafficReport.online = 3 repeated anix.agent.v1.OnlineUser
 field anix.agent.v1.TrafficReport.users = 2 repeated anix.agent.v1.UserTraffic
@@ -450,6 +469,7 @@ field anix.agent.v1.UserDelta.upserts = 4 repeated anix.agent.v1.NodeUser
 field anix.agent.v1.UserTraffic.download_bytes = 3 optional uint64
 field anix.agent.v1.UserTraffic.upload_bytes = 2 optional uint64
 field anix.agent.v1.UserTraffic.user_id = 1 optional uint64
+field anix.agent.v1.WatchGraphHeadsRequest.network_id = 1 optional string
 field anixops.forward.v1.ApplyResult.applied = 3 optional bool
 field anixops.forward.v1.ApplyResult.errors = 4 repeated anixops.forward.v1.HopError
 field anixops.forward.v1.ApplyResult.generation = 1 optional uint64
@@ -1681,6 +1701,13 @@ rpc anix.agent.v1.AgentEnrollment.GetTrustBundle(anix.agent.v1.GetAgentTrustBund
 rpc anix.agent.v1.AgentEnrollment.IssueLinkCertificate(anix.agent.v1.IssueLinkCertificateRequest) returns (anix.agent.v1.IssueLinkCertificateResponse)
 rpc anix.agent.v1.AgentEnrollment.Join(anix.agent.v1.JoinRequest) returns (anix.agent.v1.JoinResponse)
 rpc anix.agent.v1.AgentEnrollment.Renew(anix.agent.v1.RenewAgentCertificateRequest) returns (anix.agent.v1.RenewAgentCertificateResponse)
+rpc anix.agent.v1.AgentMeshNative.GetCertificate(anix.agent.v1.GetCertificateRequest) returns (anix.agent.v1.GetCertificateResponse)
+rpc anix.agent.v1.AgentMeshNative.GetEnrollmentParameters(anix.agent.v1.GetEnrollmentParametersRequest) returns (anix.agent.v1.GetEnrollmentParametersResponse)
+rpc anix.agent.v1.AgentMeshNative.GetGraphHead(anix.agent.v1.GetGraphHeadRequest) returns (anix.agent.v1.GraphHead)
+rpc anix.agent.v1.AgentMeshNative.GetGraphManifest(anix.agent.v1.GetGraphManifestRequest) returns (anix.agent.v1.GetGraphManifestResponse)
+rpc anix.agent.v1.AgentMeshNative.GetGraphPages(anix.agent.v1.GetGraphPagesRequest) returns (stream anix.agent.v1.GraphPage)
+rpc anix.agent.v1.AgentMeshNative.RequestCertificate(anix.agent.v1.RequestCertificateRequest) returns (anix.agent.v1.RequestCertificateResponse)
+rpc anix.agent.v1.AgentMeshNative.WatchGraphHeads(anix.agent.v1.WatchGraphHeadsRequest) returns (stream anix.agent.v1.GraphHead)
 rpc anixops.forward.v1.ForwardControl.CreateDnsBinding(anixops.forward.v1.CreateDnsBindingRequest) returns (anixops.forward.v1.CreateDnsBindingResponse)
 rpc anixops.forward.v1.ForwardControl.CreateDnsProvider(anixops.forward.v1.CreateDnsProviderRequest) returns (anixops.forward.v1.CreateDnsProviderResponse)
 rpc anixops.forward.v1.ForwardControl.CreateForwardNode(anixops.forward.v1.CreateForwardNodeRequest) returns (anixops.forward.v1.CreateForwardNodeResponse)

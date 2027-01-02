@@ -917,6 +917,9 @@ func joinOthers(tx *gorm.DB, nodeRef string, home uint, now time.Time) error {
 
 // join gives nodeRef the lowest free address of region's server segment.
 func join(tx *gorm.DB, region model.MeshRegion, nodeRef string, home, boundary bool, now time.Time) (model.MeshMember, error) {
+	if err := requireNativeNode(tx, region, nodeRef); err != nil {
+		return model.MeshMember{}, err
+	}
 	prefix, err := netip.ParsePrefix(region.CIDR)
 	if err != nil {
 		return model.MeshMember{}, fmt.Errorf("region %q: %w", region.Code, err)
@@ -1189,6 +1192,10 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		return nil, err
 	}
 	instanceID := statusInstanceID(status.Payload)
+	capable, err := meshnative.NodeCapable(db, node.String())
+	if err != nil {
+		return nil, err
+	}
 	keys, err := nativeKeys(db, ids)
 	if err != nil {
 		return nil, err
@@ -1269,6 +1276,12 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 		if err := holdOverRoutePrefixes(node.String(), region, routePrefixes(budgetedAdvertisements, bridged, groupsOfInstance(groups, instanceID))); err != nil {
 			return nil, err
 		}
+		native, err := nativeSection(db, region, node.String(), meshnative.SectionInput{
+			Capable: capable, Reports: meshnative.NodeReportsNative(status.Payload, region.Code),
+		})
+		if err != nil {
+			return nil, err
+		}
 		network := map[string]any{
 			"id": region.Code, "name": "mesh-" + region.Code, "kind": KindManaged, "native_keys": regionKeys(keys, region.ID),
 			"secret": regionSecretReference(region), "secure_mode": true, "cipher": networkCipher,
@@ -1279,6 +1292,9 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 			"routing":     map[string]any{"policy": policy, "paths": []any{}},
 			"dns":         regionDNS(dns, resolvers[region.ID]),
 			"host_groups": groups,
+		}
+		if native != nil {
+			network[nativeMember] = native
 		}
 		// The region's display information goes to every Agent node: an
 		// Agent passes it to its kernel only when the kernel lists
@@ -1353,8 +1369,9 @@ func nodeMember(db *gorm.DB, node agentcontrol.AgentNode) (map[string]any, error
 // the report is not a member's status and nothing else of it is stored.
 func memberlessPayload(payload []byte) ([]byte, error) {
 	var shape struct {
-		Platform string   `json:"platform"`
-		Features []string `json:"features"`
+		Platform       string   `json:"platform"`
+		Features       []string `json:"features"`
+		KernelFeatures []string `json:"kernel_features"`
 	}
 	if err := json.Unmarshal(payload, &shape); err != nil {
 		return nil, invalid("payload: a JSON object with a networks array")
@@ -1372,6 +1389,11 @@ func memberlessPayload(payload []byte) ([]byte, error) {
 			names = append(names, name)
 		}
 		kept["features"] = names
+	}
+	// The kernel's capabilities decide whether the node may join a network
+	// that runs the native protocol.
+	if len(shape.KernelFeatures) > 0 {
+		kept["kernel_features"] = shape.KernelFeatures[:min(len(shape.KernelFeatures), MaxFeatures)]
 	}
 	return json.Marshal(kept)
 }

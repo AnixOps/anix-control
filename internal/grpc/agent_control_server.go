@@ -1354,6 +1354,9 @@ func (s *AgentControlGRPCServer) sessionCapabilities(principal agentPrincipal, a
 		agentcontrol.Negotiated(agent, capabilities, agentcontrol.CapabilityPackageReports) {
 		capabilities = append(capabilities, &agentv1pb.Capability{Name: agentcontrol.CapabilityMeshLegacyForwarding, Version: agentcontrol.CapabilityVersionV1})
 	}
+	if servesMeshNative(principal.Node, agent) {
+		capabilities = append(capabilities, &agentv1pb.Capability{Name: agentcontrol.CapabilityMeshNative, Version: agentcontrol.CapabilityVersionV1})
+	}
 	if servesArtifacts(principal, agent) {
 		capabilities = append(capabilities, &agentv1pb.Capability{Name: agentcontrol.CapabilityArtifacts, Version: agentcontrol.CapabilityVersionV1})
 	}
