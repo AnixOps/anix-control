@@ -16,6 +16,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/backup"
 	"github.com/AnixOps/anix-control/v5/internal/config"
 	"github.com/AnixOps/anix-control/v5/internal/database"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -362,6 +363,9 @@ func (c *backupCommand) restore(arguments []string) int {
 	})
 	if err != nil {
 		return c.fail(err)
+	}
+	if err := meshnative.MarkRestored(cfg.DataDir); err != nil {
+		return c.fail(fmt.Errorf("the backup was restored, but not marked as restored: %w", err))
 	}
 	manifest := result.Manifest
 	c.printf("Restored %s (%s of %s, Control %s, schema %04d, from %s).\n", positional[0], manifest.Type,

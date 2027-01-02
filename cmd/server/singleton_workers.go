@@ -18,6 +18,7 @@ import (
 	grpcserver "github.com/AnixOps/anix-control/v5/internal/grpc"
 	"github.com/AnixOps/anix-control/v5/internal/kernelforward"
 	"github.com/AnixOps/anix-control/v5/internal/kernelnodeops"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/reachprobe"
 	"github.com/AnixOps/anix-control/v5/internal/realitytarget"
 	"github.com/AnixOps/anix-control/v5/internal/retention"
@@ -110,6 +111,10 @@ func runSingletonWorkers(ctx context.Context) {
 	// The remote traffic category lists (internal/destinationstats): each
 	// enabled source fetched again after its refresh_hours.
 	run((&destinationstats.SourceWorker{Service: &destinationstats.Service{DB: database.Get()}}).Run)
+	// The native mesh network graphs (internal/meshnative, dev channel):
+	// changes are signed within a minute, and each graph again before it
+	// ages.
+	run((&meshnative.Publisher{DB: database.Get()}).Run)
 	// Backups (internal/backup): the daily bundle at the panel's time
 	// between 03:00 and 05:00, its verification and the retention; at its
 	// start it verifies the pre-migration bundle of this start.
