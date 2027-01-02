@@ -34,6 +34,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/kernelnodeops"
 	"github.com/AnixOps/anix-control/v5/internal/lease"
 	"github.com/AnixOps/anix-control/v5/internal/logging"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/panelcert"
 	"github.com/AnixOps/anix-control/v5/internal/plugincontrol"
 	"github.com/AnixOps/anix-control/v5/internal/pluginhost"
@@ -454,6 +455,13 @@ func run() int {
 
 	if err := bootstrapDatabase(context.Background(), cfg); err != nil {
 		log.Fatalf("Failed to prepare database: %v", err)
+	}
+	// A restored database (backup restore) is behind the native mesh versions
+	// and node ids already given out.
+	if serverStart {
+		if err := meshnative.ApplyRestore(context.Background(), database.Get(), cfg.DataDir); err != nil {
+			log.Fatalf("Failed to advance the counters of the restored database: %v", err)
+		}
 	}
 	if migrateOnly {
 		log.Println("Database schema and seed data are up to date; migrate finished.")
