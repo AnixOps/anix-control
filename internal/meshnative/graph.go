@@ -189,7 +189,10 @@ func reissue(tx *gorm.DB, network model.MeshNativeNetwork, profiles map[string]p
 		next := *c
 		p.certificate(&next)
 		restored := row.Generation < node.Generation
-		if !restored && c.Role == next.Role && c.Caps == next.Caps && c.VAddr4 == next.VAddr4 &&
+		// Retract revoked it for a grant that shrank and has grown back
+		// since: no graph lists it, so the member needs a new one.
+		revoked := row.Generation < minimum[node.NodeID]
+		if !restored && !revoked && c.Role == next.Role && c.Caps == next.Caps && c.VAddr4 == next.VAddr4 &&
 			slices.Equal(c.AllowedSources, next.AllowedSources) && slices.Equal(c.Advertise, next.Advertise) {
 			continue
 		}

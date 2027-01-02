@@ -1521,7 +1521,14 @@ func changeLast(ctx context.Context, db *gorm.DB, last string, write func(tx *go
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		err = db.Transaction(func(tx *gorm.DB) error { return withBridgeHolds(tx, write) })
+		err = db.Transaction(func(tx *gorm.DB) error {
+			if err := withBridgeHolds(tx, write); err != nil {
+				return err
+			}
+			// The native protocol revokes what the change took away in the
+			// same transaction.
+			return meshnative.Retract(tx, time.Now())
+		})
 		if err == nil || !isUniqueViolation(err) && !isRetryable(err) {
 			break
 		}
@@ -1544,6 +1551,7 @@ func changeLast(ctx context.Context, db *gorm.DB, last string, write func(tx *go
 	if err != nil {
 		return err
 	}
+	meshnative.PublishPending(ctx, db, time.Now())
 	after, err := memberNodes(db)
 	if err != nil {
 		return err

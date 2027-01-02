@@ -91,7 +91,7 @@ func newFixture(t *testing.T) *fixture {
 	meshsecrettest.Use(t)
 	db := openFixtureDB(t)
 	f := &fixture{t: t, db: db, now: time.Now().UTC().Truncate(time.Second)}
-	require.NoError(t, db.Model(&model.MeshRegion{ID: 1}).Updates(map[string]any{"code": "cn", "cidr": "10.150.0.0/16"}).Error)
+	require.NoError(t, db.Model(&model.MeshRegion{ID: 1}).Updates(map[string]any{"code": "cn", "cidr": "10.150.0.0/16", "enabled": true}).Error)
 	require.NoError(t, db.Create(&model.Node{ID: 1, Name: "n1", Host: "192.0.2.1"}).Error)
 	require.NoError(t, db.Create(&model.MeshMember{RegionID: 1, NodeRef: "proxy-1", Address: "10.150.0.1", Home: true, Boundary: true, CreatedAt: f.now}).Error)
 	address := "10.150.128.1"

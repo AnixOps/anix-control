@@ -2,8 +2,10 @@ package kernelnodeops
 
 import (
 	"context"
+	"time"
 
 	kernelnodeopsv1 "github.com/AnixOps/anix-control/sdk/api/kernelnodeops/v1"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/service"
 	"gorm.io/gorm"
 )
@@ -77,6 +79,7 @@ func (r *Retirements) retireNode(ctx context.Context, run *Run) Outcome {
 	if !ok {
 		return outcome
 	}
+	meshnative.PublishPending(ctx, run.engine.DB, time.Now())
 	return Succeeded(retireResult(counts))
 }
 

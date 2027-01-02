@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -120,6 +121,9 @@ func ApproveDeviceSubnets(ctx context.Context, db *gorm.DB, deviceID uint, subne
 		approved = request.Subnets
 		return clearRequest(tx, row, request, now)
 	})
+	if err == nil {
+		meshnative.PublishPending(ctx, db, now)
+	}
 	return approved, err
 }
 

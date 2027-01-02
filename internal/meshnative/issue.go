@@ -232,6 +232,15 @@ func issuing(tx *gorm.DB, network model.MeshNativeNetwork, memberRef string) (pr
 	default:
 		return profile{}, node, ErrNoNetwork
 	}
+	// The members of a disabled region get no network: nothing is issued in
+	// it. Their certificates are not revoked, as the region may come back.
+	var disabled int64
+	if err := tx.Model(&model.MeshRegion{}).Where("id = ? AND enabled = ?", network.RegionID, false).Count(&disabled).Error; err != nil {
+		return profile{}, node, err
+	}
+	if disabled > 0 {
+		return profile{}, node, ErrNoNetwork
+	}
 	profiles, err := memberProfiles(tx, network)
 	if err != nil {
 		return profile{}, node, err

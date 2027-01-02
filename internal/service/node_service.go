@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/cache"
 	"github.com/AnixOps/anix-control/v5/internal/database"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/nodesecrets"
 	"github.com/AnixOps/anix-control/v5/internal/quota"
@@ -448,7 +450,7 @@ func (s *NodeService) validateParentID(nodeID uint, parentID *uint) error {
 // and the agent certificates, is RetireProxyNodeTx, which
 // RetireNode runs too; the node row goes with it in the same transaction.
 func (s *NodeService) DeleteNode(id uint) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := RetireProxyNodeTx(tx, id); err != nil {
 			return err
 		}
@@ -457,6 +459,10 @@ func (s *NodeService) DeleteNode(id uint) error {
 		}
 		return nodesecrets.Sync(tx, nodesecrets.TableNode, id)
 	})
+	if err == nil {
+		meshnative.PublishPending(context.Background(), s.db, time.Now())
+	}
+	return err
 }
 
 // ========== 节点自动注册 ==========

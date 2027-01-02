@@ -3,13 +3,33 @@ package meshregion
 import (
 	"context"
 
+	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"gorm.io/gorm"
 )
 
-// The native network graphs carry the intranet names (R28) of this package,
-// which meshnative cannot import.
-func init() { meshnative.NameSource = nativeNames }
+// The native network graphs carry the intranet names (R28) of this package, and
+// a suspension changes its native_keys; meshnative cannot import it.
+func init() {
+	meshnative.NameSource = nativeNames
+	meshnative.AdmissionChanged = notifyMembers
+}
+
+// notifyMembers tells the listeners about every node that is a member.
+func notifyMembers(ctx context.Context, db *gorm.DB) error {
+	refs, err := memberNodes(db.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	nodes := make([]agentcontrol.AgentNode, 0, len(refs))
+	for ref := range refs {
+		if node, err := agentcontrol.ParseAgentNode(ref); err == nil {
+			nodes = append(nodes, node)
+		}
+	}
+	notify(nodes)
+	return nil
+}
 
 func nativeNames(ctx context.Context, db *gorm.DB, regionCode string) (map[string]string, error) {
 	list, err := Names(ctx, db)

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"sort"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -59,39 +60,52 @@ func reportedKeys(payload []byte) map[string]string {
 
 // nativeKeys answers the native_keys of the region networks regionIDs, by
 // region id: the keys of its members and of its devices that hold a device
-// token, sorted and without repeats.
+// token, without those the native protocol suspends, sorted and without
+// repeats.
 func nativeKeys(db *gorm.DB, regionIDs []uint) (map[uint][]string, error) {
 	if len(regionIDs) == 0 {
 		return map[uint][]string{}, nil
 	}
-	var rows []struct {
+	suspended, err := meshnative.SuspendedMembers(db, regionIDs)
+	if err != nil {
+		return nil, err
+	}
+	var members []struct {
 		RegionID  uint
+		NodeRef   string
 		StaticKey string
 	}
-	if err := db.Model(&model.MeshMember{}).Select("region_id", "static_key").
-		Where("region_id IN ? AND static_key IS NOT NULL AND static_key <> ''", regionIDs).Scan(&rows).Error; err != nil {
+	if err := db.Model(&model.MeshMember{}).Select("region_id", "node_ref", "static_key").
+		Where("region_id IN ? AND static_key IS NOT NULL AND static_key <> ''", regionIDs).Scan(&members).Error; err != nil {
 		return nil, err
 	}
 	var devices []struct {
+		ID        uint
 		RegionID  uint
 		StaticKey string
 	}
-	if err := db.Model(&model.MeshDevice{}).Select("region_id", "static_key").
+	if err := db.Model(&model.MeshDevice{}).Select("id", "region_id", "static_key").
 		Where("region_id IN ? AND static_key IS NOT NULL AND static_key <> '' AND id IN (?)", regionIDs, db.Model(&model.MeshDeviceToken{}).Select("device_id")).
 		Scan(&devices).Error; err != nil {
 		return nil, err
 	}
-	rows = append(rows, devices...)
 	seen := map[uint]map[string]bool{}
 	keys := map[uint][]string{}
-	for _, row := range rows {
-		if seen[row.RegionID] == nil {
-			seen[row.RegionID] = map[string]bool{}
+	add := func(regionID uint, ref, key string) {
+		if suspended[regionID][ref] || seen[regionID][key] {
+			return
 		}
-		if !seen[row.RegionID][row.StaticKey] {
-			seen[row.RegionID][row.StaticKey] = true
-			keys[row.RegionID] = append(keys[row.RegionID], row.StaticKey)
+		if seen[regionID] == nil {
+			seen[regionID] = map[string]bool{}
 		}
+		seen[regionID][key] = true
+		keys[regionID] = append(keys[regionID], key)
+	}
+	for _, m := range members {
+		add(m.RegionID, meshnative.NodeMember(m.NodeRef), m.StaticKey)
+	}
+	for _, d := range devices {
+		add(d.RegionID, meshnative.DeviceMember(d.ID), d.StaticKey)
 	}
 	for _, list := range keys {
 		sort.Strings(list)
