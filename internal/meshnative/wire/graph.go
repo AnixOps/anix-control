@@ -385,20 +385,38 @@ func (g *Graph) RootMessage() ([]byte, error) {
 //
 // Replicas must sign a version once and share the result: equal content signed
 // with equal keys yields equal bytes here, but differing timestamps do not.
+//
+// The directory record of this network must carry the hash of the signing key
+// (§11.4 item 8): a node that moves here pins it and gives up on a mismatch.
 func (g *Graph) Sign(keyID uint8, ca ed25519.PrivateKey) (*SignedGraph, error) {
 	if err := g.Validate(); err != nil {
 		return nil, err
 	}
-	return g.sign(g.layout(), keyID, ca)
+	signed, err := g.sign(g.layout(), keyID, ca)
+	if err != nil {
+		return nil, err
+	}
+	for _, region := range g.Regions {
+		if region.NetworkID == g.NetworkID && region.CAKeyHash != CAKeyHash(ed25519.PublicKey(ca[ed25519.SeedSize:])) {
+			return nil, graphError("the directory lists another CA key for this network")
+		}
+	}
+	return signed, nil
 }
 
 // sign encodes a given page layout.
 func (g *Graph) sign(layout []draft, keyID uint8, ca ed25519.PrivateKey) (*SignedGraph, error) {
-	listed := slices.ContainsFunc(g.CAKeys, func(k CAKey) bool {
+	if len(ca) != ed25519.PrivateKeySize {
+		return nil, ErrSignerKey
+	}
+	listed := slices.IndexFunc(g.CAKeys, func(k CAKey) bool {
 		return k.ID == keyID && k.Public.Equal(ca.Public())
 	})
-	if !listed {
+	if listed < 0 {
 		return nil, graphError(fmt.Sprintf("signing key %d is not in the CA key page", keyID))
+	}
+	if g.CAKeys[listed].NotAfter < g.IssuedAt {
+		return nil, graphError(fmt.Sprintf("signing key %d expired before this version", keyID))
 	}
 	pages, err := seal(layout)
 	if err != nil {
@@ -406,7 +424,10 @@ func (g *Graph) sign(layout []draft, keyID uint8, ca ed25519.PrivateKey) (*Signe
 	}
 	signed := g.manifest(pages)
 	out := &SignedGraph{Hash: digest("manifest", signed), Pages: pages}
-	signature := ed25519.Sign(ca, domain("graph", signed))
+	signature, err := signDomain(ca, domain("graph", signed))
+	if err != nil {
+		return nil, err
+	}
 	signatures := append([]byte{0, keyID}, signature...)
 	count := byte(1)
 	if g.Root != nil {

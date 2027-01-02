@@ -163,11 +163,10 @@ func TestSignatureVectors(t *testing.T) {
 	}
 }
 
-// The subgroup check refuses small order, mixed order and non canonical keys.
-func TestPublicKeyAdmission(t *testing.T) {
+// mixedOrderKey is an honest key plus the point of order two.
+func mixedOrderKey(t *testing.T) [32]byte {
+	t.Helper()
 	good := vectorPublic("member")
-	require.NoError(t, CheckSigningKey(good[:]))
-
 	point, ok := decodePoint(good[:])
 	require.True(t, ok)
 	orderTwo := edPoint{big.NewInt(0), fieldSub(big.NewInt(0), big.NewInt(1)), big.NewInt(1), big.NewInt(0)}
@@ -177,6 +176,27 @@ func TestPublicKeyAdmission(t *testing.T) {
 	encoded := little32(y.SetBit(y, 255, x.Bit(0)))
 	_, ok = decodePoint(encoded[:])
 	require.True(t, ok, "the mixed order point is on the curve")
+	return encoded
+}
+
+func TestCertificateSignRefuses(t *testing.T) {
+	c := typical()
+	mixed := append(append(ed25519.PrivateKey{}, vectorKey("CA 7")[:32]...), vectorKey("CA 19")[32:]...)
+	for name, key := range map[string]ed25519.PrivateKey{"none": nil, "short": make([]byte, 32), "mixed halves": mixed} {
+		_, err := c.Sign(key)
+		assert.ErrorIs(t, err, ErrSignerKey, name)
+	}
+	c.Generation = 1<<32 - 1
+	_, err := c.Sign(vectorKey("CA 7"))
+	assert.ErrorIs(t, err, ErrCertificate)
+}
+
+// The subgroup check refuses small order, mixed order and non canonical keys.
+func TestPublicKeyAdmission(t *testing.T) {
+	good := vectorPublic("member")
+	require.NoError(t, CheckSigningKey(good[:]))
+
+	encoded := mixedOrderKey(t)
 
 	for name, key := range map[string][32]byte{
 		"zero":            {},

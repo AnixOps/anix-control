@@ -436,3 +436,150 @@ func TestSignRefuses(t *testing.T) {
 	_, err = g.Sign(7, vectorKey("CA 7"))
 	assert.NoError(t, err)
 }
+
+// Each case mirrors content that a graph the kernel rejects would carry.
+func TestValidateRefusesKernelRejects(t *testing.T) {
+	revoke := func(node, generation uint32, since uint64) Revocation {
+		return Revocation{NodeID: node, MinGeneration: generation, Since: since}
+	}
+	rule := func(change func(*Rule)) func(*Graph) {
+		return func(g *Graph) {
+			r := baseRule()
+			change(&r)
+			g.ACL.Rules = []Rule{r}
+		}
+	}
+	// The members are 5 (peer) and 0x01020304 (target).
+	const target = 0x01020304
+	for name, change := range map[string]func(*Graph){
+		"version zero":     func(g *Graph) { g.Version = 0 },
+		"version too high": func(g *Graph) { g.Version = 1<<62 + 1 },
+		"empty window":     func(g *Graph) { g.ValidUntil = g.IssuedAt },
+		"root above version": func(g *Graph) {
+			g.Root = &RootAttestation{Version: g.Version + 1, SignedAt: g.IssuedAt}
+		},
+		"root signed in future": func(g *Graph) {
+			g.Root = &RootAttestation{Version: g.Version, SignedAt: g.IssuedAt + 301}
+		},
+		"root unsigned time": func(g *Graph) { g.Root = &RootAttestation{Version: g.Version} },
+		"no CA key":          func(g *Graph) { g.CAKeys = nil },
+		"three CA keys":      func(g *Graph) { g.CAKeys = caKeys(vectorStart+365*day, 7, 19, 20) },
+		"CA key order":       func(g *Graph) { g.CAKeys = caKeys(vectorStart+365*day, 19, 7) },
+		"CA key repeated":    func(g *Graph) { g.CAKeys[1].Public = g.CAKeys[0].Public },
+		"CA key mixed order": func(g *Graph) { k := mixedOrderKey(t); g.CAKeys[1].Public = k[:] },
+
+		"region order":         func(g *Graph) { g.Regions = []Region{awayRegion(), homeRegion()} },
+		"region network twice": func(g *Graph) { g.Regions = append(g.Regions, region("r02", homeNetwork, nil)) },
+		"subnet order":         func(g *Graph) { g.Regions[0].Subnets = prefixes("10.40.0.0/16", "10.20.0.0/16") },
+		"five subnets": func(g *Graph) {
+			g.Regions[0].Subnets = prefixes("10.20.0.0/16", "10.21.0.0/16", "10.22.0.0/16", "10.23.0.0/16", "10.24.0.0/16")
+		},
+		"border order":      func(g *Graph) { g.Regions[0] = region("r01", homeNetwork, prefixes("10.20.0.0/16"), 901, 900) },
+		"border low order":  func(g *Graph) { g.Regions[0].Borders[0].StaticPublic = small32(1) },
+		"border endpoints":  func(g *Graph) { g.Regions[0].Borders[0].Endpoints = make([]Endpoint, 5) },
+		"node zero":         func(g *Graph) { g.Members[0].NodeID = 0 },
+		"reserved flag":     func(g *Graph) { g.Members[0].Flags |= 8 },
+		"role":              func(g *Graph) { g.Members[0].Role = 4 },
+		"reserved cap":      func(g *Graph) { g.Members[0].Caps = 64 },
+		"native only dual":  func(g *Graph) { g.Members[0].Flags |= MemberCompat },
+		"transit alone":     func(g *Graph) { g.Members[0].Flags |= MemberTransit },
+		"no address":        func(g *Graph) { g.Members[0].VAddr4 = netip.Addr{} },
+		"foreign address":   func(g *Graph) { g.Members[0].VAddr4 = netip.MustParseAddr("10.30.0.1") },
+		"host label":        func(g *Graph) { g.Members[0].Hostname = "-peer" },
+		"upper case label":  func(g *Graph) { g.Members[0].Hostname = "Peer" },
+		"carrier":           func(g *Graph) { g.Members[0].Endpoints[0].Carrier = 4 },
+		"endpoint repeated": func(g *Graph) { g.Members[0].Endpoints = []Endpoint{endpoint("10.20.0.9"), endpoint("10.20.0.9")} },
+		"same signing key":  func(g *Graph) { g.Members[0].SignPublic = g.Members[1].SignPublic },
+		"mixed order key":   func(g *Graph) { g.Members[0].SignPublic = mixedOrderKey(t) },
+		"low order key":     func(g *Graph) { g.Members[0].StaticPublic = small32(0) },
+		"advertise order":   func(g *Graph) { g.Members[0].Advertise = prefixes("192.168.20.0/24", "192.168.10.0/24") },
+		"advertise twice":   func(g *Graph) { g.Members[0].Advertise = prefixes("192.168.10.0/24", "192.168.10.0/24") },
+		"compat advertises": func(g *Graph) {
+			g.Members[0] = compatMember()
+			g.Members[0].Advertise = prefixes("192.168.10.0/24")
+		},
+		"compat with key": func(g *Graph) {
+			g.Members[0] = compatMember()
+			g.Members[0].StaticPublic = small32(1000)
+		},
+
+		"relay order":  func(g *Graph) { g.Relays = []Relay{{5, "r01"}, {4, "r01"}} },
+		"relay region": func(g *Graph) { g.Relays = []Relay{{5, ""}} },
+		"name order":   func(g *Graph) { g.Names = []Name{printer(5, "10.20.9.9/32", "b"), printer(5, "10.20.9.9/32", "a")} },
+		"name network": func(g *Graph) { g.Names = []Name{printer(5, "10.20.9.0/24", "a")} },
+		"name empty":   func(g *Graph) { g.Names = []Name{printer(5, "10.20.9.9/32", "")} },
+
+		"rule action":        rule(func(r *Rule) { r.Action = 2 }),
+		"rule protocol":      rule(func(r *Rule) { r.Protocol, r.Ports = 58, nil }),
+		"rule ports on any":  rule(func(r *Rule) { r.Protocol = 0 }),
+		"rule forwarded":     rule(func(r *Rule) { r.ForwardedOK = true }),
+		"rule port reversed": rule(func(r *Rule) { r.Ports = []PortRange{{80, 22}} }),
+		"rule port order":    rule(func(r *Rule) { r.Ports = []PortRange{{80, 80}, {22, 22}} }),
+		"rule prefix order":  rule(func(r *Rule) { r.DstPrefixes = prefixes("10.20.9.0/24", "10.20.8.0/24") }),
+		"rule public prefix": rule(func(r *Rule) { r.SrcPrefixes = prefixes("8.8.8.0/24") }),
+		"rule group twice":   rule(func(r *Rule) { r.DstGroups = []uint16{1, 1} }),
+		"too many rules":     func(g *Graph) { g.ACL.Rules = make([]Rule, 513) },
+
+		"revocation order":  func(g *Graph) { g.Revocations = []Revocation{revoke(6, 1, 10), revoke(5, 1, 10)} },
+		"revocation twice":  func(g *Graph) { g.Revocations = []Revocation{revoke(5, 1, 9), revoke(5, 1, 10)} },
+		"revocation type":   func(g *Graph) { g.Revocations = []Revocation{{Type: 2}} },
+		"future suspension": func(g *Graph) { g.Suspensions = []Suspension{{5, 11}} },
+		"suspension twice":  func(g *Graph) { g.Suspensions = []Suspension{{5, 9}, {5, 10}} },
+
+		"renewal unknown": func(g *Graph) { g.Renewals = []Renewal{{NodeID: 6}} },
+		"renewal of compat": func(g *Graph) {
+			g.Members[0] = compatMember()
+			g.Renewals = []Renewal{{NodeID: 5}}
+		},
+		"five transitions": func(g *Graph) {
+			for n := range byte(4) {
+				g.Renewals = append(g.Renewals, Renewal{NodeID: 5, PrevCertHash: [32]byte{n}})
+			}
+			g.Rotations = []Rotation{{NodeID: 5, PrevStaticPublic: small32(1001), PrevSignPublic: vectorPublic("old")}}
+		},
+		"rotation foreign key": func(g *Graph) {
+			g.Rotations = []Rotation{{NodeID: 5, PrevStaticPublic: g.Members[1].StaticPublic, PrevSignPublic: vectorPublic("old")}}
+		},
+		"rotations share key": func(g *Graph) {
+			g.Rotations = []Rotation{
+				{NodeID: 5, PrevStaticPublic: small32(1001), PrevSignPublic: vectorPublic("old")},
+				{NodeID: target, PrevStaticPublic: small32(1001), PrevSignPublic: vectorPublic("older")},
+			}
+		},
+	} {
+		g := baseGraph(t).Graph
+		g.Regions = []Region{homeRegion()}
+		g.Members = []Member{peerMember(t), targetMember(t, "typical")}
+		require.NoError(t, g.Validate())
+		change(&g)
+		assert.ErrorIs(t, g.Validate(), ErrGraph, name)
+	}
+}
+
+func TestSignRefusesUnusableKeys(t *testing.T) {
+	valid := func() Graph {
+		g := baseGraph(t).Graph
+		g.Regions = []Region{homeRegion()}
+		g.Members = []Member{peerMember(t)}
+		return g
+	}
+	g := valid()
+	mixed := append(append(ed25519.PrivateKey{}, vectorKey("CA 19")[:32]...), vectorKey("CA 7")[32:]...)
+	for name, key := range map[string]ed25519.PrivateKey{"none": nil, "mixed halves": mixed} {
+		_, err := g.Sign(7, key)
+		assert.ErrorIs(t, err, ErrSignerKey, name)
+	}
+	_, err := g.Sign(19, vectorKey("CA 19"))
+	assert.ErrorIs(t, err, ErrGraph, "the directory lists the other CA key")
+	g.Regions[0].CAKeyHash = CAKeyHash(g.CAKeys[1].Public)
+	_, err = g.Sign(19, vectorKey("CA 19"))
+	assert.NoError(t, err)
+
+	g = valid()
+	g.CAKeys[0].NotAfter = g.IssuedAt - 1
+	_, err = g.Sign(7, vectorKey("CA 7"))
+	assert.ErrorIs(t, err, ErrGraph, "expired signing key")
+	g.CAKeys[0].NotAfter = g.IssuedAt
+	_, err = g.Sign(7, vectorKey("CA 7"))
+	assert.NoError(t, err)
+}

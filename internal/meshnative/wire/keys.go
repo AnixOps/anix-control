@@ -15,6 +15,7 @@ import (
 var (
 	ErrPublicKey = errors.New("mesh native: inadmissible public key")
 	ErrSignature = errors.New("mesh native: invalid signature")
+	ErrSignerKey = errors.New("mesh native: malformed signing private key")
 )
 
 // Edwards25519 arithmetic for the admission of public values (§2.2 rule 11).
@@ -172,6 +173,16 @@ func CheckStaticKey(public []byte) error {
 		}
 	}
 	return nil
+}
+
+// signDomain signs with a private key whose two halves belong together. The
+// public half enters the signature hash, so a damaged or mixed up key would
+// yield signatures that no node accepts and that can reveal the private half.
+func signDomain(key ed25519.PrivateKey, message []byte) ([]byte, error) {
+	if len(key) != ed25519.PrivateKeySize || !key.Equal(ed25519.NewKeyFromSeed(key.Seed())) {
+		return nil, ErrSignerKey
+	}
+	return ed25519.Sign(key, message), nil
 }
 
 // Verify checks one Ed25519 signature with the rules of §2.2: an admitted key,

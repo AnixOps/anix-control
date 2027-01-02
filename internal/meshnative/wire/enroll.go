@@ -3,6 +3,7 @@ package wire
 import (
 	"errors"
 	"fmt"
+	"math"
 )
 
 // ErrEnroll reports an enrollment or renewal request the panel must refuse.
@@ -18,10 +19,13 @@ const enrollSkew = 300
 // a u64. On the wire sig follows the fields and auth_sig, when present,
 // follows sig; both sign the fields only.
 type EnrollRequest struct {
-	NetworkID           [16]byte
-	InstanceID          string
-	StaticPublic        [32]byte
-	SignPublic          [32]byte
+	NetworkID    [16]byte
+	InstanceID   string
+	StaticPublic [32]byte
+	SignPublic   [32]byte
+	// RequestedGeneration is the node's wish. The caller decides the issued
+	// generation and must not copy an arbitrary request: a large one would use
+	// up the numbers that revocation by generation needs.
 	RequestedGeneration uint32
 	// CredentialID is zero in a renewal.
 	CredentialID [16]byte
@@ -93,7 +97,10 @@ type EnrollPolicy struct {
 // acceptable without them: PanelNonce was issued to this node in the last ten
 // minutes and is consumed once, CredentialID (first enrollment) is a live
 // credential of this network, InstanceID matches the credential or the node,
-// and no other node holds StaticPublic or SignPublic.
+// the node is neither revoked nor suspended, StaticKeyHash(StaticPublic) is not
+// revoked, and no other node holds StaticPublic or SignPublic, neither as its
+// current key nor as a previous key in a Rotation. Graph.Validate refuses such
+// a repeated key, so storing one would block every later graph of the network.
 func (r *EnrollRequest) Verify(policy EnrollPolicy) error {
 	fail := func(reason string) error { return fmt.Errorf("%w: %s", ErrEnroll, reason) }
 	switch {
@@ -101,16 +108,19 @@ func (r *EnrollRequest) Verify(policy EnrollPolicy) error {
 		return fail("network")
 	case !validInstanceID(r.InstanceID):
 		return fail("instance id")
-	case CheckStaticKey(r.StaticPublic[:]) != nil:
-		return fail("static public key")
-	case CheckSigningKey(r.SignPublic[:]) != nil:
-		return fail("signing public key")
 	case r.Timestamp+enrollSkew < policy.Now || r.Timestamp > policy.Now+enrollSkew:
 		return fail("time")
 	case (r.CredentialID == [16]byte{}) != (policy.Current != nil):
 		return fail("credential id")
 	case policy.Current != nil && r.RequestedGeneration <= policy.Current.Generation:
 		return fail("generation")
+	case r.RequestedGeneration == math.MaxUint32:
+		return fail("generation")
+	// The subgroup check is the expensive one, so it comes last.
+	case CheckStaticKey(r.StaticPublic[:]) != nil:
+		return fail("static public key")
+	case CheckSigningKey(r.SignPublic[:]) != nil:
+		return fail("signing public key")
 	}
 	message := r.SigningMessage()
 	if err := Verify(r.SignPublic[:], message, r.Signature); err != nil {

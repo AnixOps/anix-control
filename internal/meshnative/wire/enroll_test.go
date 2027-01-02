@@ -48,6 +48,8 @@ func TestEnrollVerify(t *testing.T) {
 		"future":        func(r *EnrollRequest) { r.Timestamp = vectorStart + 601 },
 		"low order key": func(r *EnrollRequest) { r.StaticPublic = small32(1) },
 		"identity key":  func(r *EnrollRequest) { r.SignPublic = small32(1) },
+		"generation":    func(r *EnrollRequest) { r.RequestedGeneration = 1<<32 - 1 },
+		"mixed order":   func(r *EnrollRequest) { r.SignPublic = mixedOrderKey(t) },
 		"no credential": func(r *EnrollRequest) { r.CredentialID = [16]byte{} },
 	} {
 		r := enrollRequest()
@@ -65,8 +67,10 @@ func TestEnrollVerify(t *testing.T) {
 	renewal := enrollRequest()
 	renewal.CredentialID, renewal.RequestedGeneration = [16]byte{}, 4
 	renewal = signRequest(renewal, "member")
+	assert.ErrorIs(t, renewal.Verify(policy), ErrEnroll, "a renewal is no first enrollment")
 	policy.Current = &EnrolledIdentity{SignPublic: vectorPublic("member"), Generation: 3}
 	require.NoError(t, renewal.Verify(policy))
+	assert.ErrorIs(t, first.Verify(policy), ErrEnroll, "a first enrollment is no renewal")
 	policy.Current.Generation = 4
 	assert.ErrorIs(t, renewal.Verify(policy), ErrEnroll)
 

@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"slices"
 )
@@ -216,12 +217,23 @@ func (c *Certificate) body() []byte {
 
 // Sign validates the certificate and returns its signed wire form. ca is the
 // network CA key that CAKeyID names.
+//
+// The last generation is refused: no later certificate could replace it, and a
+// revocation by generation could not single it out, because min_generation
+// 0xffffffff revokes the whole node (§2.7).
 func (c *Certificate) Sign(ca ed25519.PrivateKey) ([]byte, error) {
 	if err := c.Validate(); err != nil {
 		return nil, err
 	}
+	if c.Generation == math.MaxUint32 {
+		return nil, certificateError("generation")
+	}
 	b := c.body()
-	return append(b, ed25519.Sign(ca, domain("cert", b))...), nil
+	signature, err := signDomain(ca, domain("cert", b))
+	if err != nil {
+		return nil, err
+	}
+	return append(b, signature...), nil
 }
 
 // VerifyCertificate decodes a certificate and checks the CA signature. It
