@@ -39,6 +39,7 @@ import (
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/bigcloud"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -600,7 +601,7 @@ func RotateRegionSecret(ctx context.Context, db *gorm.DB, id uint, now time.Time
 }
 
 // DeleteRegion deletes a region that is no node's home region; the boundary
-// nodes leave it.
+// nodes leave it. Its native network goes with it, CA keys included.
 func DeleteRegion(ctx context.Context, db *gorm.DB, id uint) error {
 	return change(ctx, db, func(tx *gorm.DB) error {
 		// Locked first, so that no member or device joins the region
@@ -630,6 +631,11 @@ func DeleteRegion(ctx context.Context, db *gorm.DB, id uint) error {
 			return err
 		}
 		if err := tx.Where("region_id = ? AND used_at IS NULL", id).Delete(&model.MeshEnrollment{}).Error; err != nil {
+			return err
+		}
+		// Nothing can name the native network again: its sealed CA keys go
+		// with the region.
+		if err := meshnative.DeleteNetwork(tx, id); err != nil {
 			return err
 		}
 		return tx.Delete(&row).Error

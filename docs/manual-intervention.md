@@ -53,6 +53,10 @@ Database backups taken before migration 0061 (mesh network key sealing) hold net
 
 Migration 0062 (sealing with version and root key in the additional data, hash MACs) needs the root key whenever a sealed mesh key or a reported configuration hash exists: without `root.key` (data_dir) or `module_runtime.ca_kek` the upgrade stops and changes nothing. 0062 cannot be rolled back: an earlier release cannot open the new sealed values, holds every mesh node and pushes their configuration again.
 
+`v5_mesh_native_ca_key.private_sealed` (migration 0072, native mesh CA private keys) is likewise only as strong as the protection of the `root.key` in the same backup: whoever holds both can sign certificates and network graphs for the network. Deleting a region removes its CA keys from the database, not from earlier backups.
+
+Restoring a backup also sets back the counters of the native mesh protocol (graph version, node ids, certificate generations), while members refuse a graph whose version is not above the one they hold, and a node id given out after the backup could go to another member. The protocol is still behind the dev-channel feature `mesh-native`; the restore must advance these counters before it is released.
+
 Region keys can be rotated (`rotate-secret`). Legacy network keys cannot be rotated by the panel alone; control access to the old backups.
 
 Required evidence before production migration:

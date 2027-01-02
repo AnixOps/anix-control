@@ -94,10 +94,14 @@ type AgentControlConnection struct {
 	stream         agentv1pb.AgentControlService_ControlStreamServer
 	// sendMu orders desired-state changes with their writes (dispatch,
 	// cancellation, replay); the writer serializes the writes themselves.
-	sendMu     sync.Mutex
-	writerOnce sync.Once
-	out        *agentWriter
-	stateMu    sync.RWMutex
+	sendMu sync.Mutex
+	// awaitHelloAck holds every other message until the HelloAck is
+	// written: the session is registered, and so reachable by pushes,
+	// before that. Set before the session is registered.
+	awaitHelloAck bool
+	writerOnce    sync.Once
+	out           *agentWriter
+	stateMu       sync.RWMutex
 	// configNegotiated is whether the session negotiated config.v1; set
 	// before the session is registered. Under configMu, configRevision is
 	// the configuration revision the agent has (its Hello's, then the last
@@ -124,7 +128,7 @@ func (c *AgentControlConnection) send(message *agentv1pb.ControlToAgent) error {
 }
 
 func (c *AgentControlConnection) writer() *agentWriter {
-	c.writerOnce.Do(func() { c.out = newAgentWriter(c.stream) })
+	c.writerOnce.Do(func() { c.out = newAgentWriter(c.stream, c.awaitHelloAck) })
 	return c.out
 }
 
@@ -692,11 +696,19 @@ func (m *AgentControlManager) removeDesiredLocked(nodeID uint32, operationID str
 	}
 }
 
-func (m *AgentControlManager) registerAndReplay(ctx context.Context, connection *AgentControlConnection) error {
+// registerAndReplay registers the session, then writes its HelloAck and the
+// retained operations. Registering first means an Agent that has its HelloAck
+// is connected: a dispatch or cancellation from then on finds the session and
+// waits on sendMu for the replay, instead of failing as "not connected".
+func (m *AgentControlManager) registerAndReplay(ctx context.Context, connection *AgentControlConnection, helloAck *agentv1pb.ControlToAgent) error {
 	connection.sendMu.Lock()
 	defer connection.sendMu.Unlock()
 
 	if err := m.register(ctx, connection); err != nil {
+		return err
+	}
+	if err := connection.send(helloAck); err != nil {
+		m.unregister(connection)
 		return err
 	}
 	if err := m.replayDesiredLocked(connection); err != nil {
@@ -967,6 +979,7 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 		principal:        principal,
 		manager:          manager,
 		stream:           stream,
+		awaitHelloAck:    true,
 	}
 	// The writer stops with the handler (both defers: whichever path returns).
 	defer connection.writer().end(errAgentSessionEnded)
@@ -1006,7 +1019,7 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 	s.recordForwardHello(stream.Context(), connection, agentNode, hello)
 	s.recordNetworkHello(stream.Context(), connection, agentNode, hello)
 
-	if err := connection.send(&agentv1pb.ControlToAgent{
+	helloAck := &agentv1pb.ControlToAgent{
 		RequestId:    first.RequestId,
 		NodeId:       nodeID,
 		Revision:     desiredRevision,
@@ -1020,10 +1033,8 @@ func (s *AgentControlGRPCServer) controlStream(stream agentv1pb.AgentControlServ
 				ServerCapabilities:       cloneCapabilities(connection.ServerCapabilities),
 			},
 		},
-	}); err != nil {
-		return err
 	}
-	if err := manager.registerAndReplay(stream.Context(), connection); err != nil {
+	if err := manager.registerAndReplay(stream.Context(), connection, helloAck); err != nil {
 		return err
 	}
 	defer manager.unregister(connection)

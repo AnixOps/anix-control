@@ -275,6 +275,15 @@ func laterModels() []any {
 		&model.MeshDeviceConflictHold{},    // 0068_mesh_device_conflict_hold
 
 		&model.MeshForwardingSourceGeneration{}, // 0069_mesh_forwarding_source_generation
+		&model.MeshNativeNetwork{},              // 0072_mesh_native
+		&model.MeshNativeCAKey{},                // 0072_mesh_native
+		&model.MeshNativeNode{},                 // 0072_mesh_native
+		&model.MeshNativeCertificate{},          // 0072_mesh_native
+		&model.MeshNativeRevocation{},           // 0072_mesh_native
+		&model.MeshNativeSuspension{},           // 0072_mesh_native
+		&model.MeshNativeGraph{},                // 0072_mesh_native
+		&model.MeshNativePage{},                 // 0072_mesh_native
+		&model.MeshNativeNonce{},                // 0072_mesh_native
 	}
 }
 

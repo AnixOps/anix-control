@@ -485,17 +485,6 @@ func TestAgentControlHeartbeatRejectsOversizedRuntimeObservationEnvelope(t *test
 	require.Zero(t, count)
 }
 
-// requireAgentRegistered waits until node's stream is registered with the
-// manager, which happens just after its HelloAck is sent.
-func requireAgentRegistered(t *testing.T, manager *AgentControlManager, nodeID uint32) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		manager.mu.RLock()
-		defer manager.mu.RUnlock()
-		return manager.connections[nodeID] != nil
-	}, 5*time.Second, 5*time.Millisecond, "the agent stream was not registered")
-}
-
 func TestAgentControlStreamReplaysUnobservedOperationAfterReconnect(t *testing.T) {
 	environment := newAgentControlTestEnvironment(t)
 	firstCtx, cancelFirst := context.WithCancel(environment.authContext(context.Background()))
@@ -504,10 +493,6 @@ func TestAgentControlStreamReplaysUnobservedOperationAfterReconnect(t *testing.T
 	require.NoError(t, firstStream.Send(validAgentHello(uint32(environment.node.ID))))
 	_, err = firstStream.Recv()
 	require.NoError(t, err)
-	// The HelloAck goes out before the stream is registered; a dispatch in
-	// between fails with "not connected" and nothing reaches the stream.
-	requireAgentRegistered(t, environment.manager, uint32(environment.node.ID))
-
 	dispatchResult := make(chan error, 1)
 	go func() {
 		_, dispatchErr := environment.manager.DispatchOperation(context.Background(), uint32(environment.node.ID), &agentv1pb.DesiredOperation{
@@ -622,12 +607,7 @@ func TestAgentControlCancellationRequiresAdvertisedCapability(t *testing.T) {
 	_, err = stream.Recv()
 	require.NoError(t, err)
 
-	// The hello ack can reach the client before the manager registers the
-	// session, so the first cancel may still find the node not connected.
-	require.Eventually(t, func() bool {
-		err = environment.manager.CancelOperation(ctx, uint32(environment.node.ID), "unsupported-cancel", 1)
-		return err != nil && !strings.Contains(err.Error(), "is not connected")
-	}, time.Second, 10*time.Millisecond)
+	err = environment.manager.CancelOperation(ctx, uint32(environment.node.ID), "unsupported-cancel", 1)
 	require.ErrorContains(t, err, "does not advertise capability")
 }
 
@@ -693,8 +673,6 @@ func TestAgentControlDispatchRejectsUnadvertisedCapability(t *testing.T) {
 	require.NoError(t, stream.Send(validAgentHello(uint32(environment.node.ID))))
 	_, err = stream.Recv()
 	require.NoError(t, err)
-	// The HelloAck goes out before the session is registered.
-	requireAgentRegistered(t, environment.manager, uint32(environment.node.ID))
 
 	_, err = environment.manager.DispatchOperation(ctx, uint32(environment.node.ID), &agentv1pb.DesiredOperation{
 		OperationId: "unsupported-operation",
@@ -706,6 +684,66 @@ func TestAgentControlDispatchRejectsUnadvertisedCapability(t *testing.T) {
 	environment.manager.mu.RLock()
 	assert.Empty(t, environment.manager.desired[uint32(environment.node.ID)])
 	environment.manager.mu.RUnlock()
+}
+
+func testHelloAck() *agentv1pb.ControlToAgent {
+	return &agentv1pb.ControlToAgent{Payload: &agentv1pb.ControlToAgent_HelloAck{HelloAck: &agentv1pb.HelloAck{}}}
+}
+
+// An Agent that has its HelloAck is connected: the session is registered
+// before the HelloAck is written, and nothing is written ahead of it.
+func TestAgentControlSessionIsRegisteredWhenTheHelloAckIsWritten(t *testing.T) {
+	manager := NewAgentControlManager()
+	nodeID := uint32(7)
+	stream := &gatedControlStream{entered: make(chan struct{}, 3), gate: make(chan struct{})}
+	connection := &AgentControlConnection{
+		NodeID: nodeID, SessionID: "current-session", Capabilities: []*agentv1pb.Capability{{Name: "agent.ping"}},
+		stream: stream, awaitHelloAck: true,
+	}
+	t.Cleanup(func() { connection.writer().end(errAgentSessionEnded) })
+
+	registered := make(chan error, 1)
+	go func() { registered <- manager.registerAndReplay(context.Background(), connection, testHelloAck()) }()
+	select {
+	case <-stream.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the HelloAck was not written")
+	}
+	_, connected := manager.Connection(nodeID)
+	require.True(t, connected, "the HelloAck is on the wire before the session is registered")
+
+	// A push that finds the session now (it does not take sendMu), and a
+	// dispatch: both wait for the HelloAck instead of failing or overtaking.
+	pushed := make(chan error, 1)
+	go func() { pushed <- connection.send(bulkMessage("push")) }()
+	dispatched := make(chan error, 1)
+	go func() {
+		_, err := manager.DispatchOperation(context.Background(), nodeID, &agentv1pb.DesiredOperation{OperationId: "early", Kind: "agent.ping"})
+		dispatched <- err
+	}()
+	select {
+	case err := <-pushed:
+		t.Fatalf("push did not wait for the HelloAck: %v", err)
+	case err := <-dispatched:
+		t.Fatalf("dispatch did not wait for the HelloAck: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(stream.gate)
+	require.NoError(t, <-registered)
+	require.NoError(t, <-pushed)
+	require.Eventually(t, func() bool {
+		stream.mu.Lock()
+		defer stream.mu.Unlock()
+		return len(stream.sent) == 3
+	}, 5*time.Second, 5*time.Millisecond)
+	stream.mu.Lock()
+	assert.NotNil(t, stream.sent[0].GetHelloAck())
+	stream.mu.Unlock()
+	require.NoError(t, manager.resolveAck(connection, &agentv1pb.OperationAck{
+		OperationId: "early", Accepted: true, SessionId: connection.SessionID, Revision: 1,
+	}))
+	require.NoError(t, <-dispatched)
 }
 
 func TestAgentControlRegisterAndReplaySerializesConcurrentDispatch(t *testing.T) {
@@ -727,7 +765,7 @@ func TestAgentControlRegisterAndReplaySerializesConcurrentDispatch(t *testing.T)
 	}
 
 	replayDone := make(chan error, 1)
-	go func() { replayDone <- manager.registerAndReplay(context.Background(), connection) }()
+	go func() { replayDone <- manager.registerAndReplay(context.Background(), connection, testHelloAck()) }()
 	select {
 	case <-stream.firstSend:
 	case <-time.After(time.Second):
@@ -757,7 +795,7 @@ func TestAgentControlRegisterAndReplaySerializesConcurrentDispatch(t *testing.T)
 	require.Eventually(t, func() bool {
 		stream.mu.Lock()
 		defer stream.mu.Unlock()
-		return len(stream.sent) == 2
+		return len(stream.sent) == 3
 	}, time.Second, 10*time.Millisecond)
 	require.NoError(t, manager.resolveAck(connection, &agentv1pb.OperationAck{
 		OperationId: "live-2",
@@ -767,8 +805,9 @@ func TestAgentControlRegisterAndReplaySerializesConcurrentDispatch(t *testing.T)
 	}))
 	require.NoError(t, <-dispatchDone)
 	stream.mu.Lock()
-	assert.Equal(t, "replay-1", stream.sent[0].GetDesiredOperation().OperationId)
-	assert.Equal(t, "live-2", stream.sent[1].GetDesiredOperation().OperationId)
+	assert.NotNil(t, stream.sent[0].GetHelloAck())
+	assert.Equal(t, "replay-1", stream.sent[1].GetDesiredOperation().OperationId)
+	assert.Equal(t, "live-2", stream.sent[2].GetDesiredOperation().OperationId)
 	stream.mu.Unlock()
 }
 
@@ -792,10 +831,10 @@ func TestAgentControlReplayRebindsPluginEnvelopeToNewSession(t *testing.T) {
 		NodeID: nodeID, SessionID: "current-session", Capabilities: []*agentv1pb.Capability{{Name: "plugin.enable"}}, stream: stream,
 	}
 
-	require.NoError(t, manager.registerAndReplay(context.Background(), connection))
+	require.NoError(t, manager.registerAndReplay(context.Background(), connection, testHelloAck()))
 	stream.mu.Lock()
-	require.Len(t, stream.sent, 1)
-	replayed := stream.sent[0].GetDesiredOperation()
+	require.Len(t, stream.sent, 2)
+	replayed := stream.sent[1].GetDesiredOperation()
 	stream.mu.Unlock()
 	require.NotNil(t, replayed)
 	var envelope kernelOperationEnvelopePayload

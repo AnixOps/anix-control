@@ -82,7 +82,7 @@ func TestMeshResealSecretsCommand(t *testing.T) {
 
 	code, stdout, stderr = run("--old-root-key", oldFile)
 	require.Equal(t, meshExitOK, code, stderr)
-	assert.Contains(t, stdout, "1 region key(s), 1 legacy network key(s)")
+	assert.Contains(t, stdout, "1 region key(s), 1 legacy network key(s), 0 native CA key(s)")
 	for _, output := range []string{stdout, stderr} {
 		assert.NotContains(t, output, regionKey)
 		assert.NotContains(t, output, legacyKey)
@@ -103,7 +103,7 @@ func TestMeshResealSecretsCommand(t *testing.T) {
 	require.NoError(t, db.Where("action = ?", "mesh_secret_reseal").Find(&entries).Error)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "mesh", entries[0].Module)
-	assert.Equal(t, "regions=1 legacy=1 desired=0 old_kek_id="+oldKey.KEKID()+" new_kek_id="+f.key.KEKID(), entries[0].Content)
+	assert.Equal(t, "regions=1 legacy=1 desired=0 native_ca=0 old_kek_id="+oldKey.KEKID()+" new_kek_id="+f.key.KEKID(), entries[0].Content)
 	for _, secret := range []string{regionKey, legacyKey, oldKey.Base64(), f.key.Base64()} {
 		assert.NotContains(t, entries[0].Content, secret)
 	}

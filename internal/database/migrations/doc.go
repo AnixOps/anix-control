@@ -275,4 +275,9 @@
 //     accepting the migration authorization of a desired configuration.
 //   - 0071_node_hosting_type: how a node's machine is hosted
 //     (v5_node.hosting_type: standard or big_cloud, internal/bigcloud).
+//   - 0072_mesh_native: the tables of the native mesh protocol
+//     (v5_mesh_native_*: network with its listen port, CA key sealed under
+//     the root key, node with a device's consent,
+//     certificate, revocation, suspension, graph, page and nonce,
+//     internal/meshnative).
 package migrations

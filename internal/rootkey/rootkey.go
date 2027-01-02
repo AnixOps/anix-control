@@ -80,6 +80,9 @@ const (
 	// key of a stored desired configuration that names a network no longer
 	// there (migration 0061). Such a value is only held, never delivered.
 	LabelMeshOrphanSecret = "anixops mesh orphan secret v1" // #nosec G101 -- an HKDF label, not a credential.
+	// LabelMeshNativeCA derives the key that seals the private keys of the
+	// native mesh protocol's network CAs (internal/meshsecret).
+	LabelMeshNativeCA = "anixops mesh native ca v1" // #nosec G101 -- an HKDF label, not a credential.
 	// LabelLicenseCA derives the Ed25519 seed of the license CA that signs
 	// device licenses (internal/entitlement): the ANX nodes trust its public
 	// key as license_ca.
