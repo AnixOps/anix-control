@@ -48,6 +48,8 @@ type agentWriter struct {
 	ended   chan struct{}
 	endOnce sync.Once
 	err     error
+	// opened is closed once the session takes messages besides the HelloAck.
+	opened chan struct{}
 }
 
 type agentWrite struct {
@@ -62,8 +64,13 @@ type meshForwardingWrite struct {
 	acquire     func(context.Context) (func(), error)
 }
 
-func newAgentWriter(stream agentv1pb.AgentControlService_ControlStreamServer) *agentWriter {
-	w := &agentWriter{stream: stream, urgent: make(chan agentWrite), bulk: make(chan agentWrite), ended: make(chan struct{})}
+// newAgentWriter starts a session's writer. With awaitHelloAck, every other
+// message waits until the HelloAck is written.
+func newAgentWriter(stream agentv1pb.AgentControlService_ControlStreamServer, awaitHelloAck bool) *agentWriter {
+	w := &agentWriter{stream: stream, urgent: make(chan agentWrite), bulk: make(chan agentWrite), ended: make(chan struct{}), opened: make(chan struct{})}
+	if !awaitHelloAck {
+		close(w.opened)
+	}
 	go w.run()
 	return w
 }
@@ -93,11 +100,23 @@ func (w *agentWriter) run() {
 		})
 		err := w.stream.Send(next.message)
 		watchdog.Stop()
+		if err == nil && next.message.GetHelloAck() != nil {
+			w.open()
+		}
 		next.result <- err
 		if err != nil {
 			w.end(err)
 			return
 		}
+	}
+}
+
+// open releases the messages that waited for the HelloAck. Only run calls it.
+func (w *agentWriter) open() {
+	select {
+	case <-w.opened:
+	default:
+		close(w.opened)
 	}
 }
 
@@ -205,6 +224,15 @@ func (w *agentWriter) enqueue(message *agentv1pb.ControlToAgent, mesh *meshForwa
 	var cancelled <-chan struct{}
 	if mesh != nil {
 		cancelled = mesh.ctx.Done()
+	}
+	if message.GetHelloAck() == nil {
+		select {
+		case <-w.opened:
+		case <-w.ended:
+			return w.err
+		case <-cancelled:
+			return mesh.ctx.Err()
+		}
 	}
 	select {
 	case lane <- request:

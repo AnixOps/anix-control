@@ -40,7 +40,7 @@ func ackMessage(id string) *agentv1pb.ControlToAgent {
 // ARC-001: an acknowledgement waiting with bulk messages is written first.
 func TestAgentWriterWritesAcknowledgementsBeforeWaitingBulk(t *testing.T) {
 	stream := &gatedControlStream{entered: make(chan struct{}, 8), gate: make(chan struct{})}
-	writer := newAgentWriter(stream)
+	writer := newAgentWriter(stream, false)
 	defer writer.end(errAgentSessionEnded)
 
 	var wg sync.WaitGroup
@@ -74,7 +74,7 @@ func TestAgentWriterEndsTheSessionOnAStuckWrite(t *testing.T) {
 	t.Cleanup(func() { agentWriteLimit = previous })
 	stream := &gatedControlStream{entered: make(chan struct{}, 8), gate: make(chan struct{})}
 	defer close(stream.gate)
-	writer := newAgentWriter(stream)
+	writer := newAgentWriter(stream, false)
 
 	results := make(chan error, 2)
 	go func() { results <- writer.write(bulkMessage("stuck")) }()
@@ -96,7 +96,7 @@ func TestAgentWriterEndsTheSessionOnAStuckWrite(t *testing.T) {
 
 // A failed Send is the sender's error and ends the session.
 func TestAgentWriterEndsTheSessionOnASendError(t *testing.T) {
-	writer := newAgentWriter(&recordingControlStream{err: status.Error(codes.Unavailable, "gone")})
+	writer := newAgentWriter(&recordingControlStream{err: status.Error(codes.Unavailable, "gone")}, false)
 	assert.Equal(t, codes.Unavailable, status.Code(writer.write(bulkMessage("one"))))
 	<-writer.ended
 	assert.Equal(t, codes.Unavailable, status.Code(writer.write(ackMessage("two"))))
@@ -215,7 +215,7 @@ func TestAgentManagerWaitsForDispatchedGrantAfterUnregister(t *testing.T) {
 func TestAgentWriterChecksMeshForwardingAfterWaitingForBulkLane(t *testing.T) {
 	stream := &gatedControlStream{entered: make(chan struct{}, 3), gate: make(chan struct{})}
 	defer close(stream.gate)
-	writer := newAgentWriter(stream)
+	writer := newAgentWriter(stream, false)
 	defer writer.end(errAgentSessionEnded)
 	first := make(chan error, 1)
 	go func() { first <- writer.write(bulkMessage("first")) }()
@@ -257,7 +257,7 @@ func TestAgentWriterChecksMeshForwardingAfterWaitingForBulkLane(t *testing.T) {
 
 func TestAgentWriterServesAcknowledgementsAfterMeshAuthorityCheckIsCancelled(t *testing.T) {
 	stream := &recordingControlStream{}
-	writer := newAgentWriter(stream)
+	writer := newAgentWriter(stream, false)
 	defer writer.end(errAgentSessionEnded)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
