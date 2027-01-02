@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package anix.agent.v1;
+
+option go_package = "github.com/AnixOps/anix-control/sdk/api/agent/v1;agentv1pb";
+
+// AgentMeshNative serves an enrolled Agent what its node's native mesh
+// networks need from Control: enrollment parameters, certificates and the
+// network graph (docs/design/mesh-regions/agent-contract.md sections 7.5 and
+// 7.6). It is served on Control's node-facing agent listener, next to
+// AgentControlService, to a session's client certificate; the node is the one
+// of the certificate, never one a request names. It lives in its own file so
+// the descriptor of agent.proto stays the one Agents in the field run. A
+// Control serves it to a session that negotiated mesh-native.v1
+// (HelloAck.server_capabilities). PROTOCOL.md, "Native mesh".
+//
+// Certificates, requests, manifests and pages are the protocol's bytes: the
+// Agent passes them between Control and the kernel and does not read them.
+//
+// network_id is the 32 lower-case hex digits of the configuration section
+// "native". A network that is not one of a region of the node, is off, or a
+// node that waits for an administrator's approval answers NOT_FOUND with the
+// code not_found. A refusal carries its code in the x-anix-error-code trailer.
+service AgentMeshNative {
+  // GetEnrollmentParameters returns fresh parameters for one enrollment or
+  // renewal request, with a nonce that one request may use within ten
+  // minutes.
+  rpc GetEnrollmentParameters(GetEnrollmentParametersRequest) returns (GetEnrollmentParametersResponse);
+  // RequestCertificate submits the kernel's signed request. The certificate
+  // is delivered once a published graph lists it.
+  rpc RequestCertificate(RequestCertificateRequest) returns (RequestCertificateResponse);
+  // GetCertificate returns the certificate the node may use now.
+  rpc GetCertificate(GetCertificateRequest) returns (GetCertificateResponse);
+  // GetGraphHead returns the head of the latest graph.
+  rpc GetGraphHead(GetGraphHeadRequest) returns (GraphHead);
+  // GetGraphManifest returns the latest signed manifest.
+  rpc GetGraphManifest(GetGraphManifestRequest) returns (GetGraphManifestResponse);
+  // GetGraphPages streams the pages of the asked hashes, in order, at most
+  // 512 a call. A page that no stored version has ends the stream with
+  // NOT_FOUND: read the head again.
+  rpc GetGraphPages(GetGraphPagesRequest) returns (stream GraphPage);
+  // WatchGraphHeads sends the head when the call starts and after every new
+  // version, until the Agent cancels it or the node may no longer read the
+  // network.
+  rpc WatchGraphHeads(WatchGraphHeadsRequest) returns (stream GraphHead);
+}
+
+message GetEnrollmentParametersRequest {
+  string network_id = 1;
+}
+
+// GetEnrollmentParametersResponse is the parameters of the kernel's request
+// input; byte values are lower-case hex.
+message GetEnrollmentParametersResponse {
+  string network_id = 1;
+  string ca_key_hash = 2;
+  uint64 min_graph_version = 3;
+  uint64 ref_time = 4;
+  string credential_id = 5;
+  string panel_nonce = 6;
+}
+
+message RequestCertificateRequest {
+  string network_id = 1;
+  // request is the kernel's signed request, at most 317 bytes.
+  bytes request = 2;
+}
+
+message RequestCertificateResponse {}
+
+message GetCertificateRequest {
+  string network_id = 1;
+}
+
+message GetCertificateResponse {
+  // certificate is empty while there is none to use.
+  bytes certificate = 1;
+}
+
+message GetGraphHeadRequest {
+  string network_id = 1;
+}
+
+// GraphHead is the 40 byte head of a graph: the version (u64 little endian)
+// and the manifest hash.
+message GraphHead {
+  bytes head = 1;
+}
+
+message GetGraphManifestRequest {
+  string network_id = 1;
+}
+
+message GetGraphManifestResponse {
+  bytes manifest = 1;
+}
+
+message GetGraphPagesRequest {
+  string network_id = 1;
+  // hashes are the lower-case hex page hashes, as the kernel wants them.
+  repeated string hashes = 2;
+}
+
+message GraphPage {
+  string hash = 1;
+  bytes data = 2;
+}
+
+message WatchGraphHeadsRequest {
+  string network_id = 1;
+}

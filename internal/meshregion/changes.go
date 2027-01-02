@@ -266,6 +266,13 @@ func move(tx *gorm.DB, row model.MeshRegionChange, now time.Time) (string, error
 	if err := findRegion(tx, row.ToRegionID, &region); err != nil {
 		return "", err
 	}
+	capabilities, err := deviceFeatures(tx, device.ID)
+	if err != nil {
+		return "", err
+	}
+	if err := requireNativeDevice(tx, region.ID, capabilities); err != nil {
+		return "", err
+	}
 	address, err := deviceAddress(tx, region, device.ID, now)
 	if err != nil {
 		return "", err

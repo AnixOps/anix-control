@@ -254,7 +254,7 @@
 
 Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置。接管设置（`takeover`）的面板入口、转发节点加入组网在后续阶段另行约定。
 
-## 7. 原生协议 `native`（约定已定稿；Control 已实现开关与预检，配置下发与各端尚未实现）
+## 7. 原生协议 `native`（约定已定稿；Control 已实现开关、预检、设备接口与配置下发，Agent、内核与客户端尚未实现）
 
 本节约定受管网络按网络开启原生协议时，Control、Agent、内核与客户端之间的接口。协议规则见 networkcore `docs/protocols/mesh-native.md`（下称「协议规范」）§2.9、§11、§13.9，本节不重复。四方测试引用同一份样例 [`mesh-native.json`](../../../contracts/agent/v1/mesh-native.json)，其中的字节由独立实现生成，密钥只供测试。
 
@@ -296,6 +296,8 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 
 其他转换一律拒绝（409 `mesh_conflict`）。
 
+- 网络为 `active` 时，未上报所需能力的节点与设备不能加入该地区（加入、迁入、设备入网回 409 `mesh_conflict`）。无地区节点的上报因此保留 `kernel_features`。
+- 状态每次变化后，Control 立即推送成员的配置。
 - 开启过的网络**始终**对列出能力的成员下发显式 `{"state": "off"}`，不省略，使离线期间错过关闭的成员上线后能恢复。
 - `active` 期间成员不再列出能力时，Control 不得下发不带 `native` 的配置：Agent 节点按「配置暂缓」处理，设备读取配置回 503 `mesh_config_held`，并告警。
 - `active` 期间配置照常带 `secret` 与 `native_keys`，成员照常上报 `static_key`。内核只保存，不启动兼容平面；关闭时直接使用。
@@ -358,7 +360,7 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 | 新图提示 | 配置应答头，见下 | `WatchGraphHeads`（服务端流） |
 
 - **设备**：沿用第 4 节的鉴权与功能门控。按来源地址限流，但与第 4 节的接口分开计：读取（证书、头、清单、页）每秒 50 次、突发 300 次，写入每秒 5 次、突发 20 次；超出回 429 `rate_limited` 并带 `Retry-After`。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`（多个网络时以逗号分隔；设备只属于一个地区，Control 当前只给一项），设备发现版本变大时取图。
-- **Agent**：新文件 `sdk/api/agent/v1/mesh_native.proto`，与 `AgentControlService` 同一监听端口与 mTLS 身份，不改 `agent.proto` 的描述符。每次请求带 `network_id`。`WatchGraphHeads` 在订阅时与每次发布后推送头。
+- **Agent**：新文件 `sdk/api/agent/v1/mesh_native.proto`，与 `AgentControlService` 同一监听端口与 mTLS 身份，不改 `agent.proto` 的描述符。每次请求带 `network_id`。`WatchGraphHeads` 在订阅时与每次发布后推送头（其他副本发布的版本在 5 秒内推送）；每节点每网络至多 2 个订阅。页每次请求至多 512 个哈希。等待管理员审批的节点对全部接口回 `not_found`。
 - 设备令牌无效回 401（同第 4 节）；错误应答为 `{"error":{"code","message"}}`。等待管理员审批的节点不能取参数或提交请求（404 `not_found`）。
 - **入网参数**：`{"data": {"network_id", "ca_key_hash", "min_graph_version", "ref_time", "credential_id", "panel_nonce"}}`，字节字段为小写十六进制。**每次请求之前现取**，随机数 10 分钟有效、只用一次。首次入网时 `credential_id` 等于 `panel_nonce`，续签时全 0；节点原样使用。
 - **头**：`version`（u64 小端）后接 `manifest_hash`（32 字节）。没有提示时每 10 分钟（±20%）取一次。

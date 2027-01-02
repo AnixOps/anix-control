@@ -1299,3 +1299,28 @@ registered file name stays `api/grpc/agent/v1/agent.proto` (and
 
 Verified generator versions: `libprotoc 29.2`, `protoc-gen-go v1.36.11`, and
 `protoc-gen-go-grpc 1.6.1`.
+
+## Native mesh
+
+A session whose Agent lists `mesh-native.v1`, while Control runs the
+`mesh-native` feature, gets `mesh-native.v1` in
+`HelloAck.server_capabilities` (proxy and forward nodes). Control then serves
+`anix.agent.v1.AgentMeshNative` (`mesh_native.proto`) on the Agent Control
+listener to the same client certificate. The node is the certificate's; a
+request names only the `network_id` of the configuration section `native`.
+
+| RPC | Answer |
+| --- | --- |
+| `GetEnrollmentParameters` | parameters of one request, nonce valid 10 minutes |
+| `RequestCertificate` | takes the kernel's signed request (at most 317 bytes) |
+| `GetCertificate` | the certificate to use, empty while there is none |
+| `GetGraphHead` | 40 bytes: version (u64 LE) and manifest hash |
+| `GetGraphManifest` | the signed manifest |
+| `GetGraphPages` | one message per asked hash, at most 512 hashes |
+| `WatchGraphHeads` | the head now and after each new version (the new-graph notice) |
+
+Refusals carry their code in the `x-anix-error-code` trailer:
+`invalid_request`, `not_found`, `nonce_invalid`, `generation_conflict`,
+`key_conflict`, `member_suspended`, `mesh_native_disabling`, `rate_limited`,
+`mesh_config_held`. A node that waits for approval, and a network that is not
+one of the node's regions or is off, answer `not_found`.

@@ -201,6 +201,7 @@ func (s *Server) Start() error {
 	agentv1pb.RegisterAgentControlServiceServer(s.grpcServer, NewAgentControlGRPCServer(nil).WithAuthenticator(agents))
 	agentv1pb.RegisterAgentEnrollmentServer(s.grpcServer, NewAgentEnrollmentGRPCServer(agents).WithJoinNotifier(s.config.OnJoin))
 	agentv1pb.RegisterAgentArtifactsServer(s.grpcServer, NewAgentArtifactsGRPCServer(agents))
+	agentv1pb.RegisterAgentMeshNativeServer(s.grpcServer, NewAgentMeshNativeGRPCServer(agents))
 
 	// 启动服务器
 	go func() {

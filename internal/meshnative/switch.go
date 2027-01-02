@@ -73,6 +73,7 @@ func Prepare(ctx context.Context, db *gorm.DB, regionID uint, now time.Time) err
 	if _, err := Publish(context.WithoutCancel(ctx), db, network.ID, now); err != nil {
 		slog.Warn("mesh native: the first graph was not published, the worker retries", "network", network.ID, "error", err)
 	}
+	tellMembers(ctx, db)
 	return nil
 }
 
@@ -133,7 +134,7 @@ func gate(ctx context.Context, now time.Time, members bool) func(tx *gorm.DB, ne
 func step(ctx context.Context, db *gorm.DB, nativeID uint, from, to string, now time.Time,
 	check func(tx *gorm.DB, network model.MeshNativeNetwork) error) error {
 	now = now.UTC()
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		network, err := lockNetwork(tx, nativeID)
 		if err != nil {
 			return err
@@ -155,6 +156,11 @@ func step(ctx context.Context, db *gorm.DB, nativeID uint, from, to string, now 
 		}
 		return tx.Model(&network).Updates(map[string]any{"state": to, "state_changed_at": now, "updated_at": now}).Error
 	})
+	// Preparing is announced once its first graph is published.
+	if err == nil && to != model.MeshNativeStatePreparing {
+		tellMembers(ctx, db)
+	}
+	return err
 }
 
 // settleDisabling switches off the disabling networks whose members are all
@@ -176,7 +182,8 @@ func settleDisabling(ctx context.Context, db *gorm.DB, now time.Time) error {
 }
 
 func settleNetwork(ctx context.Context, db *gorm.DB, nativeID uint, now time.Time) error {
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	switched := false
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		network, err := lockNetwork(tx, nativeID)
 		if err != nil || network.State != model.MeshNativeStateDisabling {
 			return err
@@ -223,7 +230,12 @@ func settleNetwork(ctx context.Context, db *gorm.DB, nativeID uint, now time.Tim
 			return err
 		}
 		regionID := region.ID
+		switched = true
 		return tx.Create(&model.OperationLog{Username: "system", Action: "mesh_native_off", Module: "mesh",
 			TargetType: "mesh", TargetID: &regionID, Content: fmt.Sprintf(`{"region_id":%d,"from":"disabling"}`, regionID), Status: 1}).Error
 	})
+	if err == nil && switched {
+		tellMembers(ctx, db)
+	}
+	return err
 }

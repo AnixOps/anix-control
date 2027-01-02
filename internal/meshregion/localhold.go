@@ -428,7 +428,11 @@ func DesiredMesh(db *gorm.DB, node agentcontrol.AgentNode) (any, error) {
 		return waitingMember(db)
 	}
 	if found {
-		return heldStoredMesh(raw)
+		held, err := heldStoredMesh(raw)
+		if err != nil {
+			return nil, err
+		}
+		return storedWithNative(db, node.String(), held)
 	}
 	return nil, nil
 }

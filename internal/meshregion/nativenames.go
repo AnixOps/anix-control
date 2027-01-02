@@ -9,10 +9,10 @@ import (
 )
 
 // The native network graphs carry the intranet names (R28) of this package, and
-// a suspension changes its native_keys; meshnative cannot import it.
+// a suspension or a switch changes the configurations; meshnative cannot import it.
 func init() {
 	meshnative.NameSource = nativeNames
-	meshnative.AdmissionChanged = notifyMembers
+	meshnative.ConfigChanged = notifyMembers
 }
 
 // notifyMembers tells the listeners about every node that is a member.
