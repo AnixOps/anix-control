@@ -900,6 +900,8 @@ var agentOnlyFeatures = map[string]bool{
 	// FeatureAgentHold: the Agent honours a member "hold" (the mesh member
 	// {"hold": true} keeps the current network state).
 	FeatureAgentHold: true,
+	// FeatureAgentNative: the Agent passes the native protocol on.
+	FeatureAgentNative: true,
 }
 
 // FeatureAgentLegacyKeep is the Agent feature "mesh_legacy_keep".
@@ -910,6 +912,12 @@ const FeatureAgentLegacyKeep = "mesh_legacy_keep"
 // report lists the feature; an older Agent ignores the flag and applies the
 // rest of the snapshot.
 const FeatureAgentHold = "mesh_hold"
+
+// FeatureAgentNative is the Agent feature "mesh_native": the Agent passes the
+// network section "native", certificates and network graphs to its kernel
+// (agent-contract.md section 7.1). The kernel's own name is
+// mesh_native_protocol_v1.
+const FeatureAgentNative = "mesh_native"
 
 // reportedKernelFeatures answers what the report says of the kernel. An
 // Agent that sends "kernel_features" (Agent #224) names the kernel's

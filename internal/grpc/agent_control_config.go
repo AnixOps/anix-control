@@ -199,6 +199,10 @@ func pushDesiredConfig(ctx context.Context, connection *AgentControlConnection, 
 		slog.Warn("agent config: the desired configuration could not be prepared for sending", "component", "agent-control", "node", node.String(), "trigger", trigger, "error", err)
 		return nil
 	}
+	if connection.withholdsNative(snapshot) {
+		slog.Warn("agent config: withheld, a mesh network runs the native protocol and the session's Agent does not list mesh-native.v1", "component", "agent-control", "node", node.String(), "trigger", trigger)
+		return nil
+	}
 	_, err = connection.sendBoundConfig(ctx, db, node, row, snapshot, force, trigger)
 	if errors.Is(err, errMeshForwardingConfigRejected) {
 		// The next rebuild uses the current session and source. A queue-time
@@ -437,6 +441,9 @@ func (s *AgentStreams) PushConfig(ctx context.Context, node agentcontrol.AgentNo
 	}
 	if approvalPending(ctx, node) {
 		return "", false, classified{sentinel: agentstreams.ErrPendingApproval, cause: fmt.Errorf("agent node %s is pending approval: Control sends it no configuration until an administrator approves it", node)}
+	}
+	if connection.withholdsNative(snapshot) {
+		return "", false, classified{sentinel: agentstreams.ErrCapabilityMissing, cause: fmt.Errorf("agent node %s does not advertise capability %q, which its active mesh network needs", node, agentcontrol.CapabilityMeshNative+"."+agentcontrol.CapabilityVersionV1)}
 	}
 	var row model.KernelNodeDesiredConfig
 	db := databaseForAgentChecks()

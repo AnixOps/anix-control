@@ -187,7 +187,7 @@
 - `static_key`：本机内核在该网络的静态公钥（内核 `GET /v1/mesh` 的 `static_keys`，按网络名对应），格式同第 2 节 `native_keys`。Control 只采信 Agent 通道的值：新值或变化的值写入该节点在该地区的成员记录并列入 `native_keys`；格式不合规的值、已属于设备或其他节点的值不采用，地区列表中该节点标出「公钥与其他成员重复」（此前已存在的重复同样标出）。
 - `alerts.code`：`peer_not_native`（拒绝未准入节点，`peer` 为对端节点 ID；内核失败原因同名，Agent 也可原样放在网络的 `failure.code`，界面一并显示）、`native_keys_pending`（等待准入清单：清单为空或不含本机公钥，内核暂缓该网络，`detail` 为 `empty` 或 `self_missing`；同样可放在 `failure.code`。未运行的网络都因此暂缓时，节点状态显示「暂缓」而非「未运行」）、`native_keys_unsupported`（本机内核不支持准入清单，Agent 扣下该网络不交给内核；内核降级重启后也会出现）、`invalid_kind`（网络 `kind` 既不是 `managed` 也不是 `legacy`，区分大小写，Agent 扣下该网络，其他网络照常运行）、`address_conflict`（地址冲突）、`address_unmanaged`（地址未受管，R29）、`unsupported`（内核无组网功能）、`start_refused`（内核按 R12 拒绝启动）、`takeover_pending`（现有组网程序仍在运行，等待接管）、`external_bridge_unsupported`（本机内核不支持外部网络桥接，Agent 扣下 `external_bridge`）、`external_bridge_apply_failed`（桥接配置未能生效）、`external_bridge_ipv6_forwarding_off`（未开启 IPv6 转发）、`external_bridge_lock_held`（本机已有其他进程持有桥接锁，本节点不声明 `mesh_external_bridge`，规范 #359；持锁进程可能是挂起但规则仍生效的旧实例，带此告警时该网络的地址保留一律不释放，同 `external_bridge_downgrade_residue`）、`external_bridge_downgrade_residue`（降级到不支持桥接的内核后旧桥接规则可能残留，须清理后删除记录文件；带此告警时该网络的地址保留一律不释放）、`paths_unsupported`（本机内核不支持自定义路径，`features` 不含 `mesh_paths`：Agent 以空的 `routing.paths` 下发、`routing` 其余部分不变，只对 `paths` 非空且未被扣下的网络上报）、`unencrypted_refused`（内核 0.4.1 起：已丢弃对端的未加密流量，`detail` 为对端底层地址；没有邻居时同一情形为网络的 `failure.code`，`failure.detail` 同）、`handshake_refused`（内核 0.4.1 起新增的失败原因：与对端的握手未完成，对端关闭连接或无应答，本机看不到原因，`detail` 为对端底层地址）、`secret_mismatch` 与 `security_mismatch`（内核 0.4.1 起 `detail` 也为对端底层地址；分别为网络名称或密钥、加密模式与该对端不一致）。`detail` 形如「地址:端口」，IPv6 为「[地址]:端口」。这四个代码按代码加 `detail` 去重，带 `detail` 时界面显示对端地址，缺少时用不含地址的标签；其余代码不论 `detail` 只显示一次；面板不提供放宽或关闭加密的操作。界面对未知代码原样显示。
 - Control 校验载荷为带 `networks` 数组的 JSON 对象，保存每个节点最新一份（`v5_mesh_status`）。
-- `features`：顶层，字符串数组，Agent 自身的功能名单（目前有 `mesh_legacy_keep`，Agent 保留本机旧网，仅 Linux；`mesh_hold`，Agent 认组网成员的 `hold`，所有平台），不含内核能力。Agent #224 之前的 Agent 不区分来源，把内核能力名单（内核 `GET /v1/status` 的 `features`，如 `mesh_external_bridge`）与自有功能放在这一数组；面板因此维护 Agent 自有功能名单，读取内核能力时在没有 `kernel_features` 的上报中先剔除这些名字，只上报 `mesh_legacy_keep` 或 `mesh_hold` 的桥接节点不会被误判为 `bridge_unsupported`。至多读取 64 项。
+- `features`：顶层，字符串数组，Agent 自身的功能名单（目前有 `mesh_legacy_keep`，Agent 保留本机旧网，仅 Linux；`mesh_hold`，Agent 认组网成员的 `hold`，所有平台；`mesh_native`，Agent 能转交原生协议，第 7 节），不含内核能力。Agent #224 之前的 Agent 不区分来源，把内核能力名单（内核 `GET /v1/status` 的 `features`，如 `mesh_external_bridge`）与自有功能放在这一数组；面板因此维护 Agent 自有功能名单，读取内核能力时在没有 `kernel_features` 的上报中先剔除这些名字，只上报 `mesh_legacy_keep` 或 `mesh_hold` 的桥接节点不会被误判为 `bridge_unsupported`。至多读取 64 项。
 - `kernel_features`：顶层，字符串数组，可省（Agent #224 起上报）：内核 `mesh` 与 `mesh_*` 能力名，与 Agent 自有的 `features` 分开。出现该键时面板以它为内核能力集（至多 64 项），不再从 `features` 推断，桥接 `mesh_external_bridge` 的判断据此作出；没有该键（旧 Agent，或设备）时按上一条的旧方式从 `features` 剔除 Agent 自有名字得出。出现但为空数组表示读不到内核状态，按内核能力未知处理：不据此给出 `bridge_unsupported` 警告，与没有任何内核能力上报时相同。
 - `platform`：顶层，字符串，Agent 的 `runtime.GOOS`（`linux`、`windows`、`darwin` 等，Agent #222 起上报）。缺省或为空表示未上报（不再视为 `linux`），此时取节点加入时记录的系统，都没有则平台未知。面板据此拒绝非 Linux 的旧网络桥接节点（400，`legacy_bridge_linux_only`）与平台未知的节点（400，`legacy_bridge_platform_unknown`）；已是桥接的节点之后上报非 linux 时，旧网络的 `warnings` 带 `legacy_bridge_platform_unsupported`，平台未知时带 `legacy_bridge_platform_unknown`（下发规则见第 2 节）。
 - `region_probe`（D.9.2）：顶层，`null` 或对象，随载荷原样保存。面板读取其中的 `responder.public_key`（边界节点的探测应答器公钥，生成目录）、`regions`（`[{"region": "<代码>", "rtt_ms": <毫秒>}]`，为等待选区的节点选区；`rtt_ms` 须为 0–600000 的有限数，其他项忽略，至多读取 64 项）和 `suggestion`（`null` 或 `{region, current_median_ms, suggested_median_ms, since}`，即迁区建议）。成员列表的 `region_suggestion` 为解析后的 `suggestion`（不合规为 `null`），仅作提示。
@@ -269,7 +269,7 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 |---|---|---|
 | `mesh_native_protocol_v1` | 编入并允许原生协议的内核 | 内核 `GET /v1/status` 的 `features`；嵌入式引擎的 `capabilities.mesh_features`；Agent 在 `mesh.status` 的 `kernel_features` 转报；设备在 `features` 上报 |
 | `mesh_native` | 能转交 `native` 节、证书与网络图的 Agent | `mesh.status` 的 `features`（Agent 自有功能） |
-| `mesh-native.v1` | 提供 `AgentMeshNative` 服务的 Control | `HelloAck.server_capabilities` |
+| `mesh-native.v1` | 能使用 `AgentMeshNative` 的 Agent；提供该服务的 Control | `Hello.capabilities`；`HelloAck.server_capabilities`（仅当 Agent 列出时应答） |
 
 - `mesh_native_keys` 是兼容协议的准入清单，与上述能力无关。
 - Agent 节点须同时列出前两项，设备须列出第一项，Control 才下发 `native`。Agent 只把它交给列出能力的内核。旧 Agent 与旧内核得到的配置逐字节不变。
@@ -300,6 +300,7 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 - 状态每次变化后，Control 立即推送成员的配置。
 - 开启过的网络**始终**对列出能力的成员下发显式 `{"state": "off"}`，不省略，使离线期间错过关闭的成员上线后能恢复。
 - `active` 期间成员不再列出能力时，Control 不得下发不带 `native` 的配置：Agent 节点按「配置暂缓」处理，设备读取配置回 503 `mesh_config_held`，并告警。
+- 会话的 Agent 未在 `Hello` 列出 `mesh-native.v1` 时，Control 不向它发送含 `active` 网络的配置：Agent 降级后，在它首次上报之前，最近一次上报仍来自新版，而旧版会忽略 `native` 并启动兼容协议。
 - `active` 期间配置照常带 `secret` 与 `native_keys`，成员照常上报 `static_key`。内核只保存，不启动兼容平面；关闭时直接使用。
 - 从备份还原后，若成员上报 `active` 而网络为 `off`，下发显式 `off`（库中没有该网络的原生记录时同样下发，不省略）；若网络为 `preparing`，成员保持 `active`，Control 告警，由管理员切换或取消。
 

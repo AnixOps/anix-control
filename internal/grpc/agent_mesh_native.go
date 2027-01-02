@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -63,6 +64,36 @@ func servesMeshNative(node agentcontrol.AgentNode, agent []*agentv1pb.Capability
 	return features.Enabled(meshnative.Feature) && features.Enabled(meshregion.Feature) &&
 		(node.Kind == agentcontrol.NodeKindProxy || node.Kind == agentcontrol.NodeKindForward) &&
 		agentcontrol.HasCapabilityVersion(agent, agentcontrol.CapabilityMeshNative, agentcontrol.CapabilityVersionV1)
+}
+
+// withholdsNative tells whether snapshot has a network that runs the native
+// protocol while the session's Agent does not list mesh-native.v1. The
+// configuration is built from the node's latest mesh.status, which after a
+// downgrade is still the newer Agent's until the older one reports: that one
+// would drop the section "native" it does not know and run the compatibility
+// protocol in a network that left it.
+func (c *AgentControlConnection) withholdsNative(snapshot *agentv1pb.ConfigSnapshot) bool {
+	if agentcontrol.HasCapabilityVersion(c.Capabilities, agentcontrol.CapabilityMeshNative, agentcontrol.CapabilityVersionV1) {
+		return false
+	}
+	var document struct {
+		Mesh struct {
+			Networks []struct {
+				Native struct {
+					State string `json:"state"`
+				} `json:"native"`
+			} `json:"networks"`
+		} `json:"mesh"`
+	}
+	if json.Unmarshal(snapshot.GetConfigJson(), &document) != nil {
+		return false
+	}
+	for _, network := range document.Mesh.Networks {
+		if network.Native.State == model.MeshNativeStateActive {
+			return true
+		}
+	}
+	return false
 }
 
 // member authenticates the call and answers the node and its network.

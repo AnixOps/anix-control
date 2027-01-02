@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -8,9 +9,12 @@ import (
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	agentv1pb "github.com/AnixOps/anix-control/sdk/api/agent/v1"
+	"github.com/AnixOps/anix-control/v5/internal/agentstreams"
 	"github.com/AnixOps/anix-control/v5/internal/database"
 	"github.com/AnixOps/anix-control/v5/internal/features"
+	"github.com/AnixOps/anix-control/v5/internal/kernelnodeops"
 	"github.com/AnixOps/anix-control/v5/internal/meshnative"
+	"github.com/AnixOps/anix-control/v5/internal/meshregion"
 	"github.com/AnixOps/anix-control/v5/internal/meshsecret/meshsecrettest"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -92,4 +96,38 @@ func TestAgentMeshNativeServesTheCertificatesNodeOnly(t *testing.T) {
 	require.NoError(t, db.Model(&model.Node{}).Where("id = ?", l.proxy.ID).Update("approval", model.NodeApprovalPending).Error)
 	_, err = client.GetGraphHead(ctx, head, grpc.Trailer(&trailer))
 	refused(err, trailer, codes.NotFound, agentcontrol.ErrorCodeMeshNotFound)
+}
+
+// A configuration with an active native network goes only to a session whose
+// Agent lists mesh-native.v1: after a downgrade the latest report is still the
+// newer Agent's.
+func TestActiveNativeConfigurationNeedsTheSessionsCapability(t *testing.T) {
+	enableMesh(t)
+	env := newConfigTestEnvironment(t)
+	requireAutoMigrate(t, model.MeshModels()...)
+	db := database.GetDB()
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	region, err := meshregion.CreateRegion(ctx, db, meshregion.RegionInput{Code: "cn", Name: "cn", CIDR: "10.150.0.0/16", Enabled: true}, now)
+	require.NoError(t, err)
+	_, err = meshregion.AddNode(ctx, db, region.ID, env.agentNode(), false, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&model.MeshStatus{NodeRef: env.agentNode().String(), ObservedAt: now, ReceivedAt: now,
+		Payload: `{"networks":[],"features":["mesh_native"],"kernel_features":["mesh_native_protocol_v1"]}`}).Error)
+	network, err := meshnative.EnsureNetwork(ctx, db, region.ID, now)
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&network).Update("state", model.MeshNativeStateActive).Error)
+
+	old := openConfigSession(t, env, 0, meshHello()...)
+	old.heartbeat()
+	require.Empty(t, old.untilHeartbeatAck())
+	snapshot, err := kernelnodeops.ConfigSnapshotOf(env.desiredConfig(t))
+	require.NoError(t, err)
+	_, _, err = NewAgentStreams(env.manager, nil).PushConfig(ctx, env.agentNode(), snapshot)
+	require.ErrorIs(t, err, agentstreams.ErrCapabilityMissing)
+
+	current := openConfigSession(t, env, 0, append(meshHello(), &agentv1pb.Capability{
+		Name: agentcontrol.CapabilityMeshNative, Version: agentcontrol.CapabilityVersionV1,
+	})...)
+	require.Contains(t, string(current.next().GetConfig().GetConfigJson()), `"state":"active"`)
 }
