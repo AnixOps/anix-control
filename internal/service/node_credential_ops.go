@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
 	"github.com/AnixOps/anix-control/v5/internal/agentpki"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"github.com/AnixOps/anix-control/v5/internal/nodesecrets"
 	"gorm.io/gorm"
@@ -95,6 +97,9 @@ func RetireProxyNodeTx(tx *gorm.DB, nodeID uint) (RetireCounts, error) {
 		return counts, err
 	}
 	counts.SecretsDeleted += retired.Secrets
+	if err := retireNativeNode(tx, agentcontrol.NodeKindProxy, nodeID); err != nil {
+		return counts, err
+	}
 	return counts, revokeNodeAgents(tx, agentcontrol.NodeKindProxy, nodeID, agentpki.RevokeReasonNodeDeleted)
 }
 
@@ -102,7 +107,16 @@ func RetireProxyNodeTx(tx *gorm.DB, nodeID uint) (RetireCounts, error) {
 // being deleted: its agent certificates and enrollments (node_deleted). The
 // node row is the caller's.
 func RetireForwardNodeTx(tx *gorm.DB, nodeID uint) (RetireCounts, error) {
+	if err := retireNativeNode(tx, agentcontrol.NodeKindForward, nodeID); err != nil {
+		return RetireCounts{}, err
+	}
 	return RetireCounts{}, revokeNodeAgents(tx, agentcontrol.NodeKindForward, nodeID, agentpki.RevokeReasonNodeDeleted)
+}
+
+// retireNativeNode revokes the node's native mesh certificates. The caller
+// publishes after the commit (meshnative.PublishPending).
+func retireNativeNode(tx *gorm.DB, kind string, nodeID uint) error {
+	return meshnative.RetireNodeTx(tx, fmt.Sprintf("%s-%d", kind, nodeID), time.Now())
 }
 
 // deleteWireGuardPeersCounted is deleteWireGuardPeers reporting how many

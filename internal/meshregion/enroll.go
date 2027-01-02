@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -376,6 +377,9 @@ func Enroll(ctx context.Context, db *gorm.DB, request EnrollRequest, now time.Ti
 				staticColumn = *static
 			}
 			if err := updateExisting(tx, &model.MeshDevice{}, device.ID, map[string]any{"device_key": *key, "static_key": staticColumn, "updated_at": now}, "device"); err != nil {
+				return err
+			}
+			if err := meshnative.ResetDeviceTx(tx, device.ID, now); err != nil {
 				return err
 			}
 		case len(known) > 0:

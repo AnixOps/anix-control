@@ -1,9 +1,11 @@
 package service
 
 import (
+	"context"
 	"time"
 
 	"github.com/AnixOps/anix-control/sdk/agentcontrol"
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 )
@@ -44,12 +46,16 @@ func (s *ForwardNodeService) Update(node *model.ForwardNode) error {
 // certificates, is RetireForwardNodeTx, which RetireNode runs too; the node
 // row goes with it in the same transaction.
 func (s *ForwardNodeService) Delete(id uint) error {
-	return s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := RetireForwardNodeTx(tx, id); err != nil {
 			return err
 		}
 		return tx.Delete(&model.ForwardNode{}, id).Error
 	})
+	if err == nil {
+		meshnative.PublishPending(context.Background(), s.db, time.Now())
+	}
+	return err
 }
 
 // GetByID 根据ID获取节点
