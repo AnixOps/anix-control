@@ -846,6 +846,16 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		meshDevice.POST("/region-change", meshDevices.MeshDeviceChange)
 		meshDevice.DELETE("/region-change", meshDevices.MeshDeviceWithdrawChange)
 		meshDevice.POST("/subnet-request", meshDevices.MeshDeviceSubnetRequest)
+		// The native mesh protocol (dev-channel feature "mesh-native";
+		// agent-contract.md section 7.5).
+		native := meshDevice.Group("/native/:network")
+		native.POST("/parameters", meshDevices.MeshNativeParameters)
+		native.POST("/certificate", meshDevices.MeshNativeRequestCertificate)
+		native.GET("/certificate", meshDevices.MeshNativeCertificate)
+		native.DELETE("/certificate", meshDevices.MeshNativeWithdraw)
+		native.GET("/head", meshDevices.MeshNativeHead)
+		native.GET("/manifest", meshDevices.MeshNativeManifest)
+		native.GET("/pages/:hash", meshDevices.MeshNativePage)
 	}
 
 	// API v5: the panel's own state, with v4's admission model. The

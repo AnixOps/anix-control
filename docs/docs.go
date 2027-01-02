@@ -10435,6 +10435,235 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v5/mesh/device/native/{network}/certificate": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The latest certificate of the device that a published graph lists, as bytes; 204 while there is none. 404 not_found for a network that is not the device's.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "The device's native mesh certificate",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The body is the kernel's signed request, as it produced it (at most 317 bytes, else 413). 202 with no body; the certificate is delivered once a published graph lists it. 400 invalid_request, 404 not_found, 409 nonce_invalid, generation_conflict, key_conflict, member_suspended or mesh_native_disabling, 429 rate_limited, 503 mesh_config_held.",
+                "consumes": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Submit a native mesh enrollment or renewal request",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "202": {
+                        "description": "Accepted"
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Withdraws the device's consent and revokes its certificates; the network stays as it is. 409 mesh_conflict while the network is active. 404 not_found for a network that is not the device's.",
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Withdraw a device from the native mesh protocol",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    }
+                }
+            }
+        },
+        "/api/v5/mesh/device/native/{network}/head": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "40 bytes: the latest version (u64 little endian) and the manifest hash. 404 not_found while there is none or the network is not the device's.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "The head of the native mesh network graph",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    }
+                }
+            }
+        },
+        "/api/v5/mesh/device/native/{network}/manifest": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The latest signed manifest, with its hash as ETag; If-None-Match answers 304.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "The manifest of the native mesh network graph",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "304": {
+                        "description": "Not Modified"
+                    }
+                }
+            }
+        },
+        "/api/v5/mesh/device/native/{network}/pages/{hash}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The page of that hash from any stored version, with the hash as ETag; If-None-Match answers 304. 404 not_found: read the head again.",
+                "produces": [
+                    "application/octet-stream"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "A page of the native mesh network graph",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "page hash, lower-case hex",
+                        "name": "hash",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK"
+                    },
+                    "304": {
+                        "description": "Not Modified"
+                    }
+                }
+            }
+        },
+        "/api/v5/mesh/device/native/{network}/parameters": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Fresh parameters for one enrollment or renewal request, with a nonce that one request may use within ten minutes (byte fields in lower-case hex). Asking is the device user's consent to take part. 401 for an unknown or revoked device token; 404 not_found unless the network is the one of the device's region and is not off; 409 mesh_native_disabling or member_suspended; 429 rate_limited (at most 6 a minute). 404 feature_disabled unless the dev feature mesh-native is on.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Mesh"
+                ],
+                "summary": "Enrollment parameters of the native mesh protocol",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "network_id",
+                        "name": "network",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/handler.meshNativeParameters"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v5/mesh/device/region-change": {
             "post": {
                 "security": [
@@ -11498,6 +11727,29 @@ const docTemplate = `{
                 },
                 "region_id": {
                     "description": "RegionID moves the node to another region; 0 keeps it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "handler.meshNativeParameters": {
+            "type": "object",
+            "properties": {
+                "ca_key_hash": {
+                    "type": "string"
+                },
+                "credential_id": {
+                    "type": "string"
+                },
+                "min_graph_version": {
+                    "type": "integer"
+                },
+                "network_id": {
+                    "type": "string"
+                },
+                "panel_nonce": {
+                    "type": "string"
+                },
+                "ref_time": {
                     "type": "integer"
                 }
             }

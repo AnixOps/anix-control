@@ -354,8 +354,9 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 | 按哈希取页 | `GET …/pages/{hash}` → 200 字节 | `GetGraphPages`（流式，每次至多 512 个哈希） |
 | 新图提示 | 配置应答头，见下 | `WatchGraphHeads`（服务端流） |
 
-- **设备**：沿用第 4 节的鉴权、限流与功能门控。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`，设备发现版本变大时取图。
+- **设备**：沿用第 4 节的鉴权、限流与功能门控。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`（多个网络时以逗号分隔；设备只属于一个地区，Control 当前只给一项），设备发现版本变大时取图。
 - **Agent**：新文件 `sdk/api/agent/v1/mesh_native.proto`，与 `AgentControlService` 同一监听端口与 mTLS 身份，不改 `agent.proto` 的描述符。每次请求带 `network_id`。`WatchGraphHeads` 在订阅时与每次发布后推送头。
+- 设备令牌无效回 401（同第 4 节）；错误应答为 `{"error":{"code","message"}}`。等待管理员审批的节点不能取参数或提交请求（404 `not_found`）。
 - **入网参数**：`{"data": {"network_id", "ca_key_hash", "min_graph_version", "ref_time", "credential_id", "panel_nonce"}}`，字节字段为小写十六进制。**每次请求之前现取**，随机数 10 分钟有效、只用一次。首次入网时 `credential_id` 等于 `panel_nonce`，续签时全 0；节点原样使用。
 - **头**：`version`（u64 小端）后接 `manifest_hash`（32 字节）。没有提示时每 10 分钟（±20%）取一次。
 - **页**：取自任一仍保存的版本；Control 至少保存最近两版清单所列的页。回 404 时重新取头。
