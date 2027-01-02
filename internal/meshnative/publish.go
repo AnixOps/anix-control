@@ -211,7 +211,8 @@ func (p *Publisher) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce publishes what is due; one network's failure does not stop the
+// RunOnce switches off the networks whose members are done switching off and
+// publishes what is due; one network's failure does not stop the
 // others.
 func (p *Publisher) RunOnce(ctx context.Context, now time.Time) error {
 	var ids []uint
@@ -219,6 +220,9 @@ func (p *Publisher) RunOnce(ctx context.Context, now time.Time) error {
 		return err
 	}
 	var failures []error
+	if err := settleDisabling(ctx, p.DB, now); err != nil {
+		failures = append(failures, err)
+	}
 	for _, id := range ids {
 		if _, err := Publish(ctx, p.DB, id, now); err != nil {
 			failures = append(failures, fmt.Errorf("network %d: %w", id, err))

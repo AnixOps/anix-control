@@ -254,7 +254,7 @@
 
 Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置。接管设置（`takeover`）的面板入口、转发节点加入组网在后续阶段另行约定。
 
-## 7. 原生协议 `native`（约定已定稿，尚未实现）
+## 7. 原生协议 `native`（约定已定稿；Control 已实现开关与预检，配置下发与各端尚未实现）
 
 本节约定受管网络按网络开启原生协议时，Control、Agent、内核与客户端之间的接口。协议规则见 networkcore `docs/protocols/mesh-native.md`（下称「协议规范」）§2.9、§11、§13.9，本节不重复。四方测试引用同一份样例 [`mesh-native.json`](../../../contracts/agent/v1/mesh-native.json)，其中的字节由独立实现生成，密钥只供测试。
 
@@ -314,6 +314,9 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 | `feature_unsupported` | 网络用到原生平面尚未支持的功能，`detail` 为功能名 | 开启与切换 |
 | `port_conflict` | 端口与旧网络、应答端口或同节点其他网络冲突 | 开启与切换 |
 
+- `members[]` 另带 `suspended`。暂停、恢复与重置：`POST …/native/members/{ref}/{suspend|resume|reset}`，`ref` 为 `node:<节点>` 或 `device:<id>`，成功回同一对象。全部接口仅管理员可用。
+- `mesh_native_blocked` 的应答为 `{"error": {"code", "message", "blockers"}}`。
+- `member_not_ready` 的 `detail` 除 7.8 的失败码外，还可能是 `state_pending`（成员尚未按当前状态运行）。
 - 成员包括在本地区加入的其他地区边界节点。已暂停的成员不计入。
 - `feature_unsupported` 的 `detail` 首批取值：`cross_region`、`agentless_full_node`、`host_groups`、`external_bridge`、`legacy_bridge`、`paths`、`offline_root`。某项功能在原生平面实现后才从名单中去掉。
 - 管理员的处理方式只有等待、暂停或移除该成员，没有「忽略并继续」。

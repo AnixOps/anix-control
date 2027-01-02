@@ -103,6 +103,24 @@ func (p profile) certificate(c *wire.Certificate) {
 // memberProfiles answers, by member reference, the members of the region's
 // network: its nodes, and its enrolled devices that did not withdraw.
 func memberProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]profile, error) {
+	profiles, err := regionProfiles(tx, network)
+	if err != nil {
+		return nil, err
+	}
+	var withdrawn []string
+	if err := tx.Model(&model.MeshNativeNode{}).Where("native_id = ? AND consent = ?", network.ID, model.MeshNativeConsentWithdrawn).
+		Pluck("member_ref", &withdrawn).Error; err != nil {
+		return nil, err
+	}
+	for _, ref := range withdrawn {
+		delete(profiles, ref)
+	}
+	return profiles, nil
+}
+
+// regionProfiles answers the members of the region's network, the devices that
+// withdrew included: the check before the network is switched on names them.
+func regionProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]profile, error) {
 	profiles := map[string]profile{}
 	var members []model.MeshMember
 	if err := tx.Where("region_id = ?", network.RegionID).Find(&members).Error; err != nil {
@@ -148,14 +166,6 @@ func memberProfiles(tx *gorm.DB, network model.MeshNativeNetwork) (map[string]pr
 			p.role, p.advertise = wire.RoleFull, advertisable(list)
 		}
 		profiles[memberDevicePrefix+strconv.FormatUint(uint64(device.ID), 10)] = p
-	}
-	var withdrawn []string
-	if err := tx.Model(&model.MeshNativeNode{}).Where("native_id = ? AND consent = ?", network.ID, model.MeshNativeConsentWithdrawn).
-		Pluck("member_ref", &withdrawn).Error; err != nil {
-		return nil, err
-	}
-	for _, ref := range withdrawn {
-		delete(profiles, ref)
 	}
 	return profiles, nil
 }

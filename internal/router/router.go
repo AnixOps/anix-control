@@ -716,6 +716,16 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		v4.PUT("/kernel/mesh/regions/:id", mesh.UpdateRegion)
 		v4.DELETE("/kernel/mesh/regions/:id", mesh.DeleteRegion)
 		v4.POST("/kernel/mesh/regions/:id/rotate-secret", mesh.RotateRegionSecret)
+		// The native mesh protocol's switch per region (internal/meshnative);
+		// 404 while the gated feature "mesh-native" is off.
+		v4.GET("/kernel/mesh/regions/:id/native", mesh.GetMeshNative)
+		v4.POST("/kernel/mesh/regions/:id/native/prepare", mesh.PrepareMeshNative)
+		v4.POST("/kernel/mesh/regions/:id/native/activate", mesh.ActivateMeshNative)
+		v4.POST("/kernel/mesh/regions/:id/native/cancel", mesh.CancelMeshNative)
+		v4.POST("/kernel/mesh/regions/:id/native/disable", mesh.DisableMeshNative)
+		v4.POST("/kernel/mesh/regions/:id/native/members/:ref/suspend", mesh.SuspendMeshNativeMember)
+		v4.POST("/kernel/mesh/regions/:id/native/members/:ref/resume", mesh.ResumeMeshNativeMember)
+		v4.POST("/kernel/mesh/regions/:id/native/members/:ref/reset", mesh.ResetMeshNativeMember)
 		v4.POST("/kernel/mesh/regions/:id/members", mesh.AddMember)
 		v4.POST("/kernel/mesh/auto-members", mesh.AddAutoMember)
 		v4.GET("/kernel/mesh/auto-members", mesh.ListAutoMembers)

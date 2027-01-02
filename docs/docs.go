@@ -8160,6 +8160,299 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v4/kernel/mesh/regions/{id}/native": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The state of the region's native protocol network (off, preparing, active or disabling; off by default), since when, its members (ref node:\u003cnode ref\u003e or device:\u003cid\u003e, name, ready, suspended, and the native object of the member's latest mesh.status) and what keeps it from being switched on (blockers: code member_unsupported, member_not_ready, member_offline, member_declined, feature_unsupported or port_conflict; ref; detail). 404 feature_disabled while the native protocol is not available in this build.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "The native protocol of a mesh region",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/activate": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "preparing to active, only when the check passes in the same transaction: otherwise 409 mesh_native_blocked with blockers, and the network stays preparing. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_activate).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Move a region's network to the native protocol",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/cancel": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "preparing to off; the network never left the compatibility protocol. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_cancel).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Cancel switching a region's native protocol on",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/disable": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "active to disabling: the members return to the compatibility protocol, and the network is off once each of them reported off or was not heard of for 24 hours. Nothing is checked. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_disable).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Switch a region's native protocol off",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/members/{ref}/reset": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Revokes the member's certificates; it enrolls again with new keys. Audited (module mesh, action mesh_native_reset).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Reset a member's native identity",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "node:\u003cnode ref\u003e or device:\u003cid\u003e",
+                        "name": "ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/members/{ref}/resume": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lifts the suspension; the network graph follows within a minute. Audited (module mesh, action mesh_native_resume).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Resume a suspended member of a region's native network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "node:\u003cnode ref\u003e or device:\u003cid\u003e",
+                        "name": "ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/members/{ref}/suspend": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Peers end the member's sessions, it gets no certificate and it leaves native_keys of the compatibility protocol, until it is resumed; a suspended member is not waited for. 404 for a network that never existed or a ref that is no member. Audited (module mesh, action mesh_native_suspend).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Suspend a member of a region's native network",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "node:\u003cnode ref\u003e or device:\u003cid\u003e",
+                        "name": "ref",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v4/kernel/mesh/regions/{id}/native/prepare": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "off to preparing: the members enroll and load the network graph while they stay on the compatibility protocol. 409 mesh_native_blocked with blockers (feature_unsupported, port_conflict), 409 mesh_conflict in another state or for a disabled region. Audited (module mesh, action mesh_native_prepare).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Kernel"
+                ],
+                "summary": "Switch a region's native protocol on",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "region id",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/meshnative.Status"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v4/kernel/mesh/regions/{id}/rotate-secret": {
             "post": {
                 "security": [
@@ -12046,6 +12339,131 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "meshnative.Blocker": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string"
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "ref": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshnative.MemberStatus": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string"
+                },
+                "native": {
+                    "description": "Native is the native object of the member's latest report, null\nwithout one.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/meshnative.ReportedNative"
+                        }
+                    ]
+                },
+                "ready": {
+                    "type": "boolean"
+                },
+                "ref": {
+                    "description": "Ref is \"node:\u003cnode ref\u003e\" or \"device:\u003cdevice id\u003e\".",
+                    "type": "string"
+                },
+                "suspended": {
+                    "description": "Suspended members are not waited for.",
+                    "type": "boolean"
+                }
+            }
+        },
+        "meshnative.ReportedNative": {
+            "type": "object",
+            "properties": {
+                "certificate": {
+                    "type": "object",
+                    "properties": {
+                        "generation": {
+                            "type": "integer"
+                        },
+                        "not_after": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "failure": {
+                    "type": "object",
+                    "properties": {
+                        "code": {
+                            "type": "string"
+                        },
+                        "detail": {
+                            "type": "string"
+                        }
+                    }
+                },
+                "graph": {
+                    "type": "object",
+                    "properties": {
+                        "expired": {
+                            "type": "boolean"
+                        },
+                        "valid_until": {
+                            "type": "integer"
+                        },
+                        "version": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "peers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "address": {
+                                "type": "string"
+                            },
+                            "path": {
+                                "type": "string"
+                            },
+                            "session": {
+                                "type": "boolean"
+                            }
+                        }
+                    }
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
+        "meshnative.Status": {
+            "type": "object",
+            "properties": {
+                "blockers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshnative.Blocker"
+                    }
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/meshnative.MemberStatus"
+                    }
+                },
+                "state": {
+                    "type": "string"
+                },
+                "state_changed_at": {
+                    "type": "string"
                 }
             }
         },
