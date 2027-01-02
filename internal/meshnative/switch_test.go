@@ -162,3 +162,104 @@ func TestSwitchNetworkBlockers(t *testing.T) {
 	_, err = meshnative.Check(ctx, f.db, 99, f.now)
 	assert.ErrorIs(t, err, meshnative.ErrNoRegion)
 }
+
+// preparedFixture is a preparing network whose members both hold their
+// certificates and the graph.
+func preparedFixture(t *testing.T) (*fixture, map[string]keys) {
+	t.Helper()
+	features.SetVersion("5.0.0.dev.1")
+	t.Cleanup(func() { features.SetVersion("") })
+	f := newFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&model.OperationLog{}))
+	held := map[string]keys{nodeMember: newKeys(t), deviceMember: newKeys(t)}
+	for _, member := range []string{nodeMember, deviceMember} {
+		require.NoError(t, f.enroll(member, held[member], 1, nil))
+	}
+	require.True(t, f.publish(2*time.Minute))
+	f.report("proxy-1", f.now, f.ready(nodeMember, "preparing"))
+	f.report("device-1", f.now, f.ready(deviceMember, "preparing"))
+	require.Empty(t, f.blockers())
+	return f, held
+}
+
+func TestRenewalKeepsAMemberReady(t *testing.T) {
+	f, held := preparedFixture(t)
+	require.NoError(t, f.enroll(deviceMember, held[deviceMember], 2, nil))
+	assert.Empty(t, f.blockers(), "renewed, not listed yet")
+	require.True(t, f.publish(2*time.Minute))
+	assert.Empty(t, f.blockers(), "listed, not fetched yet")
+	require.NoError(t, meshnative.Reset(context.Background(), f.db, f.network.ID, deviceMember, f.now))
+	assert.Equal(t, []string{"member_not_ready device:1 certificate_pending", "member_not_ready node:proxy-1 graph_missing"}, f.blockers())
+}
+
+func TestWithdrawnDeviceIsSuspendedAndResumed(t *testing.T) {
+	f, _ := preparedFixture(t)
+	ctx := context.Background()
+	require.NoError(t, meshnative.WithdrawConsent(ctx, f.db, f.network.ID, 1, f.now))
+	f.report("proxy-1", f.now, f.ready(nodeMember, "preparing"))
+	assert.Equal(t, []string{"member_declined device:1 "}, f.blockers())
+	require.NoError(t, meshnative.Suspend(ctx, f.db, f.network.ID, deviceMember, f.now))
+	assert.Empty(t, f.blockers())
+	require.NoError(t, meshnative.Resume(ctx, f.db, f.network.ID, deviceMember, f.now))
+	assert.Equal(t, []string{"member_declined device:1 "}, f.blockers())
+}
+
+// After a restore the members are active and the network is preparing.
+func TestActivateWithMembersAlreadyActive(t *testing.T) {
+	f, _ := preparedFixture(t)
+	native := f.ready(nodeMember, "active")
+	native["failure"] = map[string]any{"code": "native_path_unavailable", "detail": "10.150.128.1"}
+	f.report("proxy-1", f.now, native)
+	f.report("device-1", f.now, f.ready(deviceMember, "active"))
+	require.NoError(t, meshnative.Activate(context.Background(), f.db, 1, f.now))
+	native["failure"] = map[string]any{"code": "certificate_refused"}
+	f.report("proxy-1", f.now, native)
+	assert.Equal(t, []string{"member_not_ready node:proxy-1 certificate_refused"}, f.blockers())
+}
+
+// A member that cannot run the native protocol never reports off.
+func TestDisablingDoesNotWaitForIncapableMembers(t *testing.T) {
+	for name, payload := range map[string]string{
+		"incapable": `{"features":["mesh_native_keys"],"networks":[{"id":"cn"}]}`,
+		"unknown":   `{"networks":[{"id":"cn"}]}`,
+		"active":    `{"features":["mesh_native_keys"],"networks":[{"id":"cn","native":{"state":"active"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, _ := preparedFixture(t)
+			ctx := context.Background()
+			require.NoError(t, meshnative.Suspend(ctx, f.db, f.network.ID, deviceMember, f.now))
+			f.report("proxy-1", f.now, f.ready(nodeMember, "preparing"))
+			require.NoError(t, meshnative.Activate(ctx, f.db, 1, f.now))
+			require.NoError(t, meshnative.Disable(ctx, f.db, 1, f.now))
+			later := f.now.Add(time.Minute)
+			f.report("proxy-1", later, map[string]any{"state": "off"})
+			require.NoError(t, f.db.Model(&model.MeshStatus{}).Where("node_ref = ?", "device-1").
+				Updates(map[string]any{"payload": payload, "received_at": later}).Error)
+			require.NoError(t, (&meshnative.Publisher{DB: f.db}).RunOnce(ctx, later))
+			want := model.MeshNativeStateDisabling
+			if name == "incapable" {
+				want = model.MeshNativeStateOff
+			}
+			assert.Equal(t, want, f.state())
+		})
+	}
+}
+
+// One of two administrators activates; a withdrawal at the same time either
+// comes first and blocks the switch, or is refused.
+func TestActivateIsSerialWithWithdrawal(t *testing.T) {
+	f, _ := preparedFixture(t)
+	ctx := context.Background()
+	results := make(chan error, 3)
+	for range 2 {
+		go func() { results <- meshnative.Activate(ctx, f.db, 1, f.now) }()
+	}
+	go func() { results <- meshnative.WithdrawConsent(ctx, f.db, f.network.ID, 1, f.now) }()
+	succeeded := 0
+	for range 3 {
+		if err := <-results; err == nil {
+			succeeded++
+		}
+	}
+	assert.Equal(t, 1, succeeded, "either one activation or the withdrawal")
+}

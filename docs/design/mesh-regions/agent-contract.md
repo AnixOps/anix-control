@@ -292,7 +292,7 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 | `preparing → active` | 管理员切换 | 同一事务内重做预检并通过（7.3） |
 | `preparing → off` | 管理员取消 | 无 |
 | `active → disabling` | 管理员关闭 | 无 |
-| `disabling → off` | 自动 | 每个成员都已上报 `off`，或超过 24 小时未上报 |
+| `disabling → off` | 自动 | 每个成员都已上报 `off`，或超过 24 小时未上报，或从未运行原生平面（内核无此能力或从未取得证书，且上报中没有 `native`） |
 
 其他转换一律拒绝（409 `mesh_conflict`）。
 
@@ -357,7 +357,7 @@ Agent 节点不使用一次性接入凭证，直接以 mTLS 身份取得配置�
 | 按哈希取页 | `GET …/pages/{hash}` → 200 字节 | `GetGraphPages`（流式，每次至多 512 个哈希） |
 | 新图提示 | 配置应答头，见下 | `WatchGraphHeads`（服务端流） |
 
-- **设备**：沿用第 4 节的鉴权、限流与功能门控。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`（多个网络时以逗号分隔；设备只属于一个地区，Control 当前只给一项），设备发现版本变大时取图。
+- **设备**：沿用第 4 节的鉴权与功能门控。按来源地址限流，但与第 4 节的接口分开计：读取（证书、头、清单、页）每秒 50 次、突发 300 次，写入每秒 5 次、突发 20 次；超出回 429 `rate_limited` 并带 `Retry-After`。字节应答为 `application/octet-stream`；请求体不超过 317 字节，否则 413。清单与页带 `ETag`（内容哈希，十六进制），支持 `If-None-Match`。读取配置的应答带 `AnixOps-Mesh-Native-Graph: <network_id>=<版本>`（多个网络时以逗号分隔；设备只属于一个地区，Control 当前只给一项），设备发现版本变大时取图。
 - **Agent**：新文件 `sdk/api/agent/v1/mesh_native.proto`，与 `AgentControlService` 同一监听端口与 mTLS 身份，不改 `agent.proto` 的描述符。每次请求带 `network_id`。`WatchGraphHeads` 在订阅时与每次发布后推送头。
 - 设备令牌无效回 401（同第 4 节）；错误应答为 `{"error":{"code","message"}}`。等待管理员审批的节点不能取参数或提交请求（404 `not_found`）。
 - **入网参数**：`{"data": {"network_id", "ca_key_hash", "min_graph_version", "ref_time", "credential_id", "panel_nonce"}}`，字节字段为小写十六进制。**每次请求之前现取**，随机数 10 分钟有效、只用一次。首次入网时 `credential_id` 等于 `panel_nonce`，续签时全 0；节点原样使用。
@@ -423,7 +423,7 @@ gRPC 的 `code` 放在 `MetadataErrorCode` 尾部元数据中，与 `AgentArtifa
 
 - `state` 为内核的实际状态：`off`（原生平面已卸载且兼容平面已恢复）、`preparing`、`active`、`failed`（应为 `active` 而原生平面无法运行）、`left`（用户在 `active` 时关闭了本设备的开关）。
 - `certificate`、`graph` 没有时为 `null`；时间为 Unix 秒。`path` 为 `udp`、`tcp`、`relay` 或 `null`。`peers` 至多 1024 项。
-- Control 判定就绪：`state` 为 `preparing`、`failure` 为 `null`、证书未过期且为最新代数号、`graph.expired` 为 `false`，`graph.version` 不低于最近一次增减成员或更换成员密钥的版本。
+- Control 判定就绪：`state` 为 `preparing`、`failure` 为 `null`、证书未过期且为最新代数号（或仅被续签取代、仍在过渡项中的一份）、`graph.expired` 为 `false`，`graph.version` 不低于最近一次增减成员或更换成员密钥的版本。从备份还原后网络为 `preparing` 而成员仍为 `active` 时（7.2），`state` 为 `active` 也算就绪，且不计 `native_path_unavailable` 与 `downgrade_refused`。
 - 不得包含私钥、令牌、随机数与外网候选地址。读取方对未知 `code` 按「其他」处理，`detail` 只用于显示，不解析。
 
 | `failure.code` | 含义 |

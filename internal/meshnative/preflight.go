@@ -139,6 +139,9 @@ type ReportedNative struct {
 type memberReport struct {
 	received time.Time
 	supports bool
+	// incapable: the kernel names its capabilities, and the native protocol is
+	// not among them. An empty list only means that they are not known.
+	incapable bool
 	// listed: the report has the region's network.
 	listed bool
 	native *ReportedNative
@@ -161,6 +164,11 @@ func parseReport(payload, code string, device bool) memberReport {
 	if json.Unmarshal([]byte(payload), &shape) != nil {
 		return report
 	}
+	kernel := shape.KernelFeatures
+	if device && len(kernel) == 0 {
+		kernel = shape.Features
+	}
+	report.incapable = len(kernel) > 0 && !slices.Contains(kernel, capabilityKernel)
 	if device {
 		report.supports = slices.Contains(shape.Features, capabilityKernel) || slices.Contains(shape.KernelFeatures, capabilityKernel)
 	} else {
@@ -227,6 +235,9 @@ type identities struct {
 	// listed is, by node id, the first graph version with the node's current
 	// keys, 0 while none has them.
 	listed map[uint32]uint64
+	// usable are, by node id, the generations of the listed certificates that
+	// peers accept: the current one and those a renewal alone replaced.
+	usable map[uint32]map[uint32]bool
 	// required is the graph version a member has to hold: that of the latest
 	// change of the members or of a member's keys. Renewals and refreshes do
 	// not raise it.
@@ -234,7 +245,7 @@ type identities struct {
 }
 
 func loadIdentities(tx *gorm.DB, network model.MeshNativeNetwork) (identities, error) {
-	out := identities{nodes: map[string]model.MeshNativeNode{}, suspended: map[uint32]bool{}, listed: map[uint32]uint64{}}
+	out := identities{nodes: map[string]model.MeshNativeNode{}, suspended: map[uint32]bool{}, listed: map[uint32]uint64{}, usable: map[uint32]map[uint32]bool{}}
 	if network.ID == 0 {
 		return out, nil
 	}
@@ -250,7 +261,7 @@ func loadIdentities(tx *gorm.DB, network model.MeshNativeNetwork) (identities, e
 		out.suspended[id] = true
 	}
 	var certificates []model.MeshNativeCertificate
-	if err := tx.Omit("certificate").Where("native_id = ? AND graph_version > 0", network.ID).Find(&certificates).Error; err != nil {
+	if err := tx.Omit("certificate").Where("native_id = ?", network.ID).Find(&certificates).Error; err != nil {
 		return out, err
 	}
 	keys := map[uint32]model.MeshNativeNode{}
@@ -258,13 +269,27 @@ func loadIdentities(tx *gorm.DB, network model.MeshNativeNetwork) (identities, e
 		out.nodes[node.MemberRef] = node
 		keys[node.NodeID] = node
 	}
+	minimum, err := minimumGenerations(tx, network.ID)
+	if err != nil {
+		return out, err
+	}
+	latest := latestCertificates(certificates)
 	for _, c := range certificates {
+		if c.GraphVersion == 0 {
+			continue
+		}
 		node := keys[c.NodeID]
 		if node.SignPublic == nil || node.StaticPublic == nil || c.SignPublic != *node.SignPublic || c.StaticPublic != *node.StaticPublic {
 			continue
 		}
 		if version := out.listed[c.NodeID]; version == 0 || c.GraphVersion < version {
 			out.listed[c.NodeID] = c.GraphVersion
+		}
+		if c.Generation >= minimum[c.NodeID] && c.AuthHash == latest[c.NodeID].AuthHash {
+			if out.usable[c.NodeID] == nil {
+				out.usable[c.NodeID] = map[uint32]bool{}
+			}
+			out.usable[c.NodeID][c.Generation] = true
 		}
 	}
 	for _, node := range nodes {
@@ -290,10 +315,15 @@ func loadIdentities(tx *gorm.DB, network model.MeshNativeNetwork) (identities, e
 // own failure, or what Control misses (the codes of section 7.8).
 func unready(network model.MeshNativeNetwork, ids identities, ref string, n *ReportedNative, now time.Time) string {
 	node := ids.nodes[ref]
+	// After a restore the members may already be active while the network is
+	// preparing again (section 7.2): they stay so, and the administrator can
+	// switch. An unreachable peer does not count against them then.
+	ahead := n != nil && network.State == model.MeshNativeStatePreparing && n.State == model.MeshNativeStateActive
+	harmless := ahead && n.Failure != nil && slices.Contains([]string{"native_path_unavailable", "downgrade_refused"}, n.Failure.Code)
 	switch {
-	case n != nil && n.Failure != nil:
+	case n != nil && n.Failure != nil && !harmless:
 		return n.Failure.Code
-	case n == nil || node.SignPublic == nil || n.Certificate == nil || n.Certificate.Generation != node.Generation || ids.listed[node.NodeID] == 0:
+	case n == nil || node.SignPublic == nil || n.Certificate == nil || !ids.usable[node.NodeID][n.Certificate.Generation]:
 		return "certificate_pending"
 	case n.Certificate.NotAfter <= now.Unix():
 		return "certificate_expired"
@@ -301,7 +331,7 @@ func unready(network model.MeshNativeNetwork, ids identities, ref string, n *Rep
 		return "graph_missing"
 	case n.Graph.Expired || n.Graph.ValidUntil <= now.Unix():
 		return "graph_expired"
-	case n.State != network.State:
+	case n.State != network.State && !ahead:
 		// The member has not taken up the network's state.
 		return "state_pending"
 	}

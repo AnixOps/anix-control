@@ -158,8 +158,8 @@ func step(ctx context.Context, db *gorm.DB, nativeID uint, from, to string, now 
 }
 
 // settleDisabling switches off the disabling networks whose members are all
-// done: each reported off since the switch began, or was not heard of for 24
-// hours. A member heard of later is still told off.
+// done: each reported off since the switch began, never ran the native
+// protocol, or was not heard of for 24 hours. A member heard of later is still told off.
 func settleDisabling(ctx context.Context, db *gorm.DB, now time.Time) error {
 	var ids []uint
 	if err := db.WithContext(ctx).Model(&model.MeshNativeNetwork{}).Where("state = ?", model.MeshNativeStateDisabling).
@@ -198,6 +198,10 @@ func settleNetwork(ctx context.Context, db *gorm.DB, nativeID uint, now time.Tim
 		if err != nil {
 			return err
 		}
+		ids, err := loadIdentities(tx, network)
+		if err != nil {
+			return err
+		}
 		for _, ref := range refs {
 			report, heard := reports[ref]
 			if !heard || now.Sub(report.received) > offlineAfter {
@@ -207,7 +211,11 @@ func settleNetwork(ctx context.Context, db *gorm.DB, nativeID uint, now time.Tim
 			// none of them reports a state any more.
 			gone := !region.Enabled && !report.listed
 			off := report.native != nil && report.native.State == model.MeshNativeStateOff
-			if !report.received.After(network.StateChangedAt) || !gone && !off {
+			// A member without the capability (it was suspended for the switch)
+			// or that never had a certificate (an unapproved node) has no
+			// native plane to leave and reports no state.
+			never := report.native == nil && (report.incapable || ids.nodes[ref].Generation == 0)
+			if !report.received.After(network.StateChangedAt) || !gone && !off && !never {
 				return nil
 			}
 		}

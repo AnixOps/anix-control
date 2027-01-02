@@ -87,13 +87,15 @@ func TestMeshNativeDeviceAPI(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, call(http.MethodPost, base+"/parameters", token, nil).Code, "the network is off")
 	require.NoError(t, env.db.Model(&network).Update("state", model.MeshNativeStatePreparing).Error)
 	assert.Equal(t, http.StatusUnauthorized, call(http.MethodGet, base+"/head", "msd_wrong", nil).Code)
-	for _, path := range []string{"/head", "/manifest", "/certificate", "/pages/" + strings.Repeat("0", 64)} {
+	for _, path := range []string{"/head", "/manifest", "/certificate", "/pages/" + strings.Repeat("0", 64), "/pages/%ff%00"} {
 		response := call(http.MethodGet, base+path, stranger.DeviceToken, nil)
 		assert.Equal(t, "not_found", errorCode(t, response), path)
 		assert.Equal(t, http.StatusNotFound, response.Code, path)
 	}
 	assert.Equal(t, http.StatusNotFound, call(http.MethodDelete, base+"/certificate", stranger.DeviceToken, nil).Code)
 	assert.Equal(t, http.StatusNotFound, call(http.MethodGet, base+"/head", token, nil).Code, "no graph yet")
+	assert.Equal(t, http.StatusNotFound, call(http.MethodGet, "/device/native/%ff%00/head", token, nil).Code)
+	assert.Equal(t, http.StatusNotFound, call(http.MethodGet, base+"/pages/%ff%00", token, nil).Code)
 
 	response := call(http.MethodPost, base+"/parameters", token, nil)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())

@@ -26,7 +26,18 @@ var ErrNoObject = errors.New("mesh native: no such graph object")
 // is no member (it may only consent again or withdraw again), unless
 // withdrawn allows it. Everything else is ErrNoNetwork, without saying why.
 func DeviceNetwork(ctx context.Context, db *gorm.DB, networkHex string, deviceID uint, withdrawn bool) (model.MeshNativeNetwork, error) {
+	if !isHex(networkHex, 32) {
+		return model.MeshNativeNetwork{}, ErrNoNetwork
+	}
 	return deviceNetwork(db.WithContext(ctx), deviceID, withdrawn, "network_id = ?", networkHex)
+}
+
+// isHex reports size hexadecimal digits. A path value is checked before the
+// query: PostgreSQL fails on text that is not valid, which is no such object
+// and not a database error.
+func isHex(value string, size int) bool {
+	_, err := hex.DecodeString(value)
+	return err == nil && len(value) == size
 }
 
 func deviceNetwork(db *gorm.DB, deviceID uint, withdrawn bool, where string, value any) (model.MeshNativeNetwork, error) {
@@ -79,7 +90,7 @@ func DeviceGraphNotice(ctx context.Context, db *gorm.DB, deviceID uint) (string,
 	if err != nil {
 		return "", err
 	}
-	graph, err := latestGraph(db, network.ID)
+	graph, err := latestGraph(db.Omit("manifest"), network.ID)
 	if errors.Is(err, ErrNoObject) {
 		return "", nil
 	}
@@ -125,6 +136,9 @@ func GraphManifest(ctx context.Context, db *gorm.DB, nativeID uint) ([]byte, str
 
 // GraphPage answers a page of the network that a stored graph version lists.
 func GraphPage(ctx context.Context, db *gorm.DB, nativeID uint, hash string) ([]byte, error) {
+	if !isHex(hash, 64) {
+		return nil, ErrNoObject
+	}
 	var pages []model.MeshNativePage
 	if err := db.WithContext(ctx).Where("native_id = ? AND hash = ?", nativeID, hash).Limit(1).Find(&pages).Error; err != nil {
 		return nil, err

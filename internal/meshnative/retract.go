@@ -161,7 +161,9 @@ func resetIdentity(tx *gorm.DB, node model.MeshNativeNode, now time.Time) error 
 }
 
 // memberChange runs write on the node of a current member of the network, with
-// the network locked, and publishes.
+// the network locked, and publishes. A device that withdrew counts: an
+// administrator suspends it so that the switch does not wait for it, and
+// resumes it, as a suspension also keeps it out of the compatibility plane.
 func memberChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string, now time.Time,
 	write func(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNode) error) error {
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -169,7 +171,7 @@ func memberChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef str
 		if err != nil {
 			return err
 		}
-		profiles, err := memberProfiles(tx, network)
+		profiles, err := regionProfiles(tx, network)
 		if err != nil {
 			return err
 		}

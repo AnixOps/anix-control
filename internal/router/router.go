@@ -858,14 +858,25 @@ func Setup(r *gin.Engine, cfg *config.Config) {
 		meshDevice.POST("/subnet-request", meshDevices.MeshDeviceSubnetRequest)
 		// The native mesh protocol (dev-channel feature "mesh-native";
 		// agent-contract.md section 7.5).
-		native := meshDevice.Group("/native/:network")
-		native.POST("/parameters", meshDevices.MeshNativeParameters)
-		native.POST("/certificate", meshDevices.MeshNativeRequestCertificate)
-		native.GET("/certificate", meshDevices.MeshNativeCertificate)
-		native.DELETE("/certificate", meshDevices.MeshNativeWithdraw)
-		native.GET("/head", meshDevices.MeshNativeHead)
-		native.GET("/manifest", meshDevices.MeshNativeManifest)
-		native.GET("/pages/:hash", meshDevices.MeshNativePage)
+		// Apart from the public limit: a graph has up to some 250 pages, and
+		// every device behind one address fetches a new version at about the
+		// same time. That neither waits for nor uses up the budget of the
+		// configuration reads, reports and logins from there.
+		nativeWrites := middleware.NewRateLimiter(5, 20, middleware.WithErrorCode())
+		nativeReads := middleware.NewRateLimiter(50, 300, middleware.WithErrorCode())
+		nativeWrites.StartCleanup(1 * time.Minute)
+		nativeReads.StartCleanup(1 * time.Minute)
+		nativeWrite := r.Group("/api/v5/mesh/device/native/:network")
+		nativeWrite.Use(nativeWrites.Middleware())
+		nativeWrite.POST("/parameters", meshDevices.MeshNativeParameters)
+		nativeWrite.POST("/certificate", meshDevices.MeshNativeRequestCertificate)
+		nativeWrite.DELETE("/certificate", meshDevices.MeshNativeWithdraw)
+		nativeRead := r.Group("/api/v5/mesh/device/native/:network")
+		nativeRead.Use(nativeReads.Middleware())
+		nativeRead.GET("/certificate", meshDevices.MeshNativeCertificate)
+		nativeRead.GET("/head", meshDevices.MeshNativeHead)
+		nativeRead.GET("/manifest", meshDevices.MeshNativeManifest)
+		nativeRead.GET("/pages/:hash", meshDevices.MeshNativePage)
 	}
 
 	// API v5: the panel's own state, with v4's admission model. The

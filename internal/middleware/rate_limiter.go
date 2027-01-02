@@ -42,6 +42,7 @@ type RateLimiter struct {
 	ttl         time.Duration
 	exemptPaths []string
 	bypassTest  bool
+	errorCode   bool
 }
 
 // RateLimiterOption configures optional behaviour on a RateLimiter.
@@ -62,6 +63,12 @@ func WithExemptPaths(paths []string) RateLimiterOption {
 // downloads can exercise the exact limiter in integration tests.
 func WithTestModeBypass(enabled bool) RateLimiterOption {
 	return func(rl *RateLimiter) { rl.bypassTest = enabled }
+}
+
+// WithErrorCode adds {"error": {"code": "rate_limited", "message"}} to the
+// refusal, the error shape of the kernel and device APIs.
+func WithErrorCode() RateLimiterOption {
+	return func(rl *RateLimiter) { rl.errorCode = true }
 }
 
 // NewRateLimiter creates a new RateLimiter with the given rate and burst.
@@ -162,9 +169,11 @@ func (rl *RateLimiter) middleware(keyFor func(*gin.Context) string) gin.HandlerF
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			c.Header("X-RateLimit-Limit", strconv.FormatFloat(rl.rate, 'f', 0, 64))
 			c.Header("X-RateLimit-Remaining", "0")
-			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
-				"message": "请求过于频繁，请稍后再试",
-			})
+			body := gin.H{"message": "请求过于频繁，请稍后再试"}
+			if rl.errorCode {
+				body["error"] = gin.H{"code": "rate_limited", "message": "too many requests"}
+			}
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, body)
 			return
 		}
 

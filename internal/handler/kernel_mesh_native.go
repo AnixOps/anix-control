@@ -9,6 +9,7 @@ import (
 
 	"github.com/AnixOps/anix-control/v5/internal/features"
 	"github.com/AnixOps/anix-control/v5/internal/meshnative"
+	"github.com/AnixOps/anix-control/v5/internal/meshsecret"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -43,8 +44,8 @@ func meshNativeError(c *gin.Context, err error) {
 	case errors.Is(err, meshnative.ErrTransition), errors.Is(err, meshnative.ErrRegionDisabled),
 		errors.Is(err, meshnative.ErrListenPorts), errors.Is(err, meshnative.ErrNodeIDs):
 		kernelError(c, http.StatusConflict, "mesh_conflict", err.Error())
-	case errors.Is(err, meshnative.ErrCAUnavailable):
-		kernelError(c, http.StatusServiceUnavailable, "mesh_config_held", "no CA key of the network can sign")
+	case errors.Is(err, meshnative.ErrCAUnavailable), errors.Is(err, meshsecret.ErrNoKEK):
+		kernelError(c, http.StatusServiceUnavailable, "mesh_config_held", "the CA key of the network cannot be created or used")
 	default:
 		kernelDBError(c, err)
 	}
@@ -131,7 +132,7 @@ func (h *MeshHandler) CancelMeshNative(c *gin.Context) {
 
 // DisableMeshNative godoc
 // @Summary Switch a region's native protocol off
-// @Description active to disabling: the members return to the compatibility protocol, and the network is off once each of them reported off or was not heard of for 24 hours. Nothing is checked. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_disable).
+// @Description active to disabling: the members return to the compatibility protocol, and the network is off once each of them reported off, was not heard of for 24 hours or never ran the native protocol. Nothing is checked. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_disable).
 // @Tags Kernel
 // @Produce json
 // @Security BearerAuth

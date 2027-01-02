@@ -8269,7 +8269,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "active to disabling: the members return to the compatibility protocol, and the network is off once each of them reported off or was not heard of for 24 hours. Nothing is checked. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_disable).",
+                "description": "active to disabling: the members return to the compatibility protocol, and the network is off once each of them reported off, was not heard of for 24 hours or never ran the native protocol. Nothing is checked. 409 mesh_conflict in another state. Audited (module mesh, action mesh_native_disable).",
                 "produces": [
                     "application/json"
                 ],

@@ -61,15 +61,15 @@ func (h *MeshHandler) meshNative(c *gin.Context, withdrawn bool) (model.MeshDevi
 	db := h.db()
 	network, err := meshnative.DeviceNetwork(c.Request.Context(), db, c.Param("network"), device.ID, withdrawn)
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return device, network, nil, false
 	}
 	return device, network, db, true
 }
 
-// meshNativeError answers the refusals of agent-contract.md section 7.6. An
+// meshNativeDeviceError answers the refusals of agent-contract.md section 7.6. An
 // answer never says why something was not found.
-func meshNativeError(c *gin.Context, err error) {
+func meshNativeDeviceError(c *gin.Context, err error) {
 	for _, refusal := range []struct {
 		err     error
 		status  int
@@ -125,7 +125,7 @@ func (h *MeshHandler) MeshNativeParameters(c *gin.Context) {
 	}
 	p, err := meshnative.IssueParameters(c.Request.Context(), db, network.ID, meshnative.DeviceMember(device.ID), h.now())
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	kernelData(c, http.StatusOK, meshNativeParameters{
@@ -159,7 +159,7 @@ func (h *MeshHandler) MeshNativeRequestCertificate(c *gin.Context) {
 		return
 	}
 	if err := meshnative.Enroll(c.Request.Context(), db, network.ID, meshnative.DeviceMember(device.ID), request, h.now()); err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	c.Status(http.StatusAccepted)
@@ -182,7 +182,7 @@ func (h *MeshHandler) MeshNativeCertificate(c *gin.Context) {
 	}
 	certificate, err := meshnative.Certificate(c.Request.Context(), db, network.ID, meshnative.DeviceMember(device.ID))
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	if certificate == nil {
@@ -206,7 +206,7 @@ func (h *MeshHandler) MeshNativeWithdraw(c *gin.Context) {
 		return
 	}
 	if err := meshnative.WithdrawConsent(c.Request.Context(), db, network.ID, device.ID, h.now()); err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -228,7 +228,7 @@ func (h *MeshHandler) MeshNativeHead(c *gin.Context) {
 	}
 	head, err := meshnative.GraphHead(c.Request.Context(), db, network.ID)
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	c.Data(http.StatusOK, octetStream, head)
@@ -251,7 +251,7 @@ func (h *MeshHandler) MeshNativeManifest(c *gin.Context) {
 	}
 	manifest, hash, err := meshnative.GraphManifest(c.Request.Context(), db, network.ID)
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	conditionalData(c, hash, manifest)
@@ -276,7 +276,7 @@ func (h *MeshHandler) MeshNativePage(c *gin.Context) {
 	hash := c.Param("hash")
 	page, err := meshnative.GraphPage(c.Request.Context(), db, network.ID, hash)
 	if err != nil {
-		meshNativeError(c, err)
+		meshNativeDeviceError(c, err)
 		return
 	}
 	conditionalData(c, hash, page)
