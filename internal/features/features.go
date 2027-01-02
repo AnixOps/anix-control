@@ -60,6 +60,9 @@ var registry = []Feature{
 	// node to nftables forwarding, and the adoption of the rules it already
 	// holds.
 	{Name: "big-cloud-nft", Description: "Big-cloud nodes: Agent-only machines that forward with nftables, host firewall report and adopted rules", Stage: StageDev},
+	// The native mesh protocol (internal/meshnative): per-network opt-in,
+	// certificates and signed network graphs, still being built.
+	{Name: "mesh-native", Description: "Native mesh protocol: per-network switch, node certificates and signed network graphs", Stage: StageDev},
 }
 
 var devBuild atomic.Bool

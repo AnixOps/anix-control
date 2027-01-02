@@ -19,6 +19,8 @@ const (
 	tableRegion  = "v5_mesh_region"
 	tableLegacy  = "v5_mesh_legacy_network"
 	tableDesired = "v4_kernel_node_desired_config"
+	tableNative  = "v5_mesh_native_network"
+	tableCAKey   = "v5_mesh_native_ca_key"
 )
 
 // Counts is what Reseal rewrote.
@@ -27,10 +29,13 @@ type Counts struct {
 	// stored desired configurations whose references got the new sealed
 	// values.
 	Regions, Legacy, Desired int
+	// NativeCA is the sealed CA keys of the native protocol sealed again.
+	NativeCA int
 }
 
 // Reseal opens every sealed network key, of the regions and of the legacy
-// networks, under the root key oldKEK and seals it again under newKEK, and
+// networks, and every native CA key under the root key oldKEK and seals it
+// again under newKEK, and
 // gives the stored desired configurations the new sealed values in their
 // references (their hash changes with them, so each node gets its
 // configuration once more). It is one transaction: any key that does not
@@ -53,6 +58,9 @@ func Reseal(ctx context.Context, db *gorm.DB, oldKEK, newKEK string) (Counts, er
 			return err
 		}
 		if counts.Legacy, err = resealTable(tx, tableLegacy, KindLegacy, oldKEK, newKEK, blobs); err != nil {
+			return err
+		}
+		if counts.NativeCA, err = resealNativeCAKeys(tx, oldKEK, newKEK); err != nil {
 			return err
 		}
 		counts.Desired, err = RewriteDesiredRows(tx, `%`+ReferencePrefix+`%`, func(_ string, _ map[string]any, secret string) (string, bool, error) {

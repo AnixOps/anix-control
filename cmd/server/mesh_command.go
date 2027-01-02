@@ -116,12 +116,12 @@ func resealMeshSecrets(arguments, environ []string, stdout, stderr io.Writer) in
 	// never a key. The keys are already sealed again, so a failure to write
 	// the entry is reported, not rolled back.
 	if err := recordMeshReseal(db, counts, old.Key, current, time.Now()); err != nil {
-		_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s); %d desired configuration(s) updated.\n",
-			counts.Regions, counts.Legacy, counts.Desired)
+		_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s), %d native CA key(s); %d desired configuration(s) updated.\n",
+			counts.Regions, counts.Legacy, counts.NativeCA, counts.Desired)
 		return fail(meshExitFailed, fmt.Errorf("the keys were sealed again but the operation log entry could not be written: %w", err))
 	}
-	_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s); %d desired configuration(s) updated.\n",
-		counts.Regions, counts.Legacy, counts.Desired)
+	_, _ = fmt.Fprintf(stdout, "Sealed again under the current root key: %d region key(s), %d legacy network key(s), %d native CA key(s); %d desired configuration(s) updated.\n",
+		counts.Regions, counts.Legacy, counts.NativeCA, counts.Desired)
 	return meshExitOK
 }
 
@@ -135,7 +135,7 @@ const meshResealAction = "mesh_secret_reseal"
 func recordMeshReseal(db *gorm.DB, counts meshsecret.Counts, old, current rootkey.Key, now time.Time) error {
 	return db.Create(&model.OperationLog{
 		Username: "cli", Action: meshResealAction, Module: "mesh", TargetType: "mesh_secret", Status: 1, CreatedAt: now,
-		Content: fmt.Sprintf("regions=%d legacy=%d desired=%d old_kek_id=%s new_kek_id=%s",
-			counts.Regions, counts.Legacy, counts.Desired, old.KEKID(), current.KEKID()),
+		Content: fmt.Sprintf("regions=%d legacy=%d desired=%d native_ca=%d old_kek_id=%s new_kek_id=%s",
+			counts.Regions, counts.Legacy, counts.Desired, counts.NativeCA, old.KEKID(), current.KEKID()),
 	}).Error
 }

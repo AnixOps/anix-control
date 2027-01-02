@@ -1,7 +1,8 @@
 // Package rootkeycheck checks that a root key opens what a database holds
 // sealed with it: every current and next module CA and forward link CA,
 // and, in a database without a CA, its sealed ACME cache entry, node
-// group join token and mesh network keys (regions and legacy networks). Control runs it at every start before anything uses
+// group join token, mesh network keys (regions and legacy networks) and
+// native mesh CA keys. Control runs it at every start before anything uses
 // the key (cmd/server), and the backup verification runs it against the
 // snapshot of a bundle with the bundle's own root.key (internal/backup), so
 // a bundle whose key and database are not a pair fails its verification.
@@ -39,7 +40,8 @@ var ErrOldForm = errors.New("sealed in the form before migration 0062: it opens 
 type Mismatch struct {
 	// What names the stored key: "module CA key", "forward link CA key",
 	// "ACME account or certificate key", "node group join token",
-	// "mesh region network key", "mesh legacy network key".
+	// "mesh region network key", "mesh legacy network key",
+	// "mesh native CA key".
 	What string
 	Err  error
 }
@@ -87,6 +89,7 @@ func Check(ctx context.Context, db *gorm.DB, kek []byte, warn Warning) error {
 		{"node group join token", &model.NodeGroup{}, func() (bool, error) { return nodegroup.VerifyKEK(db, kek) }},
 		{"mesh region network key", &model.MeshRegion{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindRegion, warn) }},
 		{"mesh legacy network key", &model.MeshLegacyNetwork{}, func() (bool, error) { return verifyMeshKeys(ctx, db, kek, meshsecret.KindLegacy, warn) }},
+		{"mesh native CA key", &model.MeshNativeCAKey{}, func() (bool, error) { return meshsecret.VerifyNativeCAKeys(ctx, db, kek) }},
 	}
 	for _, other := range others {
 		if !db.WithContext(ctx).Migrator().HasTable(other.table) {
