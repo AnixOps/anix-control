@@ -154,3 +154,65 @@ func TestEnrollingAgainStartsOver(t *testing.T) {
 	require.Len(t, f.revocations(), 1)
 	assert.Equal(t, uint64(2), f.latest().Version)
 }
+
+// A grant that shrank and grew back before anything was published leaves the
+// member with a revoked certificate: it gets a new one.
+func TestGrantRestoredBeforePublishingIsReissued(t *testing.T) {
+	f := enrolledFixture(t)
+	ctx := context.Background()
+	// A boundary node joins every region; the fixture's others have no range.
+	require.NoError(t, f.db.Where("id NOT IN ?", []uint{1, 7}).Delete(&model.MeshRegion{}).Error)
+	features.SetVersion("")
+	for _, boundary := range []bool{false, true} {
+		_, err := meshregion.UpdateMember(ctx, f.db, f.homeMember().ID, 0, boundary, nil, f.now)
+		require.NoError(t, err)
+	}
+	require.Len(t, f.revocations(), 1)
+	require.True(t, f.publish(time.Second))
+	assert.Equal(t, 2, f.records()[wire.PageMembers])
+	assert.Equal(t, uint32(2), f.certificate(nodeMember).Generation)
+}
+
+// The subnets of a full node are confirmed outside the shared change path.
+func TestSubnetTakenAwayPublishesAtOnce(t *testing.T) {
+	for name, set := range map[string]func(f *fixture) error{
+		"set": func(f *fixture) error {
+			_, err := meshregion.SetDeviceSubnets(context.Background(), f.db, 1, nil, f.now)
+			return err
+		},
+		"approved": func(f *fixture) error {
+			ctx, subnets := context.Background(), []string{"192.168.9.0/24"}
+			if err := meshregion.RequestDeviceSubnets(ctx, f.db, model.MeshDevice{ID: 1}, subnets, f.now); err != nil {
+				return err
+			}
+			_, err := meshregion.ApproveDeviceSubnets(ctx, f.db, 1, subnets, f.now)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := enrolledFixture(t)
+			device := uint(1)
+			require.NoError(t, f.db.Create(&model.MeshFullNode{EnrollmentID: 1, DeviceID: &device, Address: "10.150.128.1", Subnets: "192.168.7.0/24", CreatedAt: f.now, UpdatedAt: f.now}).Error)
+			require.True(t, f.publish(time.Minute))
+			require.Len(t, f.certificate(deviceMember).Advertise, 1)
+			before, version := f.revocations(), f.latest().Version
+			f.now = f.now.Add(time.Second)
+			require.NoError(t, set(f))
+			assert.Equal(t, version+1, f.latest().Version, "published by the call, without the worker")
+			rows := f.revocations()
+			require.Len(t, rows, 1)
+			assert.NotEqual(t, before, rows)
+			assert.Equal(t, f.node(deviceMember).NodeID, rows[0].NodeID)
+			assert.Equal(t, version+1, rows[0].Since)
+		})
+	}
+}
+
+// Parameters handed out before a reset enroll nobody after it.
+func TestResetEndsOutstandingParameters(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	request := f.request(deviceMember, newKeys(t), 1, nil)
+	require.NoError(t, f.db.Transaction(func(tx *gorm.DB) error { return meshnative.ResetDeviceTx(tx, 1, f.now) }))
+	require.ErrorIs(t, meshnative.Enroll(ctx, f.db, f.network.ID, deviceMember, request, f.now), meshnative.ErrNonce)
+}

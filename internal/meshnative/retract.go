@@ -136,8 +136,15 @@ func resetEverywhere(tx *gorm.DB, memberRef string, now time.Time) error {
 	return nil
 }
 
-// resetIdentity drops the keys of the node and revokes its certificates.
+// resetIdentity drops the keys of the node and revokes its certificates. The
+// parameters handed out before end with it: a request that was authenticated
+// before the reset does not enroll the node again after it. They are marked
+// used, not deleted, so that they still count for the rate limit.
 func resetIdentity(tx *gorm.DB, node model.MeshNativeNode, now time.Time) error {
+	if err := tx.Model(&model.MeshNativeNonce{}).Where("native_id = ? AND member_ref = ? AND used_at IS NULL", node.NativeID, node.MemberRef).
+		Update("used_at", now).Error; err != nil {
+		return err
+	}
 	if node.Generation == 0 || node.Generation == math.MaxUint32 {
 		return nil
 	}
@@ -185,10 +192,59 @@ func memberChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef str
 	return nil
 }
 
-// Suspend refuses the member until Resume: peers end its sessions and it gets
-// no certificate. The caller has authorized the administrator.
+// AdmissionChanged tells the members that the admission list of the
+// compatibility plane changed. internal/meshregion, which owns that list and
+// imports this package, sets it.
+var AdmissionChanged func(ctx context.Context, db *gorm.DB) error
+
+// admissionChange is memberChange for a change of the suspensions, which also
+// decide who the compatibility plane admits (SuspendedMembers).
+func admissionChange(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string, now time.Time,
+	write func(tx *gorm.DB, network model.MeshNativeNetwork, node model.MeshNativeNode) error) error {
+	if err := memberChange(ctx, db, nativeID, memberRef, now, write); err != nil {
+		return err
+	}
+	if AdmissionChanged != nil {
+		// The change is committed: a failure here only delays the members'
+		// next configuration.
+		if err := AdmissionChanged(context.WithoutCancel(ctx), db); err != nil {
+			slog.Warn("mesh native: telling the members of a suspension failed", "network", nativeID, "error", err)
+		}
+	}
+	return nil
+}
+
+// SuspendedMembers answers, by region id, the references of the suspended
+// members (NodeMember, DeviceMember). The compatibility plane does not admit
+// them either, whatever the state of the native protocol: switching it off
+// does not lift a suspension (protocol section 13.9).
+func SuspendedMembers(db *gorm.DB, regionIDs []uint) (map[uint]map[string]bool, error) {
+	var rows []struct {
+		RegionID  uint
+		MemberRef string
+	}
+	if err := db.Table(model.MeshNativeSuspension{}.TableName()+" AS s").
+		Select("w.region_id AS region_id", "n.member_ref AS member_ref").
+		Joins("JOIN "+model.MeshNativeNode{}.TableName()+" AS n ON n.native_id = s.native_id AND n.node_id = s.node_id").
+		Joins("JOIN "+model.MeshNativeNetwork{}.TableName()+" AS w ON w.id = s.native_id").
+		Where("w.region_id IN ?", regionIDs).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	suspended := map[uint]map[string]bool{}
+	for _, row := range rows {
+		if suspended[row.RegionID] == nil {
+			suspended[row.RegionID] = map[string]bool{}
+		}
+		suspended[row.RegionID][row.MemberRef] = true
+	}
+	return suspended, nil
+}
+
+// Suspend refuses the member until Resume: peers end its sessions, it gets no
+// certificate and it leaves the admission list of the compatibility plane. The
+// caller has authorized the administrator.
 func Suspend(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string, now time.Time) error {
-	return memberChange(ctx, db, nativeID, memberRef, now, func(tx *gorm.DB, _ model.MeshNativeNetwork, node model.MeshNativeNode) error {
+	return admissionChange(ctx, db, nativeID, memberRef, now, func(tx *gorm.DB, _ model.MeshNativeNetwork, node model.MeshNativeNode) error {
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).
 			Create(&model.MeshNativeSuspension{NativeID: nativeID, NodeID: node.NodeID, CreatedAt: now.UTC()}).Error
 	})
@@ -196,7 +252,7 @@ func Suspend(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string, 
 
 // Resume lifts a suspension; the graph follows within a minute.
 func Resume(ctx context.Context, db *gorm.DB, nativeID uint, memberRef string, now time.Time) error {
-	return memberChange(ctx, db, nativeID, memberRef, now, func(tx *gorm.DB, _ model.MeshNativeNetwork, node model.MeshNativeNode) error {
+	return admissionChange(ctx, db, nativeID, memberRef, now, func(tx *gorm.DB, _ model.MeshNativeNetwork, node model.MeshNativeNode) error {
 		return tx.Where("native_id = ? AND node_id = ?", nativeID, node.NodeID).Delete(&model.MeshNativeSuspension{}).Error
 	})
 }

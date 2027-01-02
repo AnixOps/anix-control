@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnixOps/anix-control/v5/internal/meshnative"
 	"github.com/AnixOps/anix-control/v5/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -245,10 +246,15 @@ func SetDeviceSubnets(ctx context.Context, db *gorm.DB, deviceID uint, raw []str
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return setSubnets(tx, deviceID, subnets, now)
 	})
+	if err == nil {
+		meshnative.PublishPending(ctx, db, now)
+	}
 	return subnets, err
 }
 
-// setSubnets confirms subnets, parsed already, for the full node deviceID.
+// setSubnets confirms subnets, parsed already, for the full node deviceID. The
+// native protocol revokes the certificate that grants one taken away; the
+// caller publishes after the commit (meshnative.PublishPending).
 func setSubnets(tx *gorm.DB, deviceID uint, subnets []string, now time.Time) error {
 	// Two full nodes saving at once take turns, so that the overlap check
 	// sees the other's subnets (PostgreSQL).
@@ -306,7 +312,10 @@ func setSubnets(tx *gorm.DB, deviceID uint, subnets []string, now time.Time) err
 			}
 		}
 	}
-	return tx.Model(&row).Updates(map[string]any{"subnets": strings.Join(subnets, ","), "updated_at": now}).Error
+	if err := tx.Model(&row).Updates(map[string]any{"subnets": strings.Join(subnets, ","), "updated_at": now}).Error; err != nil {
+		return err
+	}
+	return meshnative.Retract(tx, now)
 }
 
 // parseSubnets answers the private IPv4 networks of raw in order, without
