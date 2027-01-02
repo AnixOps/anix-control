@@ -209,7 +209,7 @@ func (g *Graph) aclDrafts() []draft {
 	if g.ACL.DefaultAllow {
 		head[0] = 1
 	}
-	head = le16(head, uint16(len(g.ACL.Rules)))
+	head = le16(head, count16(len(g.ACL.Rules)))
 	pages := []draft{{kind: PageACL, body: head}}
 	for i := range g.ACL.Rules {
 		data := g.ACL.Rules[i].encode()
@@ -271,13 +271,13 @@ func seal(layout []draft) ([]Page, error) {
 		} else {
 			index = 0
 		}
-		data := le16(le16([]byte{byte(d.kind)}, uint16(index)), uint16(d.count))
+		data := le16(le16([]byte{byte(d.kind)}, count16(index)), count16(d.count))
 		data = append(data, d.body...)
 		total += len(data)
 		if len(data) > maxPageLen || total > maxTotalPageBytes {
 			return nil, graphError("page size limit")
 		}
-		page := Page{Kind: d.kind, Index: uint16(index), Data: data, Hash: digest("page", data), firstID: d.firstID}
+		page := Page{Kind: d.kind, Index: count16(index), Data: data, Hash: digest("page", data), firstID: d.firstID}
 		if d.kind.hasRCHash() {
 			page.rcHash = digest("rcpage", le16([]byte{byte(d.kind)}, page.Index), d.projection)
 		}
@@ -308,7 +308,7 @@ func (g *Graph) rcDigest(pages []Page) [32]byte {
 		items = append(le16(append(items, byte(p.Kind)), p.Index), reference[:]...)
 		count++
 	}
-	return digest("rcdigest", g.NetworkID[:], []byte{g.flags()}, le16(nil, uint16(count)), items)
+	return digest("rcdigest", g.NetworkID[:], []byte{g.flags()}, le16(nil, count16(count)), items)
 }
 
 // rsDigest covers the revocations and suspensions written no later than
@@ -352,10 +352,10 @@ func (g *Graph) manifest(pages []Page) []byte {
 	b = le64(le64(le64(b, g.Version), g.IssuedAt), g.ValidUntil)
 	b = le64(b, version)
 	b = append(append(b, rc[:]...), rs[:]...)
-	b = le16(le64(b, signedAt), uint16(len(pages)))
+	b = le16(le64(b, signedAt), count16(len(pages)))
 	for _, p := range pages {
 		b = le16(append(b, byte(p.Kind)), p.Index)
-		b = le32(le32(b, p.firstID), uint32(len(p.Data)))
+		b = le32(le32(b, p.firstID), count32(len(p.Data)))
 		b = append(b, p.Hash[:]...)
 		if p.Kind.hasRCHash() {
 			b = append(b, p.rcHash[:]...)

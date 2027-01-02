@@ -189,7 +189,7 @@ func compareName(a, b Name) int {
 }
 
 func appendEndpoints(b []byte, list []Endpoint) []byte {
-	b = append(b, byte(len(list)))
+	b = append(b, count8(len(list)))
 	for _, e := range list {
 		family, address := addr16(e.Addr.Addr())
 		b = append(append(b, e.Carrier, family), address[:]...)
@@ -226,7 +226,7 @@ func (m *Member) encode(suspended bool) (record, projection []byte) {
 func (r *Region) encode() (record, projection []byte) {
 	fixed := appendCounted(nil, r.Code)
 	fixed = append(append(fixed, r.NetworkID[:]...), r.CAKeyHash[:]...)
-	fixed = append(appendPrefixes(fixed, r.Subnets), byte(len(r.Borders)))
+	fixed = append(appendPrefixes(fixed, r.Subnets), count8(len(r.Borders)))
 	record = append([]byte{}, fixed...)
 	projection = fixed
 	for _, border := range r.Borders {
@@ -246,13 +246,13 @@ func (r *Rule) encode() []byte {
 	}
 	b := []byte{r.Action, r.Protocol, forwarded}
 	for _, groups := range [][]uint16{r.SrcGroups, r.DstGroups} {
-		b = append(b, byte(len(groups)))
+		b = append(b, count8(len(groups)))
 		for _, group := range groups {
 			b = le16(b, group)
 		}
 	}
 	b = appendPrefixes(appendPrefixes(b, r.SrcPrefixes), r.DstPrefixes)
-	b = append(b, byte(len(r.Ports)))
+	b = append(b, count8(len(r.Ports)))
 	for _, port := range r.Ports {
 		b = le16(le16(b, port.Low), port.High)
 	}

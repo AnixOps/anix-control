@@ -15,6 +15,7 @@ package wire
 
 import (
 	"encoding/binary"
+	"math"
 
 	"golang.org/x/crypto/blake2s"
 )
@@ -40,9 +41,33 @@ func le16(b []byte, v uint16) []byte { return binary.LittleEndian.AppendUint16(b
 func le32(b []byte, v uint32) []byte { return binary.LittleEndian.AppendUint32(b, v) }
 func le64(b []byte, v uint64) []byte { return binary.LittleEndian.AppendUint64(b, v) }
 
+// count8, count16 and count32 convert a length or count to its wire width.
+// Validation bounds every one of them before anything is encoded, so a value
+// out of range is a programming error: they panic rather than truncate.
+func count8(n int) byte {
+	if n < 0 || n > math.MaxUint8 {
+		panic("wire: count exceeds a byte")
+	}
+	return byte(n)
+}
+
+func count16(n int) uint16 {
+	if n < 0 || n > math.MaxUint16 {
+		panic("wire: count exceeds 16 bits")
+	}
+	return uint16(n)
+}
+
+func count32(n int) uint32 {
+	if n < 0 || uint64(n) > math.MaxUint32 {
+		panic("wire: count exceeds 32 bits")
+	}
+	return uint32(n)
+}
+
 // appendCounted appends a one byte length and the value.
 func appendCounted(b []byte, value string) []byte {
-	return append(append(b, byte(len(value))), value...)
+	return append(append(b, count8(len(value))), value...)
 }
 
 // isRegionCode reports a region code of §2.2: 1 to 16 bytes of [a-z0-9-].

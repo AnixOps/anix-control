@@ -2,6 +2,7 @@ package wire
 
 import (
 	"crypto/ed25519"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -198,7 +199,7 @@ func (c *Certificate) body() []byte {
 	b = append(b, c.StaticPublic[:]...)
 	b = append(b, c.SignPublic[:]...)
 	b = appendCounted(b, c.Region)
-	b = append(b, c.Role, byte(len(c.Groups)))
+	b = append(b, c.Role, count8(len(c.Groups)))
 	for _, group := range c.Groups {
 		b = le16(b, group)
 	}
@@ -210,8 +211,7 @@ func (c *Certificate) body() []byte {
 	b = le64(b, c.NotBefore)
 	b = le64(b, c.NotAfter)
 	b = le32(b, c.Generation)
-	size := uint16(len(b) - 4)
-	b[2], b[3] = byte(size), byte(size>>8)
+	binary.LittleEndian.PutUint16(b[2:4], count16(len(b)-4))
 	return b
 }
 

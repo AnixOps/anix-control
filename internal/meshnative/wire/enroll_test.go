@@ -2,6 +2,7 @@ package wire
 
 import (
 	"crypto/ed25519"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,4 +88,12 @@ func TestEnrollVerify(t *testing.T) {
 	decoded, err := DecodeEnrollRequest(rotation.Encode())
 	require.NoError(t, err)
 	assert.Equal(t, &rotation, decoded)
+}
+
+// An over-long instance id cannot be encoded with a wrong length byte.
+func TestEncodeNeverTruncatesLengths(t *testing.T) {
+	r := enrollRequest()
+	r.InstanceID = strings.Repeat("a", 256)
+	assert.Panics(t, func() { r.Encode() })
+	assert.ErrorIs(t, r.Verify(EnrollPolicy{NetworkID: homeNetwork, Now: vectorStart}), ErrEnroll)
 }

@@ -89,11 +89,11 @@ func addr16(a netip.Addr) (family byte, out [16]byte) {
 
 func appendPrefix(b []byte, p netip.Prefix) []byte {
 	family, address := addr16(p.Addr())
-	return append(append(b, family, byte(p.Bits())), address[:]...)
+	return append(append(b, family, count8(p.Bits())), address[:]...)
 }
 
 func appendPrefixes(b []byte, list []netip.Prefix) []byte {
-	b = append(b, byte(len(list)))
+	b = append(b, count8(len(list)))
 	for _, p := range list {
 		b = appendPrefix(b, p)
 	}
